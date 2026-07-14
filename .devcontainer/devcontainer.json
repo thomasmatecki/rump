@@ -9,7 +9,8 @@
       "extensions": [
         "rust-lang.rust-analyzer",
         "vadimcn.vscode-lldb",
-        "tamasfe.even-better-toml"
+        "tamasfe.even-better-toml",
+        "guyutongxue.lalrpop-syntax-highlight"
       ],
       "settings": {
         "editor.formatOnSave": true,

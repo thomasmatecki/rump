@@ -9,14 +9,14 @@ pub enum Value {
     Integer(i64),
     //    Float(f64),
     //    Boolean(bool),
-    //    Set(Vec<Value>),
 }
+
+// TODO: This just needs to be a boolean flag. Remove this altogether and just
+// use a boolean flag in the PostingEntry struct.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub enum Operator {
     In,
     NotIn,
-    //    LessThan,
-    //    GreaterThanOrEqual,
 }
 
 impl Ord for Operator {
@@ -87,6 +87,7 @@ impl Term {
         }
     }
 
+    #[cfg(test)]
     pub fn negate(&self) -> Self {
         let op = match self.op {
             Operator::In => Operator::NotIn,

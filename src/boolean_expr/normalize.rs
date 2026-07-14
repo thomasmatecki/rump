@@ -35,7 +35,7 @@ use crate::{conjunct::Conjunction, match_list::Term};
 ///
 /// From NNF, [`normalize`](NegationNormalForm::normalize) distributes ANDs
 /// over ORs to produce [`DisjunctiveNormalForm`] — a flat list of
-/// [`Conjunction`](crate::conjunct::Conjunction)s ready for indexing.
+/// [`Conjunction`]s ready for indexing.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum NegationNormalForm {
     Term(Term),
@@ -43,7 +43,9 @@ pub enum NegationNormalForm {
     Or(Vec<NegationNormalForm>),
 }
 
-pub type DisjunctiveNormalForm = Vec<Conjunction>;
+//pub type DisjunctiveNormalForm = Vec<Conjunction>;
+
+struct DisjunctiveNormalForm(Vec<Conjunction>);
 
 impl From<BooleanExpr> for NegationNormalForm {
     fn from(expr: BooleanExpr) -> Self {
@@ -160,7 +162,7 @@ impl From<BooleanExpr> for DisjunctiveNormalForm {
 
         normalized.flatten_inplace();
 
-        match normalized {
+        DisjunctiveNormalForm(match normalized {
             NegationNormalForm::Term(t) => vec![Conjunction::new(vec![t])],
             NegationNormalForm::And(terms) => vec![into_conjunction(terms)],
             NegationNormalForm::Or(conjunctions) => conjunctions
@@ -171,7 +173,7 @@ impl From<BooleanExpr> for DisjunctiveNormalForm {
                     NegationNormalForm::Or(_) => unreachable!(),
                 })
                 .collect(),
-        }
+        })
     }
 }
 

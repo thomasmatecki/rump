@@ -1,0 +1,73 @@
+use std::str::FromStr;
+use std::collections::HashSet;
+use std::vec::Vec;
+
+use crate::boolean_expr::parse::{Clause, Scalar, Operand, Operator};
+
+grammar;
+
+
+pub Clause: Clause = {
+    <f:Field> "IN" <set:ScalarSet> => Clause{
+        lhs: Operand::Field(f),
+        op: Operator::In,
+        rhs: Operand::Set(set.into_iter().collect()),
+    },
+    <f:Field> "NOT" "IN" <set:ScalarSet> => Clause{
+        lhs: Operand::Field(f),
+        op: Operator::NotIn,
+        rhs: Operand::Set(set.into_iter().collect()),
+    },
+    <lhs:Operand>r"\s*=\s*"<rhs:Operand> => Clause{
+        lhs,
+        op: Operator::Eq,
+        rhs,
+    },
+    <lhs:Operand>r"\s*!=\s*"<rhs:Operand> => Clause{
+        lhs,
+        op: Operator::NotEq,
+        rhs,
+    },
+    "NOT" <c:Clause> => {
+        let op = match c.op {
+            Operator::Eq => Operator::NotEq,
+            Operator::NotEq => Operator::Eq,
+            Operator::In => Operator::NotIn,
+            Operator::NotIn => Operator::In,
+        };
+        return Clause{
+            lhs: c.lhs,
+            op,
+            rhs: c.rhs,
+        };
+    }
+}
+
+pub Operand: Operand = {
+    <i:Int> => Operand::Scalar(Scalar::Integer(i)),
+    <s:Str> => Operand::Scalar(Scalar::String(s)),
+    <vs:ScalarSet> => Operand::Set(vs.into_iter().collect()),
+    <f:Field> => Operand::Field(f),
+};
+
+/// ::= "{" (Val ("," Val)* ","?)? "}"
+pub ScalarSet: Vec<Scalar> = {
+    "{" <items:Comma<Scalar>> "}" => items.into_iter().collect(),
+};
+
+Comma<T>: Vec<T> = {
+    <mut v:(<T> ",")*> <e:T?> => match e {
+        None => v,
+        Some(e) => { v.push(e); v }
+    }
+};
+
+pub Field: String = <symbol:r"[a-zA-Z_][a-zA-Z0-9_]*"> => symbol.to_string(); 
+
+pub Scalar: Scalar = {
+    <i:Int> => Scalar::Integer(i),
+    <s:Str> => Scalar::String(s),
+};
+
+pub Int: i64 = <i:r"[0-9]+"> => i64::from_str(i).unwrap();
+pub Str: String = <s:r"'[^']*'"> => s[1..s.len()-1].to_string();

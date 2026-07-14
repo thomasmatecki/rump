@@ -1,0 +1,61 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug rump (bin)",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=rump",
+                    "--package=rump"
+                ],
+                "filter": {
+                    "name": "rump",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug rump (tests)",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--package=rump"
+                ],
+                "filter": {
+                    "name": "rump",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug rump (with args)",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=rump",
+                    "--package=rump"
+                ],
+                "filter": {
+                    "name": "rump",
+                    "kind": "bin"
+                }
+            },
+            "args": [
+                "--help"
+            ],
+            "cwd": "${workspaceFolder}"
+        }
+    ]
+}

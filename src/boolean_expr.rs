@@ -13,7 +13,11 @@
 pub mod normalize;
 pub mod parse;
 
+use lalrpop_util::lalrpop_mod;
+
 use crate::match_list::Term;
+
+lalrpop_mod!(pub grammar, "/boolean_expr/grammar.rs");
 
 #[derive(Debug, PartialEq, Eq)]
 enum BooleanExpr {
@@ -34,15 +38,15 @@ impl From<Term> for BooleanExpr {
 #[cfg(test)]
 mod tests {
 
+    use super::*;
+
+    use lazy_static::lazy_static;
     use std::vec;
 
     use crate::{
         match_list::{Operator, Term},
         term,
     };
-    use lazy_static::lazy_static;
-
-    use super::*;
 
     lazy_static! {
         static ref T0: Term = term!("age", In, 3);
