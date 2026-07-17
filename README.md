@@ -9,7 +9,7 @@
 `RUMP` is a boolean expression database. In essence, it is a queriable map from boolean expressions to documents. It is designed with rule(s) engines, stream filtering and decision systems in mind.
 ```
 targeting> INSERT city=NYC and age>=3 VALUE {docid=3}
-targeting> INSERT city IN {'NYC', 'ATL'} AND (age>30 AND age<30) VALUE {docid=8}
+targeting> INSERT city IN {'NYC', 'ATL'} AND (age>20 AND age<30) VALUE {docid=8}
 
 targeting>> MATCH {city=NYC age=25};
 <<[

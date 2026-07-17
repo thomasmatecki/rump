@@ -1,12 +1,37 @@
 use std::str::FromStr;
-use std::collections::HashSet;
 use std::vec::Vec;
 
 use crate::boolean_expr::parse::{Clause, Scalar, Operand, Operator};
+use crate::boolean_expr::BooleanExpr;
 
 grammar;
 
 
+/// ::= Expr "OR" AndExpr | AndExpr
+pub Expr: BooleanExpr = {
+    <l:Expr> "OR" <r:AndExpr> => BooleanExpr::Or(vec![l, r]),
+    AndExpr,
+};
+
+/// ::= AndExpr "AND" UnaryExpr | UnaryExpr
+AndExpr: BooleanExpr = {
+    <l:AndExpr> "AND" <r:UnaryExpr> => BooleanExpr::And(vec![l, r]),
+    UnaryExpr,
+};
+
+/// ::= "NOT" UnaryExpr | Primary
+UnaryExpr: BooleanExpr = {
+    "NOT" <e:UnaryExpr> => BooleanExpr::Not(Box::new(e)),
+    Primary,
+};
+
+/// ::= "(" Expr ")" | Clause
+Primary: BooleanExpr = {
+    "(" <Expr> ")",
+    <c:Clause> => BooleanExpr::from(c),
+};
+
+/// ::= Field "IN" ScalarSet | Field "NOT" "IN" ScalarSet | Operand "=" Operand | Operand "!=" Operand
 pub Clause: Clause = {
     <f:Field> "IN" <set:ScalarSet> => Clause{
         lhs: Operand::Field(f),
@@ -28,21 +53,9 @@ pub Clause: Clause = {
         op: Operator::NotEq,
         rhs,
     },
-    "NOT" <c:Clause> => {
-        let op = match c.op {
-            Operator::Eq => Operator::NotEq,
-            Operator::NotEq => Operator::Eq,
-            Operator::In => Operator::NotIn,
-            Operator::NotIn => Operator::In,
-        };
-        return Clause{
-            lhs: c.lhs,
-            op,
-            rhs: c.rhs,
-        };
-    }
 }
 
+/// ::= Int | Str | ScalarSet | Field
 pub Operand: Operand = {
     <i:Int> => Operand::Scalar(Scalar::Integer(i)),
     <s:Str> => Operand::Scalar(Scalar::String(s)),
@@ -55,6 +68,7 @@ pub ScalarSet: Vec<Scalar> = {
     "{" <items:Comma<Scalar>> "}" => items.into_iter().collect(),
 };
 
+/// ::= (T ("," T)* ","?)?
 Comma<T>: Vec<T> = {
     <mut v:(<T> ",")*> <e:T?> => match e {
         None => v,
@@ -62,12 +76,17 @@ Comma<T>: Vec<T> = {
     }
 };
 
-pub Field: String = <symbol:r"[a-zA-Z_][a-zA-Z0-9_]*"> => symbol.to_string(); 
+/// ::= r"[a-zA-Z_][a-zA-Z0-9_]*"
+pub Field: String = <symbol:r"[a-zA-Z_][a-zA-Z0-9_]*"> => symbol.to_string();
 
+/// ::= Int | Str
 pub Scalar: Scalar = {
     <i:Int> => Scalar::Integer(i),
     <s:Str> => Scalar::String(s),
 };
 
+/// ::= r"[0-9]+"
 pub Int: i64 = <i:r"[0-9]+"> => i64::from_str(i).unwrap();
+
+/// ::= r"'[^']*'"
 pub Str: String = <s:r"'[^']*'"> => s[1..s.len()-1].to_string();

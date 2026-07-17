@@ -1,5 +1,6 @@
 use crate::boolean_expr::BooleanExpr;
 use crate::{conjunct::Conjunction, match_list::Term};
+
 /// An intermediate representation of a boolean expression in Negation Normal
 ///
 /// Form (NNF), used as a stepping stone when converting a [`BooleanExpr`] to
@@ -43,10 +44,6 @@ pub enum NegationNormalForm {
     Or(Vec<NegationNormalForm>),
 }
 
-//pub type DisjunctiveNormalForm = Vec<Conjunction>;
-
-struct DisjunctiveNormalForm(Vec<Conjunction>);
-
 impl From<BooleanExpr> for NegationNormalForm {
     fn from(expr: BooleanExpr) -> Self {
         match expr {
@@ -83,7 +80,7 @@ impl From<BooleanExpr> for NegationNormalForm {
 }
 
 impl NegationNormalForm {
-    /// Converts this NNF expression to Disjunctive Normal Form by distributing
+    /// Convert this NNF expression to Disjunctive Normal Form by distributing
     /// ANDs over ORs. For `Or` nodes, normalizes each child independently. For
     /// `And` nodes, normalizes each child then pairwise applies
     /// [`distribute_and`](Self::distribute_and) via `reduce`.
@@ -101,7 +98,7 @@ impl NegationNormalForm {
         }
     }
 
-    /// Recursively flattens nested `And`-in-`And` and `Or`-in-`Or` nodes in
+    /// Recursively flatten nested `And`-in-`And` and `Or`-in-`Or` nodes in
     /// place. For example, `And([And([A, B]), C])` becomes `And([A, B, C])`.
     /// `Term` nodes are left unchanged.
     fn flatten_inplace(&mut self) {
@@ -131,8 +128,8 @@ impl NegationNormalForm {
         }
     }
 
-    /// Computes the conjunction of `self` and `other`, distributing over any
-    /// `Or` nodes to maintain DNF. If either operand is an `Or`, applies the
+    /// Compute the conjunction of `self` and `other`, distributing over any
+    /// `Or` nodes to maintain DNF. If either operand is an `Or`, apply the
     /// distributive law: `(A ∨ B) ∧ C = (A ∧ C) ∨ (B ∧ C)`. Otherwise wraps
     /// both operands in an `And`. The result is flattened in place before
     /// returning.
@@ -152,6 +149,15 @@ impl NegationNormalForm {
             ),
             (lhs, rhs) => NegationNormalForm::And(vec![lhs, rhs]),
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DisjunctiveNormalForm(Vec<Conjunction>);
+
+impl DisjunctiveNormalForm {
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
 }
 
@@ -194,13 +200,16 @@ mod tests {
 
     use std::vec;
 
-    use crate::{
-        match_list::{Operator, Term},
-        term,
-    };
+    use crate::match_list::{Operator, Term};
     use lazy_static::lazy_static;
 
     use super::*;
+
+    macro_rules! term {
+    ($key:expr, $op:ident, $($val:expr),+ $(,)?) => {
+        Term::new($key, Operator::$op, vec![$($val.into()),+])
+    };
+}
 
     macro_rules! and {
         ($($e:expr),+ $(,)?) => {

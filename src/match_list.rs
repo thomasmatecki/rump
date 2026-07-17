@@ -47,13 +47,6 @@ impl From<i64> for Value {
     }
 }
 
-#[macro_export]
-macro_rules! term {
-    ($key:expr, $op:ident, $($val:expr),+ $(,)?) => {
-        Term::new($key, Operator::$op, vec![$($val.into()),+])
-    };
-}
-
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub struct KeyValue {
     key: String,
@@ -87,7 +80,6 @@ impl Term {
         }
     }
 
-    #[cfg(test)]
     pub fn negate(&self) -> Self {
         let op = match self.op {
             Operator::In => Operator::NotIn,
@@ -234,6 +226,10 @@ impl MatchList {
             }
         }
     }
+
+    pub fn size(&self) -> usize {
+        self.v.len()
+    }
 }
 
 impl Index<usize> for MatchList {
@@ -256,6 +252,10 @@ impl Iterator for MatchList {
     fn next(&mut self) -> Option<Self::Item> {
         // Elements of v must be sorted by conj_id. We sort v by the conj_id at
         // the current cursor of each posting list...
+        //
+        // TODO: This does not need a full sort of the posting lists, but only a
+        // partition; see select_nth_unstable. If we need a binary search
+        // anywhere though, THIS WON'T work (TBD).
         self.v.sort();
         // ... posting lists with a cursor at EOL will be sorted to the end of
         // v, so we can ignore them. As long as the k'th posting list has not

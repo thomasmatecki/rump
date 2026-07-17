@@ -74,7 +74,7 @@ impl InvertedIndex {
     }
 
     pub fn match_lists_for(
-        &mut self,
+        &mut self, // TODO: why mut self? should be &self
         assignment: &Assignment,
         size: usize,
     ) -> MatchList {
@@ -88,5 +88,42 @@ impl InvertedIndex {
             .collect();
 
         MatchList::new(size, v)
+    }
+
+    pub fn match_iter(self, assignment: &Assignment) {}
+}
+
+#[cfg(test)]
+mod tests {
+
+    use crate::match_list::Value;
+
+    use super::*;
+
+    #[test]
+    fn test_inverted_index_size() {
+        let mut inverted_index = InvertedIndex::new();
+
+        let c0 = vec![
+            Term::new("age", Operator::In, vec![Value::Integer(3)]),
+            Term::new(
+                "state",
+                Operator::In,
+                vec![Value::String("NY".to_string())],
+            ),
+        ];
+
+        inverted_index.insert(Conjunction::new(c0));
+
+        let assignment = vec![
+            KeyValue::new("age", Value::Integer(3)),
+            KeyValue::new("state", Value::String("CA".to_string())),
+            KeyValue::new("gender", Value::String("M".to_string())),
+            KeyValue::new("income", Value::String("High".to_string())),
+        ];
+
+        let match_list = inverted_index.match_lists_for(&assignment, 2);
+
+        assert_eq!(match_list.size(), 1);
     }
 }
