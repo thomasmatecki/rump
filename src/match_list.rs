@@ -11,7 +11,7 @@ pub enum Value {
     //    Boolean(bool),
 }
 
-// TODO: This just needs to be a boolean flag. Remove this altogether and just
+// TODO: This should just be a boolean flag. Remove this altogether and just
 // use a boolean flag in the PostingEntry struct.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub enum Operator {
@@ -182,7 +182,7 @@ impl PartialOrd for MatchLine {
         Some(self.cmp(other))
     }
 }
-
+/// Matchlist is the fundamental data structure for the conjunction algorithm.
 #[derive(Debug)]
 pub struct MatchList {
     k: usize,
@@ -248,7 +248,8 @@ impl IndexMut<usize> for MatchList {
 
 impl Iterator for MatchList {
     type Item = ConjunctionId;
-
+    /// The meat and potatoes. This is where we find the next matching
+    /// conjunction id, if any.
     fn next(&mut self) -> Option<Self::Item> {
         // Elements of v must be sorted by conj_id. We sort v by the conj_id at
         // the current cursor of each posting list...
@@ -274,7 +275,6 @@ impl Iterator for MatchList {
                 // does not match the assignment.
                 if matches!(op_0, Operator::NotIn) {
                     // conj_k is not a match, step each posting list to the next
-                    // entry and continue the search.
                     self.step_off(conj_k);
                 } else {
                     // conj_k is a match, advance each posting list to the next
