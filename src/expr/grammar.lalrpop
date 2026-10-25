@@ -1,0 +1,116 @@
+use std::str::FromStr;
+use std::vec::Vec;
+
+use lalrpop_util::ParseError;
+
+use crate::assignment::Value;
+use crate::expr::ast::BooleanExpr;
+use crate::expr::error::ExprError;
+use crate::term::Term;
+
+grammar;
+
+extern {
+    type Error = ExprError;
+}
+
+/// ::= Expr "OR" AndExpr | AndExpr
+pub Expr: BooleanExpr = {
+    <l:Expr> "OR" <r:AndExpr> => match l {
+        BooleanExpr::Or(mut es) => { es.push(r); BooleanExpr::Or(es) }
+        l => BooleanExpr::Or(vec![l, r]),
+    },
+    AndExpr,
+};
+
+/// ::= AndExpr "AND" UnaryExpr | UnaryExpr
+AndExpr: BooleanExpr = {
+    <l:AndExpr> "AND" <r:UnaryExpr> => match l {
+        BooleanExpr::And(mut es) => { es.push(r); BooleanExpr::And(es) }
+        l => BooleanExpr::And(vec![l, r]),
+    },
+    UnaryExpr,
+};
+
+/// ::= "NOT" UnaryExpr | Primary
+UnaryExpr: BooleanExpr = {
+    "NOT" <e:UnaryExpr> => BooleanExpr::Not(Box::new(e)),
+    Primary,
+};
+
+/// ::= "(" Expr ")" | Clause
+Primary: BooleanExpr = {
+    "(" <Expr> ")",
+    Clause => BooleanExpr::Term(<>),
+};
+
+// TODO(TODO 8): the README advertises ordering comparisons (`age>=3`,
+// `age>20 AND age<30`), but there are no `<`, `<=`, `>`, `>=` productions.
+// Range predicates also need a `Term` shape and index support, since the
+// posting lists are keyed by exact (key, value).
+/// ::= Field "IN" ValueSet
+///   | Field "NOT" "IN" ValueSet
+///   | Field EqOp Values
+///   | Values EqOp Field
+///
+/// Only a field compared with values forms a term, so the field always ends
+/// up on the left whichever side it was written on, and `=` becomes
+/// membership in a one-element set. The last two alternatives exist only to
+/// reject the remaining shapes with a specific error rather than a generic
+/// "unrecognized token".
+pub Clause: Term = {
+    <f:Field> "IN" <vs:ValueSet> => Term::is_in(&f, vs),
+    <f:Field> "NOT" "IN" <vs:ValueSet> => Term::not_in(&f, vs),
+    <f:Field> <negated:EqOp> <vs:Values> => Term::new(&f, negated, vs),
+    <vs:Values> <negated:EqOp> <f:Field> => Term::new(&f, negated, vs),
+    <l:@L> Field EqOp Field <r:@R> =>? Err(ParseError::User {
+        error: ExprError::TwoFields(input[l..r].to_string()),
+    }),
+    <l:@L> Values EqOp Values <r:@R> =>? Err(ParseError::User {
+        error: ExprError::NoField(input[l..r].to_string()),
+    }),
+};
+
+/// `=` or `!=`, as the `negated` flag of the resulting term.
+EqOp: bool = {
+    "=" => false,
+    "!=" => true,
+};
+
+/// ::= Value | ValueSet
+///
+/// A single value is a one-element set.
+Values: Vec<Value> = {
+    Value => vec![<>],
+    ValueSet,
+};
+
+/// ::= "{" (Value ("," Value)* ","?)? "}"
+pub ValueSet: Vec<Value> = "{" <Comma<Value>> "}";
+
+/// ::= (T ("," T)* ","?)?
+Comma<T>: Vec<T> = {
+    <mut v:(<T> ",")*> <e:T?> => match e {
+        None => v,
+        Some(e) => { v.push(e); v }
+    }
+};
+
+/// ::= r"[a-zA-Z_][a-zA-Z0-9_]*"
+pub Field: String = <symbol:r"[a-zA-Z_][a-zA-Z0-9_]*"> => symbol.to_string();
+
+/// ::= Int | Str
+pub Value: Value = {
+    Int => Value::Integer(<>),
+    Str => Value::String(<>),
+};
+
+// TODO(TODO 8): the terminal is `[0-9]+`, so negative literals do not lex
+// (`age = -3` is an "Invalid token" error).
+/// ::= r"[0-9]+"
+pub Int: i64 = <i:r"[0-9]+"> =>? i64::from_str(i).map_err(|_| ParseError::User {
+    error: ExprError::IntegerOverflow(i.to_string()),
+});
+
+/// ::= r"'[^']*'"
+pub Str: String = <s:r"'[^']*'"> => s[1..s.len()-1].to_string();

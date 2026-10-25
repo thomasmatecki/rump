@@ -1,0 +1,20 @@
+<!-- Appended to the grammar modules' rustdoc (see `lalrpop_mod!` in
+     src/expr.rs and src/commands.rs). rustdoc renders ```mermaid blocks as
+     plain code; this swaps them for diagrams. -->
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.esm.min.mjs";
+
+  const dark = ["dark", "ayu"].includes(
+    document.documentElement.getAttribute("data-theme"),
+  );
+  mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "neutral" });
+
+  const blocks = document.querySelectorAll("pre.language-mermaid");
+  for (const pre of blocks) {
+    const div = document.createElement("div");
+    div.className = "mermaid";
+    div.textContent = pre.textContent;
+    pre.replaceWith(div);
+  }
+  if (blocks.length) await mermaid.run();
+</script>

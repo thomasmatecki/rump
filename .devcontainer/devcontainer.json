@@ -2,7 +2,15 @@
   "name": "Rust",
   "image": "mcr.microsoft.com/devcontainers/rust:latest",
   "features": {
-    "ghcr.io/devcontainers/features/rust:1": {}
+    "ghcr.io/devcontainers/features/rust:1": {},
+    "ghcr.io/devcontainers/features/node:1": {},
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+  },
+  "mounts": [
+    "source=claude-code-config-${devcontainerId},target=/home/vscode/.claude,type=volume"
+  ],
+  "containerEnv": {
+    "CLAUDE_CONFIG_DIR": "/home/vscode/.claude"
   },
   "customizations": {
     "vscode": {
@@ -10,13 +18,25 @@
         "rust-lang.rust-analyzer",
         "vadimcn.vscode-lldb",
         "tamasfe.even-better-toml",
-        "guyutongxue.lalrpop-syntax-highlight"
+        "guyutongxue.lalrpop-syntax-highlight",
+        "anthropic.claude-code"
       ],
       "settings": {
         "editor.formatOnSave": true,
-        "rust-analyzer.check.command": "clippy"
+        "rust-analyzer.check.command": "clippy",
+        "terminal.integrated.profiles.linux": {
+          "tmux": {
+            "path": "tmux",
+            "args": ["new-session", "-A", "-s", "main"],
+            "icon": "terminal-tmux"
+          },
+          "zsh": {
+            "path": "zsh"
+          }
+        },
+        "terminal.integrated.defaultProfile.linux": "tmux"
       }
     }
   },
-  "postCreateCommand": "rustup component add rustfmt clippy"
+  "postCreateCommand": "bash .devcontainer/post-create.sh"
 }

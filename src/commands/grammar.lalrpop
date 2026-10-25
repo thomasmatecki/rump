@@ -1,0 +1,98 @@
+use std::str::FromStr;
+use std::vec::Vec;
+
+use lalrpop_util::ParseError;
+
+use crate::assignment::{Assignment, KeyValue, Value};
+use crate::commands::ast::{Command, Projection};
+use crate::commands::error::CommandError;
+use crate::document::Document;
+
+grammar;
+
+extern {
+    type Error = CommandError;
+}
+
+/// ::= (Insert | Match) ";"?
+pub Command: Command = {
+    <Insert> ";"?,
+    <Match> ";"?,
+};
+
+/// ::= "INSERT" ExprSource "MATCHES" Document
+Insert: Command = "INSERT" <expr:ExprSource> "MATCHES" <document:Document> =>
+    Command::Insert { expr, document };
+
+/// ::= "MATCH" Assignment ("|" ProjectionList)?
+Match: Command = "MATCH" <assignment:Assignment> <projection:("|" <ProjectionList>)?> =>
+    Command::Match { assignment, projection };
+
+/// ::= ExprToken+, kept as the exact source text.
+///
+/// The expression is lexed, not parsed: the server parses it with the
+/// expression grammar. Lexing is what lets a string like `'MATCHES'` appear
+/// inside it without ending it.
+pub ExprSource: String = <l:@L> ExprToken+ <r:@R> => input[l..r].to_string();
+
+/// Everything an expression may contain, a superset of what the server
+/// accepts today. Ordering operators and `-` are here already so the client
+/// does not change when the server gains them (TODO 8).
+ExprToken: () = {
+    Field => (), r"[0-9]+" => (), Str => (),
+    "AND" => (), "OR" => (), "NOT" => (), "IN" => (),
+    "(" => (), ")" => (), "{" => (), "}" => (), "," => (),
+    "=" => (), "!=" => (), "<" => (), "<=" => (), ">" => (), ">=" => (),
+    "-" => (),
+};
+
+/// ::= "{" Fields "}"
+Document: Document = "{" <fields:Fields> "}" =>? Document::new(fields)
+    .map_err(|key| ParseError::User { error: CommandError::DuplicateField(key) });
+
+/// ::= "{" Fields "}". Unlike a document, a key may repeat: that is a
+/// multi-valued attribute.
+Assignment: Assignment = "{" <fields:Fields> "}" =>
+    fields.into_iter().map(|(k, v)| KeyValue::new(&k, v)).collect();
+
+/// ::= (Field "=" Value ","?)*
+///
+/// Commas are optional because the README writes both `{id=3, age=4}` and
+/// `{city='NYC' age=25}`.
+Fields: Vec<(String, Value)> = (<FieldValue> ","?)*;
+
+FieldValue: (String, Value) = <Field> "=" <Value>;
+
+/// ::= "{" (ProjectionItem ("," ProjectionItem)* ","?)? "}"
+ProjectionList: Vec<Projection> = "{" <Comma<ProjectionItem>> "}";
+
+/// ::= "&" Field | "$" Field
+ProjectionItem: Projection = {
+    "&" <Field> => Projection::Document(<>),
+    "$" <Field> => Projection::Assignment(<>),
+};
+
+/// ::= (T ("," T)* ","?)?
+Comma<T>: Vec<T> = {
+    <mut v:(<T> ",")*> <e:T?> => match e {
+        None => v,
+        Some(e) => { v.push(e); v }
+    }
+};
+
+// The lexical rules below mirror the expression grammar's. They are repeated
+// rather than shared so the client and server grammars stay independent.
+
+/// ::= r"[a-zA-Z_][a-zA-Z0-9_]*"
+Field: String = <symbol:r"[a-zA-Z_][a-zA-Z0-9_]*"> => symbol.to_string();
+
+/// ::= Int | Str
+Value: Value = {
+    <i:r"[0-9]+"> =>? i64::from_str(i).map(Value::Integer).map_err(|_| ParseError::User {
+        error: CommandError::IntegerOverflow(i.to_string()),
+    }),
+    <s:Str> => Value::String(s),
+};
+
+/// ::= r"'[^']*'"
+Str: String = <s:r"'[^']*'"> => s[1..s.len()-1].to_string();

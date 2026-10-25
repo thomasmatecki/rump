@@ -1,0 +1,137 @@
+//! Command parser tests. The expression inside an `INSERT` is checked only
+//! as source text here; its parsing is tested with the expression grammar.
+
+use lalrpop_util::ParseError;
+
+use crate::assignment::{KeyValue, Value};
+use crate::commands::ast::{Command, Projection};
+use crate::commands::error::CommandError;
+use crate::commands::grammar;
+use crate::document::Document;
+
+fn kv(key: &str, value: impl Into<Value>) -> KeyValue {
+    KeyValue::new(key, value.into())
+}
+
+#[test]
+fn parse_insert_command() {
+    let c = grammar::CommandParser::new()
+        .parse("INSERT city IN {'NYC', 'ATL'} AND age=25 MATCHES {id=8}");
+    assert_eq!(
+        c.unwrap(),
+        Command::Insert {
+            expr: "city IN {'NYC', 'ATL'} AND age=25".to_string(),
+            document: Document::new(vec![("id".to_string(), 8.into())])
+                .unwrap(),
+        }
+    );
+}
+
+#[test]
+fn parse_insert_keeps_expression_source_exactly() {
+    let source = "NOT (a = 'MATCHES'  OR  b IN {1,2})";
+    let text = format!("INSERT {source} MATCHES {{id=1}}");
+    let c = grammar::CommandParser::new().parse(&text);
+    let Command::Insert { expr, .. } = c.unwrap() else {
+        panic!("not an insert");
+    };
+    assert_eq!(expr, source);
+}
+
+#[test]
+fn parse_insert_does_not_validate_the_expression() {
+    // Ordering comparisons and lowercase `and` are the server's to reject.
+    let c = grammar::CommandParser::new()
+        .parse("INSERT city='NYC' and age>=3 MATCHES {id=3}");
+    let Command::Insert { expr, .. } = c.unwrap() else {
+        panic!("not an insert");
+    };
+    assert_eq!(expr, "city='NYC' and age>=3");
+}
+
+#[test]
+fn parse_insert_requires_an_expression() {
+    assert!(
+        grammar::CommandParser::new()
+            .parse("INSERT MATCHES {id=3}")
+            .is_err()
+    );
+}
+
+#[test]
+fn parse_insert_document_with_several_fields() {
+    let c = grammar::CommandParser::new()
+        .parse("INSERT age=3 MATCHES {id=3, name='kid'};");
+    let Command::Insert { document, .. } = c.unwrap() else {
+        panic!("not an insert");
+    };
+    assert_eq!(document.get("id"), Some(&Value::Integer(3)));
+    assert_eq!(document.get("name"), Some(&"kid".into()));
+}
+
+#[test]
+fn parse_insert_rejects_duplicate_document_field() {
+    let c = grammar::CommandParser::new()
+        .parse("INSERT age=3 MATCHES {id=3, id=4}");
+    assert_eq!(
+        c.unwrap_err(),
+        ParseError::User {
+            error: CommandError::DuplicateField("id".to_string())
+        }
+    );
+}
+
+#[test]
+fn parse_match_command_with_space_separated_fields() {
+    let c = grammar::CommandParser::new().parse("MATCH {city='NYC' age=25};");
+    assert_eq!(
+        c.unwrap(),
+        Command::Match {
+            assignment: vec![kv("city", "NYC"), kv("age", 25)],
+            projection: None,
+        }
+    );
+}
+
+#[test]
+fn parse_match_command_with_projection() {
+    let c = grammar::CommandParser::new()
+        .parse("MATCH {city='NYC', age=25} | {&id, $age};");
+    assert_eq!(
+        c.unwrap(),
+        Command::Match {
+            assignment: vec![kv("city", "NYC"), kv("age", 25)],
+            projection: Some(vec![
+                Projection::Document("id".to_string()),
+                Projection::Assignment("age".to_string()),
+            ]),
+        }
+    );
+}
+
+#[test]
+fn parse_match_allows_repeated_keys() {
+    // A repeated key is a multi-valued attribute.
+    let c = grammar::CommandParser::new().parse("MATCH {tag='a' tag='b'}");
+    assert_eq!(
+        c.unwrap(),
+        Command::Match {
+            assignment: vec![kv("tag", "a"), kv("tag", "b")],
+            projection: None,
+        }
+    );
+}
+
+#[test]
+fn parse_match_integer_overflow_is_an_error() {
+    let c =
+        grammar::CommandParser::new().parse("MATCH {age=99999999999999999999}");
+    assert_eq!(
+        c.unwrap_err(),
+        ParseError::User {
+            error: CommandError::IntegerOverflow(
+                "99999999999999999999".to_string()
+            )
+        }
+    );
+}

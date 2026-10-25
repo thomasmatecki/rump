@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 739eccff32083e1a35a44b2c20131f6ed0f43a3f1220e47fa1568f127169b431 # shrinks to expr = Not(Not(Or([Term(Term { key: "a", negated: true, values: [Integer(1), Integer(2)] })]))), assignments = [{"c": [], "a": [], "b": []}, {"a": [], "b": [], "c": []}, {"c": [], "b": [], "a": []}, {"c": [], "b": [], "a": []}, {"c": [], "a": [], "b": []}, {"c": [], "b": [], "a": []}, {"b": [], "c": [], "a": []}, {"a": [], "b": [], "c": []}, {"b": [], "c": [], "a": []}, {"a": [], "c": [], "b": []}, {"c": [], "a": [], "b": []}, {"a": [], "b": [], "c": []}, {"b": [], "a": [], "c": []}, {"a": [], "b": [], "c": []}, {"a": [], "b": [], "c": []}, {"b": [], "c": [], "a": []}, {"a": [], "c": [], "b": []}, {"b": [], "c": [], "a": []}, {"a": [], "c": [], "b": []}, {"b": [], "c": [], "a": []}, {"a": [], "b": [], "c": []}, {"b": [], "a": [], "c": []}, {"a": [], "b": [], "c": []}, {"a": [], "c": [], "b": []}, {"b": [], "c": [], "a": []}, {"b": [], "c": [], "a": []}, {"b": [], "c": [], "a": []}, {"a": [], "b": [], "c": []}, {"c": [], "b": [], "a": []}, {"a": [], "c": [], "b": []}, {"b": [], "c": [], "a": []}, {"b": [], "a": [2], "c": []}]

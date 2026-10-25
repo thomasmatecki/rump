@@ -1,0 +1,29 @@
+//! User-facing errors from parsing a command. Errors inside an `INSERT`
+//! expression come from the server's expression parser instead.
+
+use std::fmt;
+
+/// Raised from grammar actions as `ParseError::User`, so it carries no
+/// location of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandError {
+    /// Kept as written, since it can't be represented as an `i64`.
+    IntegerOverflow(String),
+    /// A document literal such as `{id=3, id=4}` repeats a key.
+    DuplicateField(String),
+}
+
+impl fmt::Display for CommandError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CommandError::IntegerOverflow(literal) => {
+                write!(f, "integer literal {literal} does not fit in an i64")
+            }
+            CommandError::DuplicateField(key) => {
+                write!(f, "document repeats field {key}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CommandError {}
