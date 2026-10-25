@@ -85,7 +85,7 @@ impl MatchList {
         // `k` Is is the number of matches needed to satisfy the assignment. The
         // match list will return a conjunction id if and only if it is present
         // in at least k of the match lines and the operations is not negated.
-        // TODO(TODO 1): `saturating_sub` collapses k=0 into k=1, so a
+        // TODO(#1): `saturating_sub` collapses k=0 into k=1, so a
         // zero-size (all-negative) conjunction is treated as needing one
         // positive line. k=0 should instead mean "matches unless a negative
         // posting knocks it out", which an empty `v` cannot express today.  See
@@ -103,7 +103,7 @@ impl MatchList {
     /// `conj_id >= conj_id`
     #[inline]
     fn skip_to(&mut self, i: usize, conj_id: ConjunctionId) {
-        // TODO: This can be optimized by doing a binary search instead of linear scan
+        // TODO(#6): This can be optimized by doing a binary search instead of linear scan
         let line = &mut self.v[i];
 
         while let Some(entry) = line.current() {
@@ -154,7 +154,7 @@ impl Iterator for MatchList {
         // Elements of v must be sorted by conj_id. We sort v by the conj_id at
         // the current cursor of each posting list...
         //
-        // TODO: This does not need a full sort of the posting lists, but only a
+        // TODO(#7): This does not need a full sort of the posting lists, but only a
         // partition; see select_nth_unstable. If we need a binary search
         // anywhere though, THIS WON'T work (TBD).
         self.v.sort();

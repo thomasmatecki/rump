@@ -268,7 +268,7 @@ A repeated key means different things in the two field lists:
 - **The expression is lexed, not parsed.** Any run of `expr_token`s is
   accepted, so `INSERT city='NYC' and age>=3 MATCHES {id=3}` gets through the
   client and is rejected by the server (lowercase `and`, and ordering
-  comparisons are TODO 8). Because it is lexed, a string such as
+  comparisons are tracked in #4). Because it is lexed, a string such as
   `'MATCHES'` inside the expression does not end it.
 - **Errors inside the expression** come from the server's parser, so their
   positions are relative to the expression text, not the command.

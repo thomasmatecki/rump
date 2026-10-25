@@ -237,7 +237,7 @@ semantics, with the field on the left:
 - **Strings** are single-quoted, with no escape sequences. A string can't
   contain `'`.
 - **Integers** are non-negative decimal `i64` values. `-3` doesn't lex
-  (TODO 8). A literal that overflows `i64` is a parse error
+  (#4). A literal that overflows `i64` is a parse error
   (`ExprError::IntegerOverflow`).
 - **Clauses without exactly one field** are rejected by the grammar with a
   specific error rather than a generic syntax error: `3 = 4` is
@@ -246,6 +246,6 @@ semantics, with the field on the left:
   shapes are matched by grammar rules that exist only to report them; they
   are not part of the `clause` EBNF above.
 - **Ordering comparisons** (`<`, `<=`, `>`, `>=`) aren't supported yet, even
-  though the README uses them (TODO 8).
+  though the README uses them (#4).
 
 [commands]: commands.md

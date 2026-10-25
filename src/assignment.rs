@@ -1,5 +1,7 @@
 //! The input side of a match: attributes describing one event or document.
 
+use std::fmt;
+
 /// Equality is structural, so `Integer(3)` and `String("3")` are different
 /// posting keys. The `Ord` is only for canonical ordering.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone)]
@@ -8,6 +10,16 @@ pub enum Value {
     Integer(i64),
     //    Float(f64),
     //    Boolean(bool),
+}
+
+/// Renders in query syntax: strings single-quoted.
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::String(s) => write!(f, "'{s}'"),
+            Value::Integer(i) => write!(f, "{i}"),
+        }
+    }
 }
 
 impl From<&str> for Value {

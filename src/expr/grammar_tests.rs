@@ -491,27 +491,27 @@ fn long_or_chain_does_not_overflow_the_stack() {
 
 // ---- Known defects ----------------------------------------------------
 
-/// TODO(TODO 8): the `Int` terminal is `[0-9]+`, so a negative literal
+/// TODO(#4): the `Int` terminal is `[0-9]+`, so a negative literal
 /// does not lex.
 #[test]
-#[ignore = "TODO 8"]
+#[ignore = "#4"]
 fn parse_negative_integer_literal() {
     let s = grammar::ExprParser::new().parse("age = -3");
     assert_eq!(s.unwrap(), term("age", -3));
 }
 
-/// TODO(TODO 8): the README advertises `age>=3`, but the grammar has no
+/// TODO(#4): the README advertises `age>=3`, but the grammar has no
 /// ordering comparison operators.
 #[test]
-#[ignore = "TODO 8"]
+#[ignore = "#4"]
 fn parse_greater_than_or_equal_clause() {
     let s = grammar::ExprParser::new().parse("age >= 3");
     assert!(s.is_ok());
 }
 
-/// TODO(TODO 8): likewise for a bounded range, `age>20 AND age<30`.
+/// TODO(#4): likewise for a bounded range, `age>20 AND age<30`.
 #[test]
-#[ignore = "TODO 8"]
+#[ignore = "#4"]
 fn parse_range_expression() {
     let s = grammar::ExprParser::new().parse("age > 20 AND age < 30");
     assert!(s.is_ok());

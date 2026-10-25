@@ -4,6 +4,7 @@
   "features": {
     "ghcr.io/devcontainers/features/rust:1": {},
     "ghcr.io/devcontainers/features/node:1": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {},
     "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
   },
   "mounts": [
@@ -19,7 +20,8 @@
         "vadimcn.vscode-lldb",
         "tamasfe.even-better-toml",
         "guyutongxue.lalrpop-syntax-highlight",
-        "anthropic.claude-code"
+        "anthropic.claude-code",
+        "Gruntfuggly.todo-tree"
       ],
       "settings": {
         "editor.formatOnSave": true,

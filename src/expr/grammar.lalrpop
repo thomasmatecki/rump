@@ -44,7 +44,7 @@ Primary: BooleanExpr = {
     Clause => BooleanExpr::Term(<>),
 };
 
-// TODO(TODO 8): the README advertises ordering comparisons (`age>=3`,
+// TODO(#4): the README advertises ordering comparisons (`age>=3`,
 // `age>20 AND age<30`), but there are no `<`, `<=`, `>`, `>=` productions.
 // Range predicates also need a `Term` shape and index support, since the
 // posting lists are keyed by exact (key, value).
@@ -105,7 +105,7 @@ pub Value: Value = {
     Str => Value::String(<>),
 };
 
-// TODO(TODO 8): the terminal is `[0-9]+`, so negative literals do not lex
+// TODO(#4): the terminal is `[0-9]+`, so negative literals do not lex
 // (`age = -3` is an "Invalid token" error).
 /// ::= r"[0-9]+"
 pub Int: i64 = <i:r"[0-9]+"> =>? i64::from_str(i).map_err(|_| ParseError::User {

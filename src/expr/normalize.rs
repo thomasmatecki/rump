@@ -28,11 +28,24 @@ impl DisjunctiveNormalForm {
         self.0.len()
     }
 
-    // TODO(TODO 9): there is no way to get the conjunctions back out, so a
-    // parsed expression cannot actually be fed to `ConjunctionIndex::insert`.
-    // The parse -> normalize -> index pipeline is not connected end to end.
-    // Needs an `into_iter`/`iter` (and `is_empty`, which clippy wants next to
-    // `len`).
+    /// `true` means the expression is unsatisfiable, not vacuously true.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> std::slice::Iter<'_, Conjunction> {
+        self.0.iter()
+    }
+}
+
+/// Yields the conjunctions for [`ConjunctionIndex::insert`](crate::index::ConjunctionIndex::insert).
+impl IntoIterator for DisjunctiveNormalForm {
+    type Item = Conjunction;
+    type IntoIter = std::vec::IntoIter<Conjunction>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
 }
 
 impl TryFrom<BooleanExpr> for DisjunctiveNormalForm {

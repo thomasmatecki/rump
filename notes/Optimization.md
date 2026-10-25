@@ -1,3 +1,7 @@
+Superseded by notes/ZeroCopy.md and tracked in GitHub issues (#17):
+ item 1 → #9, item 2 → #9, item 3 → already done (Term.values is a Vec),
+ item 4 → #16, item 5 → #12. Paths below refer to an older layout (src/main.rs).
+
  Performance Optimization Plan for src/main.rs
 
  Context

@@ -37,7 +37,7 @@ pub ExprSource: String = <l:@L> ExprToken+ <r:@R> => input[l..r].to_string();
 
 /// Everything an expression may contain, a superset of what the server
 /// accepts today. Ordering operators and `-` are here already so the client
-/// does not change when the server gains them (TODO 8).
+/// does not change when the server gains them (#4).
 ExprToken: () = {
     Field => (), r"[0-9]+" => (), Str => (),
     "AND" => (), "OR" => (), "NOT" => (), "IN" => (),

@@ -53,7 +53,7 @@ use posting::{ConjunctionId, PostingEntry, PostingList};
 /// - Lists are in [`ConjunctionId`] order because ids are assigned in
 ///   insertion order.
 /// - Buckets are created on first insert. Bucket 0 never matches today; see
-///   TODO(TODO 1).
+///   TODO(#1).
 pub struct ConjunctionIndex {
     /// Posting lists are `Rc` so a [`MatchList`] can snapshot them without
     /// holding a borrow of the index.
@@ -78,7 +78,7 @@ impl ConjunctionIndex {
 
         let posting_list = self.index.entry(size).or_default();
 
-        // TODO(TODO 3): nothing here enforces at most one posting entry per
+        // TODO(#2): nothing here enforces at most one posting entry per
         // (key, value, conjunction) triple, which the match algorithm assumes.
         // Two sources violate it:
         //   - duplicate values inside one term (`age IN {3, 3}`), which yields
@@ -143,7 +143,7 @@ impl ConjunctionIndex {
                     }
                 })
                 .collect();
-            // TODO(TODO 1): No handling for an "Empty" match line. When `size`
+            // TODO(#1): No handling for an "Empty" match line. When `size`
             // is 0 the conjunctions in this bucket are all-negative, and `v` being
             // empty is precisely the *matching* case (the assignment hit none of
             // their negative postings) - but `MatchList` reports no match. This is
@@ -156,7 +156,7 @@ impl ConjunctionIndex {
     }
 
     /// Test-only: how many size buckets the index currently holds. Used to
-    /// assert that queries do not mutate the index. See TODO(TODO 7).
+    /// assert that queries do not mutate the index. See #3.
     #[cfg(test)]
     pub fn bucket_count(&self) -> usize {
         self.index.len()
@@ -488,13 +488,13 @@ mod tests {
     //
     // The tests below assert the *correct* behaviour and currently FAIL, so
     // they are `#[ignore]`d; run them with `cargo test -- --ignored`. Each is
-    // paired with a `TODO(TODO N)` comment at the site that needs fixing.
+    // paired with a `TODO(#N)` comment at the site that needs fixing.
 
-    /// TODO(TODO 1): `state ∉ {CA, NY}` is a size-0 conjunction, so it lives
+    /// TODO(#1): `state ∉ {CA, NY}` is a size-0 conjunction, so it lives
     /// in the `index[0]` bucket and produces no match line. It should match an
     /// assignment that hits none of its negative postings.
     #[test]
-    #[ignore = "TODO 1"]
+    #[ignore = "#1"]
     fn conjunction_index_match_iter_all_negative_conjunction_matches() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -510,10 +510,10 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// TODO(TODO 1): same defect with the negated key absent from the
+    /// TODO(#1): same defect with the negated key absent from the
     /// assignment entirely - `state ∉ {CA, NY}` is vacuously satisfied.
     #[test]
-    #[ignore = "TODO 1"]
+    #[ignore = "#1"]
     fn conjunction_index_match_iter_all_negative_conjunction_key_absent() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -526,10 +526,10 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// TODO(TODO 3): `age ∈ {3, 3}` pushes two posting entries for the same
+    /// TODO(#2): `age ∈ {3, 3}` pushes two posting entries for the same
     /// (key, value, conjunction), so the id is yielded once per duplicate.
     #[test]
-    #[ignore = "TODO 3"]
+    #[ignore = "#2"]
     fn conjunction_index_match_iter_duplicate_values_in_term() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -545,11 +545,11 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// TODO(TODO 3): `b ∈ {2} ∧ b ∉ {3} ∧ b ∈ {2, 3}` is satisfied by
+    /// TODO(#2): `b ∈ {2} ∧ b ∉ {3} ∧ b ∈ {2, 3}` is satisfied by
     /// `b = 2`, but `size()` reports 2 while the assignment can only ever
     /// produce one match line for key `b`, so `k` is unreachable.
     #[test]
-    #[ignore = "TODO 3"]
+    #[ignore = "#2"]
     fn conjunction_index_match_iter_repeated_positive_key_matches() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -566,11 +566,11 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// TODO(TODO 3): `c ∉ {2} ∧ c ∈ {2}` is unsatisfiable, but both entries
+    /// TODO(#2): `c ∉ {2} ∧ c ∈ {2}` is unsatisfiable, but both entries
     /// land in the posting list for (c, 2). `step_off` advances past the
     /// negative entry onto the positive one in the *same* line, which matches.
     #[test]
-    #[ignore = "TODO 3"]
+    #[ignore = "#2"]
     fn conjunction_index_match_iter_contradictory_terms_never_match() {
         let mut inverted_index = ConjunctionIndex::new();
 
