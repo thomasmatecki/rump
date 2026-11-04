@@ -28,26 +28,6 @@ impl Cursor {
             self.pos += 1;
         }
     }
-
-    /// Moves to the first entry with `conj_id >= target`, or to EOL. A
-    /// galloping search: probe 1, 2, 4, … entries ahead until one reaches
-    /// `target`, then binary-search the last gap. A skip of `d` entries costs
-    /// O(log d), so the short skips of lines advancing together stay cheap.
-    ///
-    /// Within a `conj_id` the negated entry sorts first, so that is where a
-    /// seek onto it lands.
-    fn seek(&mut self, target: ConjunctionId) {
-        let rest = &self.postings[self.pos..];
-        let mut hi = 1;
-        while hi < rest.len() && rest[hi].conj_id < target {
-            hi *= 2;
-        }
-        // `rest[lo]` is below `target` (or `lo` is 0) and `rest[hi]`, if any,
-        // is not, so the answer lies in `lo..=hi`.
-        let lo = hi / 2;
-        let hi = hi.min(rest.len());
-        self.pos += lo + rest[lo..hi].partition_point(|e| e.conj_id < target);
-    }
 }
 
 /// A cursor over the posting lists of one key. Lines order by the entry under
@@ -114,17 +94,6 @@ impl MatchLine {
         self.head.as_ref()
     }
 
-    /// Moves every list to its first entry with `conj_id >= target`.
-    fn skip_to(&mut self, target: ConjunctionId) {
-        if self.head.as_ref().is_none_or(|e| e.conj_id >= target) {
-            return;
-        }
-        for cursor in self.cursors_mut() {
-            cursor.seek(target);
-        }
-        self.head = self.min_entry();
-    }
-
     /// Moves every list past the current `conj_id`, so it is seen once.
     #[inline]
     fn advance(&mut self) -> Option<&PostingEntry> {
@@ -189,7 +158,18 @@ impl MatchList {
     /// `conj_id >= conj_id`
     #[inline]
     fn skip_to(&mut self, i: usize, conj_id: ConjunctionId) {
-        self.v[i].skip_to(conj_id);
+        // TODO(#6): a galloping search here measured 14-52% *slower* on
+        // `benches/index.rs`: lines advance together, so nearly every skip
+        // moves 0-1 entries. Revisit only with data where skips are long.
+        let line = &mut self.v[i];
+
+        while let Some(entry) = line.current() {
+            if entry.conj_id < conj_id {
+                line.advance();
+            } else {
+                break;
+            }
+        }
     }
 
     /// Advances every line parked on `conj_id`, so no line yields it again.
@@ -231,11 +211,9 @@ impl Iterator for MatchList {
         // Elements of v must be sorted by conj_id. We sort v by the conj_id at
         // the current cursor of each posting list...
         //
-        // TODO(#7): The loop only needs `v[j]` to be the (j+1)-th smallest
-        // line, `v[..=j]` the smallest j+1, and `v[0]` the minimum:
-        // `select_nth_unstable(j)` plus swapping the minimum of `v[..=j]` into
-        // slot 0. A binary search over `v` would need the full sort; searches
-        // within one line's posting list (`Cursor::seek`) don't.
+        // TODO(#7): This does not need a full sort of the posting lists, but only a
+        // partition; see select_nth_unstable. If we need a binary search
+        // anywhere though, THIS WON'T work (TBD).
         self.v.sort();
         // ... posting lists with a cursor at EOL will be sorted to the end of
         // v, so we can ignore them. As long as the k'th posting list has not
@@ -282,72 +260,7 @@ impl Iterator for MatchList {
 
 #[cfg(test)]
 mod tests {
-    use proptest::prelude::*;
-    use test_case::test_case;
-
     use super::*;
-
-    /// Entries for ids 1, 3, 3 (negated first), 5, 7, 9, 11.
-    fn cursor() -> Cursor {
-        Cursor::new(Rc::new(vec![
-            PostingEntry::new(1, false),
-            PostingEntry::new(3, true),
-            PostingEntry::new(3, false),
-            PostingEntry::new(5, false),
-            PostingEntry::new(7, false),
-            PostingEntry::new(9, false),
-            PostingEntry::new(11, false),
-        ]))
-    }
-
-    #[test_case(0, 0 ; "before first")]
-    #[test_case(1, 0 ; "on current")]
-    #[test_case(2, 1 ; "one ahead")]
-    #[test_case(3, 1 ; "lands on negated entry")]
-    #[test_case(4, 3 ; "between entries")]
-    #[test_case(11, 6 ; "on last")]
-    #[test_case(12, 7 ; "past end")]
-    fn cursor_seek_lands_on_first_entry_at_or_after_target(
-        target: ConjunctionId,
-        expected: usize,
-    ) {
-        let mut c = cursor();
-        c.seek(target);
-        assert_eq!(c.pos, expected);
-    }
-
-    #[test]
-    fn cursor_seek_from_mid_list_and_at_eol() {
-        let mut c = cursor();
-        c.pos = 3;
-        c.seek(10);
-        assert_eq!(c.pos, 6);
-        c.seek(100);
-        assert_eq!(c.pos, 7);
-        c.seek(200);
-        assert_eq!(c.pos, 7);
-    }
-
-    proptest! {
-        /// Galloping lands where a linear scan would.
-        #[test]
-        fn cursor_seek_matches_linear_scan(
-            ids in prop::collection::btree_set(0usize..200, 0..64),
-            start in 0usize..64,
-            target in 0usize..220,
-        ) {
-            let postings: PostingList =
-                ids.into_iter().map(|id| PostingEntry::new(id, false)).collect();
-            let start = start.min(postings.len());
-            let expected = start
-                + postings[start..].iter().take_while(|e| e.conj_id < target).count();
-
-            let mut c = Cursor::new(Rc::new(postings));
-            c.pos = start;
-            c.seek(target);
-            prop_assert_eq!(c.pos, expected);
-        }
-    }
 
     #[test]
     fn next_returns_none_for_empty_match_list() {
