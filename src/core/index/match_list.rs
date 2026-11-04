@@ -5,46 +5,104 @@ use std::rc::Rc;
 
 use super::posting::{ConjunctionId, PostingEntry, PostingList};
 
-/// A cursor over one posting list. Lines order by the entry under the
-/// cursor, with exhausted lines last, so sorting a `Vec<MatchLine>` brings the
-/// smallest live `conj_id` to the front.
+/// A position in one posting list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Cursor {
+    pos: usize,
+    postings: Rc<PostingList>,
+}
+
+impl Cursor {
+    fn new(postings: Rc<PostingList>) -> Self {
+        Self { pos: 0, postings }
+    }
+
+    #[inline]
+    fn current(&self) -> Option<&PostingEntry> {
+        self.postings.get(self.pos)
+    }
+
+    #[inline]
+    fn step_past(&mut self, conj_id: ConjunctionId) {
+        while self.current().is_some_and(|e| e.conj_id == conj_id) {
+            self.pos += 1;
+        }
+    }
+}
+
+/// A cursor over the posting lists of one key. Lines order by the entry under
+/// the cursor, with exhausted lines last, so sorting a `Vec<MatchLine>` brings
+/// the smallest live `conj_id` to the front.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchLine {
-    cursor: usize,
-    postings: Rc<PostingList>,
+    first: Cursor,
+    /// The key's other values' lists; empty, and unallocated, for one list.
+    rest: Vec<Cursor>,
+    /// The smallest entry under any cursor, or `None` at EOL. Cached because
+    /// sorting the lines reads it on every comparison.
+    head: Option<PostingEntry>,
 }
 
 impl MatchLine {
     pub fn new(postings: Rc<PostingList>) -> Self {
-        Self {
-            cursor: 0,
-            postings,
-        }
+        Self::with_cursors(Cursor::new(postings), Vec::new())
     }
 
     /// Merges the posting lists of several values of the *same* key into one
     /// line, so the key counts once toward `k` however many values the
-    /// assignment has for it. Entries are deduplicated by `conj_id`; a negated
-    /// entry wins, since `key ∉ {..}` fails if any assigned value is excluded.
+    /// assignment has for it. The lists are merged as the line advances, not
+    /// copied. Entries are deduplicated by `conj_id`; a negated entry wins,
+    /// since `key ∉ {..}` fails if any assigned value is excluded.
+    ///
+    /// Panics if `lists` is empty.
     pub fn merged(lists: &[&Rc<PostingList>]) -> Self {
-        let mut postings: PostingList =
-            lists.iter().flat_map(|l| l.iter().cloned()).collect();
-        // Negated entries sort first within a `conj_id`, so keeping the first
-        // of each run keeps the negation.
-        postings.sort();
-        postings.dedup_by_key(|e| e.conj_id);
-        Self::new(Rc::new(postings))
+        let (first, rest) = lists.split_first().expect("at least one list");
+        Self::with_cursors(
+            Cursor::new(Rc::clone(first)),
+            rest.iter().map(|l| Cursor::new(Rc::clone(l))).collect(),
+        )
     }
+
+    fn with_cursors(first: Cursor, rest: Vec<Cursor>) -> Self {
+        let mut line = Self {
+            first,
+            rest,
+            head: None,
+        };
+        line.head = line.min_entry();
+        line
+    }
+
+    fn cursors_mut(&mut self) -> impl Iterator<Item = &mut Cursor> {
+        std::iter::once(&mut self.first).chain(self.rest.iter_mut())
+    }
+
+    /// Negated entries sort first within a `conj_id`, so the minimum is the
+    /// negation whenever any list has one.
+    fn min_entry(&self) -> Option<PostingEntry> {
+        std::iter::once(&self.first)
+            .chain(&self.rest)
+            .filter_map(Cursor::current)
+            .min()
+            .cloned()
+    }
+
     /// Returns the current entry at the cursor, or None if we've reached the
     /// end of the postings (EOL).
     #[inline]
     fn current(&self) -> Option<&PostingEntry> {
-        self.postings.get(self.cursor)
+        self.head.as_ref()
     }
 
+    /// Moves every list past the current `conj_id`, so it is seen once.
     #[inline]
     fn advance(&mut self) -> Option<&PostingEntry> {
-        self.cursor += 1;
+        if let Some(conj_id) = self.head.as_ref().map(|e| e.conj_id) {
+            for cursor in self.cursors_mut() {
+                cursor.step_past(conj_id);
+            }
+            self.head = self.min_entry();
+        }
         self.current()
     }
 }
@@ -340,6 +398,38 @@ mod tests {
         );
         assert_eq!(m.next(), Some(2));
         assert_eq!(m.next(), None);
+    }
+
+    #[test]
+    fn merged_line_yields_each_conj_id_once_in_order() {
+        let a = Rc::new(vec![
+            PostingEntry::new(1, false),
+            PostingEntry::new(3, false),
+        ]);
+        let b = Rc::new(vec![
+            PostingEntry::new(1, false),
+            PostingEntry::new(2, false),
+            PostingEntry::new(4, false),
+        ]);
+
+        let m = MatchList::new(1, vec![MatchLine::merged(&[&a, &b])]);
+
+        assert_eq!(m.collect::<Vec<_>>(), vec![1, 2, 3, 4]);
+    }
+
+    /// `key ∉ {..}` fails if any assigned value is excluded, so a negated
+    /// entry in one list knocks out the positive one in another.
+    #[test]
+    fn merged_line_negation_wins() {
+        let a = Rc::new(vec![
+            PostingEntry::new(1, false),
+            PostingEntry::new(2, false),
+        ]);
+        let b = Rc::new(vec![PostingEntry::new(1, true)]);
+
+        let m = MatchList::new(1, vec![MatchLine::merged(&[&a, &b])]);
+
+        assert_eq!(m.collect::<Vec<_>>(), vec![2]);
     }
 
     /// A match advances every line parked on the id, not just the first k.
