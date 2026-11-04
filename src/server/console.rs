@@ -42,8 +42,8 @@ pub fn run(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     }
 }
 
-/// Like [`run`], on the terminal through a line editor. Ctrl-C abandons the
-/// line being edited; Ctrl-D on an empty line exits.
+/// Like [`run`], on the terminal through a line editor. Ctrl-C, or Ctrl-D on
+/// an empty line, exits.
 pub fn run_interactive() -> io::Result<()> {
     let config = Config::builder()
         .auto_add_history(true)
@@ -66,8 +66,7 @@ pub fn run_interactive() -> io::Result<()> {
     loop {
         match editor.readline(PROMPT) {
             Ok(line) => execute(&mut engine, &line, &mut output)?,
-            Err(ReadlineError::Interrupted) => continue,
-            Err(ReadlineError::Eof) => break,
+            Err(ReadlineError::Interrupted | ReadlineError::Eof) => break,
             Err(e) => return Err(io::Error::other(e)),
         }
     }
