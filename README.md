@@ -20,7 +20,7 @@ default>> MATCH {city='NYC' age=25};
     {id=3}
     {id=8}
 ]
-# You can "pipe" these documents if you want you answer in a specific shape. 
+# You can "pipe" these documents if you want your answer in a specific shape. 
 default>> MATCH {city='NYC' age=25} | {&id, $age};
 <<[
     {id=3, age=25}

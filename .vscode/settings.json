@@ -1,6 +1,6 @@
 {
     "rust-analyzer.cargo.buildScripts.enable": true,
     "terminal.integrated.macOptionIsMeta": true,
-    "explorer.sortOrder": "mixed",
+    //    "explorer.sortOrder": "mixed",
     "todo-tree.ripgrep.ripgrep": "/usr/bin/rg"
 }

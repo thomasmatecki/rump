@@ -119,7 +119,12 @@ impl Conjunction {
 }
 
 /// `t`'s values minus `excluded`, sorted and deduplicated, or `None` if none
-/// are left.
+/// are left. With `excluded = {4}`:
+///
+/// ```text
+/// age ∈ {5, 3, 4, 3}  →  Some(age ∈ {3, 5})
+/// age ∈ {4}           →  None
+/// ```
 fn without(t: &Term, excluded: Option<&BTreeSet<&Value>>) -> Option<Term> {
     let values: BTreeSet<&Value> = t
         .values
@@ -131,7 +136,14 @@ fn without(t: &Term, excluded: Option<&BTreeSet<&Value>>) -> Option<Term> {
 }
 
 /// Drops each `∈` term implied by a smaller one on its key (`A ⊆ B`).
-/// Smallest first, so equal terms collapse to one.
+/// Smallest first, so equal terms collapse to one:
+///
+/// ```text
+/// b ∈ {2, 3}, b ∈ {2}, b ∈ {2}, tag ∈ {a}, tag ∈ {b}
+///   →  b ∈ {2}, tag ∈ {a}, tag ∈ {b}
+/// ```
+///
+/// `{a}` and `{b}` are incomparable, so both `tag` terms stay.
 fn drop_implied(mut terms: Vec<Term>) -> Vec<Term> {
     terms.sort_by(|a, b| {
         (&a.key, a.values.len()).cmp(&(&b.key, b.values.len()))
