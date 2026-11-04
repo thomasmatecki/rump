@@ -52,12 +52,18 @@ use posting::{ConjunctionId, PostingEntry, PostingList};
 /// - A term posts once per value, so `age ∈ {3, 4}` appears under both.
 /// - Lists are in [`ConjunctionId`] order because ids are assigned in
 ///   insertion order.
-/// - Buckets are created on first insert. Bucket 0 never matches today; see
-///   TODO(#1).
+/// - Buckets are created on first insert.
+/// - Size-0 conjunctions are also listed positively in `zero` (`[(c4, ∈)]`
+///   here); see [`match_lists_for`](Self::match_lists_for).
 pub struct ConjunctionIndex {
     /// Posting lists are `Rc` so a [`MatchList`] can snapshot them without
     /// holding a borrow of the index.
     index: HashMap<usize, HashMap<Rc<KeyValue>, Rc<PostingList>>>,
+    /// A positive entry for every size-0 conjunction. The paper's synthetic
+    /// always-true predicate `Z`, kept out of the key-value space: an
+    /// all-negative conjunction has no positive posting of its own, so without
+    /// this line an assignment that avoids its exclusions never reaches it.
+    zero: Rc<PostingList>,
     /// Addressed by [`ConjunctionId`].
     conjunctions: Vec<Conjunction>,
 }
@@ -66,6 +72,7 @@ impl ConjunctionIndex {
     pub fn new() -> Self {
         Self {
             index: HashMap::new(),
+            zero: Rc::new(PostingList::new()),
             conjunctions: Vec::new(),
         }
     }
@@ -75,6 +82,11 @@ impl ConjunctionIndex {
     pub fn insert(&mut self, conjunction: Conjunction) -> ConjunctionId {
         let idx = self.conjunctions.len();
         let size = conjunction.size();
+
+        if size == 0 {
+            // Copy-on-write, as for the posting lists below.
+            Rc::make_mut(&mut self.zero).push(PostingEntry::new(idx, false));
+        }
 
         let posting_list = self.index.entry(size).or_default();
 
@@ -118,6 +130,11 @@ impl ConjunctionIndex {
 
     /// Builds a [`MatchList`] over the size-`size` bucket for `assignment`.
     ///
+    /// Bucket 0 always gets the `zero` line, which every assignment satisfies.
+    /// It counts as the one line a size-0 conjunction needs, and the
+    /// assignment's lines can only knock conjunctions out of it with negated
+    /// entries.
+    ///
     /// The result is a snapshot: it shares the posting lists as they are now,
     /// and a later [`insert`](Self::insert) copies rather than mutates them,
     /// so conjunctions added afterwards are not visible to it.
@@ -129,7 +146,7 @@ impl ConjunctionIndex {
         if let Some(k_posting_lists) = self.index.get(&size) {
             // One match line per distinct key, not per (key, value): `k` counts
             // keys, so several values of one key must not satisfy it alone.
-            let v = group_by_key(assignment)
+            let mut v = group_by_key(assignment)
                 .into_iter()
                 .filter_map(|kvs| {
                     let lists: Vec<_> = kvs
@@ -142,13 +159,10 @@ impl ConjunctionIndex {
                         _ => Some(MatchLine::merged(&lists)),
                     }
                 })
-                .collect();
-            // TODO(#1): No handling for an "Empty" match line. When `size`
-            // is 0 the conjunctions in this bucket are all-negative, and `v` being
-            // empty is precisely the *matching* case (the assignment hit none of
-            // their negative postings) - but `MatchList` reports no match. This is
-            // the query-side half of the `Conjunction::size` TODO.
-
+                .collect::<Vec<_>>();
+            if size == 0 {
+                v.push(MatchLine::new(Rc::clone(&self.zero)));
+            }
             MatchList::new(size, v)
         } else {
             MatchList::new(size, Vec::new())
@@ -313,7 +327,7 @@ mod tests {
         assert_eq!(match_list.size(), expected);
     }
 
-    #[test_case(0, 1 ; "one match k=0")]
+    #[test_case(0, 2 ; "state and zero lines k=0")]
     #[test_case(1, 1 ; "one match k=1")]
     #[test_case(2, 3 ; "three matches k=2")]
     #[test_case(3, 0 ; "no match k=3")]
@@ -326,6 +340,7 @@ mod tests {
         // | K |  Key        | Posting List           |
         // |---+-------------+------------------------+
         // | 0 | (state, CA) | (6, /∈)                |
+        // |   | zero        | (6, ∈)                 |
         // |---+-------------+------------------------+
         // | 1 | (age, 3)    | (5, ∈)                 |
         // |---+-------------+------------------------+
@@ -496,11 +511,9 @@ mod tests {
     // they are `#[ignore]`d; run them with `cargo test -- --ignored`. Each is
     // paired with a `TODO(#N)` comment at the site that needs fixing.
 
-    /// TODO(#1): `state ∉ {CA, NY}` is a size-0 conjunction, so it lives
-    /// in the `index[0]` bucket and produces no match line. It should match an
-    /// assignment that hits none of its negative postings.
+    /// `state ∉ {CA, NY}` is a size-0 conjunction. It matches an assignment
+    /// that hits none of its negative postings.
     #[test]
-    #[ignore = "#1"]
     fn conjunction_index_match_iter_all_negative_conjunction_matches() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -516,10 +529,9 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// TODO(#1): same defect with the negated key absent from the
-    /// assignment entirely - `state ∉ {CA, NY}` is vacuously satisfied.
+    /// With the negated key absent from the assignment, `state ∉ {CA, NY}` is
+    /// vacuously satisfied.
     #[test]
-    #[ignore = "#1"]
     fn conjunction_index_match_iter_all_negative_conjunction_key_absent() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -530,6 +542,36 @@ mod tests {
             .collect();
 
         assert_eq!(matches, vec![0]);
+    }
+
+    /// Only the all-negative conjunction whose exclusions the assignment hits
+    /// drops out of bucket 0; the others, and positive ones, are unaffected.
+    #[test]
+    fn conjunction_index_match_iter_all_negative_conjunction_excluded() {
+        let mut inverted_index = ConjunctionIndex::new();
+
+        inverted_index.insert(Conjunction::new(C6.clone()));
+        inverted_index.insert(Conjunction::new(vec![Term::not_in(
+            "age",
+            vec![Value::Integer(3)],
+        )]));
+        inverted_index.insert(Conjunction::new(vec![Term::is_in(
+            "age",
+            vec![Value::Integer(3)],
+        )]));
+
+        let matches: Vec<ConjunctionId> = inverted_index
+            .match_iter(&vec![
+                KeyValue::new("state", Value::String("CA".to_string())),
+                KeyValue::new("age", Value::Integer(4)),
+            ])
+            .collect();
+        assert_eq!(matches, vec![1]);
+
+        let matches: Vec<ConjunctionId> = inverted_index
+            .match_iter(&vec![KeyValue::new("age", Value::Integer(3))])
+            .collect();
+        assert_eq!(matches, vec![0, 2]);
     }
 
     /// TODO(#2): `age ∈ {3, 3}` pushes two posting entries for the same

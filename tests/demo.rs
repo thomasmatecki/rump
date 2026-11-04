@@ -6,8 +6,7 @@ use rump::core::expr::{self, normalize::DisjunctiveNormalForm};
 use rump::core::index::ConjunctionIndex;
 
 /// Uses `OR` under `AND`, a negated group (De Morgan), `IN`, `NOT IN` and
-/// `!=`. Every conjunction it expands to keeps at least one positive term:
-/// all-negative conjunctions never match yet (#1).
+/// `!=`.
 const EXPRESSION: &str = "(city IN {'NYC', 'ATL'} OR state = 'CA') \
      AND NOT (age = 3 OR tier != 'gold') \
      AND device NOT IN {'tv'}";

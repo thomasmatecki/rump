@@ -85,11 +85,8 @@ impl MatchList {
         // `k` Is is the number of matches needed to satisfy the assignment. The
         // match list will return a conjunction id if and only if it is present
         // in at least k of the match lines and the operations is not negated.
-        // TODO(#1): `saturating_sub` collapses k=0 into k=1, so a
-        // zero-size (all-negative) conjunction is treated as needing one
-        // positive line. k=0 should instead mean "matches unless a negative
-        // posting knocks it out", which an empty `v` cannot express today.  See
-        // the TODOs on `Conjunction::size` and `match_lists_for`.
+        // k=0 also needs one line: bucket 0 comes with an always-satisfied
+        // line from `ConjunctionIndex::match_lists_for`.
         let j = k.saturating_sub(1);
         Self { j, v }
     }
