@@ -3,11 +3,11 @@
 
 use lalrpop_util::ParseError;
 
-use crate::assignment::{KeyValue, Value};
-use crate::commands::ast::{Command, Projection};
-use crate::commands::error::CommandError;
-use crate::commands::grammar;
-use crate::document::Document;
+use crate::core::assignment::{KeyValue, Value};
+use crate::core::commands::ast::{Command, Projection};
+use crate::core::commands::error::CommandError;
+use crate::core::commands::grammar;
+use crate::core::document::Document;
 
 fn kv(key: &str, value: impl Into<Value>) -> KeyValue {
     KeyValue::new(key, value.into())

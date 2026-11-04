@@ -1,6 +1,6 @@
 //! The expression tree, shared by the grammar and normalization.
 
-use crate::term::Term;
+use crate::core::term::Term;
 
 /// Expression tree as parsed. The grammar extends a chain like `a OR b OR c`
 /// into one n-ary node, so depth grows only with parentheses and `NOT`.
@@ -22,7 +22,7 @@ impl From<Term> for BooleanExpr {
 mod tests {
     use super::*;
 
-    use crate::assignment::Value;
+    use crate::core::assignment::Value;
 
     #[test]
     fn bool_expr_from_term() {

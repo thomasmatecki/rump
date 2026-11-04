@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::assignment::Value;
-use crate::expr::ast::BooleanExpr;
-use crate::expr::error::ExprError;
-use crate::term::{Conjunction, Term};
+use crate::core::assignment::Value;
+use crate::core::expr::ast::BooleanExpr;
+use crate::core::expr::error::ExprError;
+use crate::core::term::{Conjunction, Term};
 
 /// DNF is exponential in the worst case (`AND` of n two-way `OR`s yields 2ⁿ
 /// conjunctions), so one query could otherwise exhaust CPU and memory. The
@@ -38,7 +38,7 @@ impl DisjunctiveNormalForm {
     }
 }
 
-/// Yields the conjunctions for [`ConjunctionIndex::insert`](crate::index::ConjunctionIndex::insert).
+/// Yields the conjunctions for [`ConjunctionIndex::insert`](crate::core::index::ConjunctionIndex::insert).
 impl IntoIterator for DisjunctiveNormalForm {
     type Item = Conjunction;
     type IntoIter = std::vec::IntoIter<Conjunction>;

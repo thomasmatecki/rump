@@ -1,7 +1,7 @@
 //! Boolean expressions, from text to the DNF the index stores:
 //!
 //! 1. The grammar parses text into an [`ast`] tree, building each clause
-//!    directly as a [`Term`](crate::term::Term).
+//!    directly as a [`Term`](crate::core::term::Term).
 //! 2. [`normalize`] pushes `NOT` down to the terms (De Morgan), distributes
 //!    `AND` over `OR` in the same pass, and simplifies each conjunction.
 
@@ -15,11 +15,11 @@ lalrpop_mod!(
     // The first definition of a link reference wins, so this sends the
     // reference doc's `[commands]` link to the module instead of the `.md`
     // file it names on GitHub.
-    #[doc = "[commands]: crate::commands::grammar"]
-    #[doc = include_str!("../docs/boolean_expr.md")]
-    #[doc = include_str!("../docs/mermaid.html")]
+    #[doc = "[commands]: crate::core::commands::grammar"]
+    #[doc = include_str!("../../../docs/boolean_expr.md")]
+    #[doc = include_str!("../../../docs/mermaid.html")]
     pub grammar,
-    "/expr/grammar.rs"
+    "/core/expr/grammar.rs"
 );
 
 #[cfg(test)]

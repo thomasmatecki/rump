@@ -3,10 +3,10 @@ use std::vec::Vec;
 
 use lalrpop_util::ParseError;
 
-use crate::assignment::Value;
-use crate::expr::ast::BooleanExpr;
-use crate::expr::error::ExprError;
-use crate::term::Term;
+use crate::core::assignment::Value;
+use crate::core::expr::ast::BooleanExpr;
+use crate::core::expr::error::ExprError;
+use crate::core::term::Term;
 
 grammar;
 

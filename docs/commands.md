@@ -1,12 +1,12 @@
 # Command Grammar
 
 This is the reference for the command language defined in
-[`src/commands/grammar.lalrpop`](../src/commands/grammar.lalrpop).
+[`src/core/commands/grammar.lalrpop`](../src/core/commands/grammar.lalrpop).
 The grammar is compiled by [LALRPOP](https://github.com/lalrpop/lalrpop) into
 `grammar::CommandParser` (plus `grammar::ExprSourceParser`, used mainly in
 tests).
 
-```rust
+```rust,ignore
 let command = grammar::CommandParser::new()
     .parse("MATCH {city='NYC' age=25} | {&id, $age};")?;
 ```
@@ -22,7 +22,7 @@ There are two commands. `INSERT` stores a **document** under a boolean
 expression. `MATCH` takes an **assignment** and returns every stored document
 whose expression it satisfies, optionally narrowed by a **projection**.
 
-```
+```text
 INSERT city IN {'NYC', 'ATL'} AND age = 25 MATCHES {id=8}
 MATCH {city='NYC' age=25} | {&id, $age};
 ```

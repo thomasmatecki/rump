@@ -3,10 +3,10 @@ use std::vec::Vec;
 
 use lalrpop_util::ParseError;
 
-use crate::assignment::{Assignment, KeyValue, Value};
-use crate::commands::ast::{Command, Projection};
-use crate::commands::error::CommandError;
-use crate::document::Document;
+use crate::core::assignment::{Assignment, KeyValue, Value};
+use crate::core::commands::ast::{Command, Projection};
+use crate::core::commands::error::CommandError;
+use crate::core::document::Document;
 
 grammar;
 

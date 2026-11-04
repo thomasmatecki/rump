@@ -2,12 +2,12 @@
 
 use lalrpop_util::ParseError;
 
-use crate::assignment::Value;
-use crate::expr::ast::BooleanExpr;
-use crate::expr::error::ExprError;
-use crate::expr::grammar;
-use crate::expr::normalize::DisjunctiveNormalForm;
-use crate::term::Term;
+use crate::core::assignment::Value;
+use crate::core::expr::ast::BooleanExpr;
+use crate::core::expr::error::ExprError;
+use crate::core::expr::grammar;
+use crate::core::expr::normalize::DisjunctiveNormalForm;
+use crate::core::term::Term;
 
 #[test]
 fn parse_num() {

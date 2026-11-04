@@ -4,57 +4,99 @@
         {
             "type": "lldb",
             "request": "launch",
-            "name": "Debug rump (bin)",
+            "name": "Debug rump-server (console)",
             "cargo": {
                 "args": [
                     "build",
-                    "--bin=rump",
+                    "--bin=rump-server",
                     "--package=rump"
                 ],
                 "filter": {
-                    "name": "rump",
-                    "kind": "bin"
-                }
-            },
-            "args": [],
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "type": "lldb",
-            "request": "launch",
-            "name": "Debug rump (tests)",
-            "cargo": {
-                "args": [
-                    "test",
-                    "--no-run",
-                    "--package=rump"
-                ],
-                "filter": {
-                    "name": "rump",
-                    "kind": "bin"
-                }
-            },
-            "args": [],
-            "cwd": "${workspaceFolder}"
-        },
-        {
-            "type": "lldb",
-            "request": "launch",
-            "name": "Debug rump (with args)",
-            "cargo": {
-                "args": [
-                    "build",
-                    "--bin=rump",
-                    "--package=rump"
-                ],
-                "filter": {
-                    "name": "rump",
+                    "name": "rump-server",
                     "kind": "bin"
                 }
             },
             "args": [
-                "--help"
+                "--console"
             ],
+            "terminal": "integrated",
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug rump-server (network)",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=rump-server",
+                    "--package=rump"
+                ],
+                "filter": {
+                    "name": "rump-server",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug unit tests (lib)",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--lib",
+                    "--package=rump"
+                ],
+                "filter": {
+                    "name": "rump",
+                    "kind": "lib"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug integration test (demo)",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--test=demo",
+                    "--package=rump"
+                ],
+                "filter": {
+                    "name": "demo",
+                    "kind": "test"
+                }
+            },
+            "args": [
+                "--nocapture"
+            ],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug integration test (console)",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--test=console",
+                    "--package=rump"
+                ],
+                "filter": {
+                    "name": "console",
+                    "kind": "test"
+                }
+            },
+            "args": [],
             "cwd": "${workspaceFolder}"
         }
     ]

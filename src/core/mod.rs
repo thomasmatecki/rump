@@ -1,0 +1,8 @@
+//! The language and the index, shared by the client and the server.
+
+pub mod assignment;
+pub mod commands;
+pub mod document;
+pub mod expr;
+pub mod index;
+pub mod term;

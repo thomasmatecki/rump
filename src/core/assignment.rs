@@ -52,9 +52,13 @@ impl KeyValue {
     pub fn key(&self) -> &str {
         &self.key
     }
+
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
 }
 
 /// The attributes being matched against stored conjunctions. A key may repeat
 /// to express a multi-valued attribute; see
-/// [`MatchLine::merged`](crate::index::match_list::MatchLine::merged).
+/// [`MatchLine::merged`](crate::core::index::match_list::MatchLine::merged).
 pub type Assignment = Vec<KeyValue>;

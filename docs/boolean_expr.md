@@ -1,13 +1,13 @@
 # Boolean Expression Grammar
 
 This is the reference for the expression language defined in
-[`src/expr/grammar.lalrpop`](../src/expr/grammar.lalrpop).
+[`src/core/expr/grammar.lalrpop`](../src/core/expr/grammar.lalrpop).
 The grammar is compiled by [LALRPOP](https://github.com/lalrpop/lalrpop) into
 `grammar::ExprParser` (plus parsers for each `pub` sub-rule, used mainly in
 tests). The `INSERT` and `MATCH` commands have a separate grammar; see
 [Command Grammar][commands].
 
-```rust
+```rust,ignore
 let expr = grammar::ExprParser::new()
     .parse("(age=3 OR age=4) AND event_id IN {'purchase','visit'}")?;
 ```
@@ -17,7 +17,7 @@ let expr = grammar::ExprParser::new()
 An expression combines **clauses** with `AND`, `OR`, `NOT`, and parentheses.
 A clause compares a **field** with a **value** or a **set** of values.
 
-```
+```text
 city = 'NYC' AND NOT (age = 3 OR age IN {40, 50})
 ```
 

@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::assignment::Value;
+use crate::core::assignment::Value;
 
 /// A membership predicate on a single key: `key ∈ values`, or `key ∉ values`
 /// when `negated` is set.

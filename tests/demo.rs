@@ -1,22 +1,9 @@
-/*
-  ██████╗ ██╗   ██╗███╗   ███╗██████╗
-  ██╔══██╗██║   ██║████╗ ████║██╔══██╗
-  ██████╔╝██║   ██║██╔████╔██║██████╔╝
-  ██╔══██╗██║   ██║██║╚██╔╝██║██╔═══╝
-  ██║  ██║╚██████╔╝██║ ╚═╝ ██║██║
-  ╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝╚═╝
-*/
+//! End to end through the core: parse an expression, normalize it to DNF,
+//! index it, and match assignments parsed from `MATCH` commands.
 
-mod assignment;
-mod commands;
-mod document;
-mod expr;
-mod index;
-mod term;
-
-use commands::ast::Command;
-use expr::normalize::DisjunctiveNormalForm;
-use index::ConjunctionIndex;
+use rump::core::commands::{self, ast::Command};
+use rump::core::expr::{self, normalize::DisjunctiveNormalForm};
+use rump::core::index::ConjunctionIndex;
 
 /// Uses `OR` under `AND`, a negated group (De Morgan), `IN`, `NOT IN` and
 /// `!=`. Every conjunction it expands to keeps at least one positive term:
@@ -35,7 +22,8 @@ const MATCHES: [(&str, bool); 6] = [
     ("MATCH {city='ATL' tier='gold' device='tv'}", false),
 ];
 
-fn main() {
+#[test]
+fn expression_matches_expected_assignments() {
     // Parse: text -> BooleanExpr.
     let parsed = expr::grammar::ExprParser::new()
         .parse(EXPRESSION)
@@ -66,14 +54,10 @@ fn main() {
         };
         let hits: Vec<_> = index.match_iter(&assignment).collect();
         let matched = !hits.is_empty();
-        let status = if matched == expected {
-            "ok"
-        } else {
-            "UNEXPECTED"
-        };
         println!(
-            "{text:<48} -> {} via {hits:?} [{status}]",
+            "{text:<48} -> {} via {hits:?}",
             if matched { "match   " } else { "no match" },
         );
+        assert_eq!(matched, expected, "{text}");
     }
 }

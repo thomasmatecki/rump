@@ -16,7 +16,7 @@ None of this is benchmarked yet; the ranking is by reasoning, not measurement.
 ### 1. Intern keys and values as integer ids (`src/dictionary.rs`) — #9
 
 - **Today:** every posting-list lookup hashes and compares a `String` key, plus
-  a `String` value for string values (`index.rs:137`).
+  a `String` value for string values (`index/mod.rs:137`).
 - **Change:** a dictionary maps each key and value string to a `u32` once. The
   index is keyed by a `u64` `(key_id, value_id)` pair, with a fast integer
   hasher such as foldhash or FxHash.
@@ -29,7 +29,7 @@ None of this is benchmarked yet; the ranking is by reasoning, not measurement.
 - **Today:** `match_lists_for` runs once for each size bucket `0..=k_max`, and
   each run looks up every key-value of the assignment again. That's
   buckets × key-values hash lookups per query. `match_iter` also scans all
-  bucket sizes on every call (`index.rs:171`).
+  bucket sizes on every call (`index/mod.rs:171`).
 - **Change:** flip the layout to `kv_id → [posting list per size]`, a `Vec`
   indexed by size. Each key-value is looked up once, and the buckets are plain
   array indexing.
@@ -47,7 +47,7 @@ None of this is benchmarked yet; the ranking is by reasoning, not measurement.
 - **Today:** each `MatchLine` holds an `Rc<PostingList>`, so every line costs a
   reference-count increment and decrement. Worse, `insert` uses copy-on-write:
   if any query result is still alive, it **clones the entire posting list**
-  (`index.rs:109`).
+  (`index/mod.rs:109`).
 - **Change:** `MatchList<'a>` holds `&'a [u32]` slices. Queries become
   zero-copy and inserts never clone.
 - **Cost:** the borrow checker forbids inserting while a query result is alive.
@@ -98,7 +98,7 @@ None of this is benchmarked yet; the ranking is by reasoning, not measurement.
 
 ## Insert path (not latency-critical, but wasteful) — #16
 
-- **`index.rs:99` allocates on every value,** even when the entry already
+- **`index/mod.rs:99` allocates on every value,** even when the entry already
   exists: a new `String` key and an `Rc` for each one. Interning makes this a
   single integer.
 - **`conjunctions: Vec<Conjunction>`** stores a full copy of every conjunction

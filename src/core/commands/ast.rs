@@ -1,7 +1,7 @@
 //! Statements of the query language, as parsed.
 
-use crate::assignment::Assignment;
-use crate::document::Document;
+use crate::core::assignment::Assignment;
+use crate::core::document::Document;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {

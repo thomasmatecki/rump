@@ -1,0 +1,43 @@
+//! Drives the server console as a user would, with the README's commands.
+
+use rump::server::console;
+
+fn session(input: &str) -> String {
+    let mut output = Vec::new();
+    console::run(input.as_bytes(), &mut output).expect("console runs");
+    String::from_utf8(output).expect("output is UTF-8")
+}
+
+#[test]
+fn insert_then_match() {
+    let output = session(
+        "INSERT city='NYC' AND age=25 MATCHES {id=3}\n\
+         INSERT city IN {'NYC', 'ATL'} AND (age=25 OR age=26) MATCHES {id=8}\n\
+         INSERT city='ATL' MATCHES {id=9}\n\
+         MATCH {city='NYC' age=25};\n\
+         MATCH {city='NYC' age=25} | {&id, $age};\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted 1 conjunction(s)\n\
+         default> <<inserted 2 conjunction(s)\n\
+         default> <<inserted 1 conjunction(s)\n\
+         default> <<[\n    {id=3}\n    {id=8}\n]\n\
+         default> <<[\n    {id=3, age=25}\n    {id=8, age=25}\n]\n\
+         default> \n"
+    );
+}
+
+#[test]
+fn errors_do_not_end_the_session() {
+    let output =
+        session("MATCH nonsense\nINSERT city= MATCHES {id=1}\nMATCH {a=1}\n");
+    // Parser errors span several lines, so check the prompts in order.
+    let prompts: Vec<_> = output.split("default> ").skip(1).collect();
+    assert!(prompts[0].starts_with("error: invalid command"), "{output}");
+    assert!(
+        prompts[1].starts_with("error: invalid expression"),
+        "{output}"
+    );
+    assert_eq!(prompts[2], "<<[\n]\n", "{output}");
+}

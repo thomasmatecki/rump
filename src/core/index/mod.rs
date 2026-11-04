@@ -7,8 +7,8 @@ pub mod posting;
 
 use std::{collections::HashMap, rc::Rc};
 
-use crate::assignment::{Assignment, KeyValue};
-use crate::term::{Conjunction, Term};
+use crate::core::assignment::{Assignment, KeyValue};
+use crate::core::term::{Conjunction, Term};
 use match_list::{MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
 
@@ -175,6 +175,12 @@ impl ConjunctionIndex {
     }
 }
 
+impl Default for ConjunctionIndex {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Groups an assignment's key-values by key, in first-seen key order.
 fn group_by_key(assignment: &Assignment) -> Vec<Vec<&KeyValue>> {
     let mut groups: Vec<Vec<&KeyValue>> = Vec::new();
@@ -190,7 +196,7 @@ fn group_by_key(assignment: &Assignment) -> Vec<Vec<&KeyValue>> {
 #[cfg(test)]
 mod tests {
 
-    use crate::assignment::Value;
+    use crate::core::assignment::Value;
 
     use super::*;
 
