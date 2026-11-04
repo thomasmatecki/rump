@@ -24,7 +24,7 @@ const HISTORY_FILE: &str = ".rump_history";
 /// Offered on Tab, matched case-insensitively against the word before the
 /// cursor.
 const KEYWORDS: [&str; 7] =
-    ["INSERT", "MATCHES", "MATCH", "AND", "OR", "NOT", "IN"];
+    ["INSERT", "MATCHING", "MATCH", "AND", "OR", "NOT", "IN"];
 
 /// Runs until end of input. A failed command prints its error and the
 /// prompt continues.
@@ -200,7 +200,7 @@ mod tests {
         assert_eq!(is_open(input), expected);
     }
 
-    #[test_case("MAT", &["MATCHES", "MATCH"] ; "prefix")]
+    #[test_case("MAT", &["MATCHING", "MATCH"] ; "prefix")]
     #[test_case("INSERT a=1 a", &["AND"] ; "lowercase")]
     #[test_case("MATCH {city", &[] ; "field name")]
     #[test_case("MATCH ", &[] ; "empty word")]

@@ -20,8 +20,8 @@ pub Command: Command = {
     <Match> ";"?,
 };
 
-/// ::= "INSERT" ExprSource "MATCHES" Document
-Insert: Command = "INSERT" <expr:ExprSource> "MATCHES" <document:Document> =>
+/// ::= "INSERT" ExprSource "MATCHING" Document
+Insert: Command = "INSERT" <expr:ExprSource> "MATCHING" <document:Document> =>
     Command::Insert { expr, document };
 
 /// ::= "MATCH" Assignment ("|" ProjectionList)?
@@ -31,7 +31,7 @@ Match: Command = "MATCH" <assignment:Assignment> <projection:("|" <ProjectionLis
 /// ::= ExprToken+, kept as the exact source text.
 ///
 /// The expression is lexed, not parsed: the server parses it with the
-/// expression grammar. Lexing is what lets a string like `'MATCHES'` appear
+/// expression grammar. Lexing is what lets a string like `'MATCHING'` appear
 /// inside it without ending it.
 pub ExprSource: String = <l:@L> ExprToken+ <r:@R> => input[l..r].to_string();
 

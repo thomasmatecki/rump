@@ -5,7 +5,7 @@ use crate::core::document::Document;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// `INSERT <expr> MATCHES <document>`: store `document` under `expr`.
+    /// `INSERT <expr> MATCHING <document>`: store `document` under `expr`.
     /// `expr` is unparsed source text; the server parses it.
     Insert { expr: String, document: Document },
     /// `MATCH <assignment> [| <projection>]`: every document whose

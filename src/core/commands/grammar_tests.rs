@@ -16,7 +16,7 @@ fn kv(key: &str, value: impl Into<Value>) -> KeyValue {
 #[test]
 fn parse_insert_command() {
     let c = grammar::CommandParser::new()
-        .parse("INSERT city IN {'NYC', 'ATL'} AND age=25 MATCHES {id=8}");
+        .parse("INSERT city IN {'NYC', 'ATL'} AND age=25 MATCHING {id=8}");
     assert_eq!(
         c.unwrap(),
         Command::Insert {
@@ -29,8 +29,8 @@ fn parse_insert_command() {
 
 #[test]
 fn parse_insert_keeps_expression_source_exactly() {
-    let source = "NOT (a = 'MATCHES'  OR  b IN {1,2})";
-    let text = format!("INSERT {source} MATCHES {{id=1}}");
+    let source = "NOT (a = 'MATCHING'  OR  b IN {1,2})";
+    let text = format!("INSERT {source} MATCHING {{id=1}}");
     let c = grammar::CommandParser::new().parse(&text);
     let Command::Insert { expr, .. } = c.unwrap() else {
         panic!("not an insert");
@@ -42,7 +42,7 @@ fn parse_insert_keeps_expression_source_exactly() {
 fn parse_insert_does_not_validate_the_expression() {
     // Ordering comparisons and lowercase `and` are the server's to reject.
     let c = grammar::CommandParser::new()
-        .parse("INSERT city='NYC' and age>=3 MATCHES {id=3}");
+        .parse("INSERT city='NYC' and age>=3 MATCHING {id=3}");
     let Command::Insert { expr, .. } = c.unwrap() else {
         panic!("not an insert");
     };
@@ -53,7 +53,7 @@ fn parse_insert_does_not_validate_the_expression() {
 fn parse_insert_requires_an_expression() {
     assert!(
         grammar::CommandParser::new()
-            .parse("INSERT MATCHES {id=3}")
+            .parse("INSERT MATCHING {id=3}")
             .is_err()
     );
 }
@@ -61,7 +61,7 @@ fn parse_insert_requires_an_expression() {
 #[test]
 fn parse_insert_document_with_several_fields() {
     let c = grammar::CommandParser::new()
-        .parse("INSERT age=3 MATCHES {id=3, name='kid'};");
+        .parse("INSERT age=3 MATCHING {id=3, name='kid'};");
     let Command::Insert { document, .. } = c.unwrap() else {
         panic!("not an insert");
     };
@@ -72,7 +72,7 @@ fn parse_insert_document_with_several_fields() {
 #[test]
 fn parse_insert_rejects_duplicate_document_field() {
     let c = grammar::CommandParser::new()
-        .parse("INSERT age=3 MATCHES {id=3, id=4}");
+        .parse("INSERT age=3 MATCHING {id=3, id=4}");
     assert_eq!(
         c.unwrap_err(),
         ParseError::User {

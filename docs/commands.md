@@ -23,7 +23,7 @@ expression. `MATCH` takes an **assignment** and returns every stored document
 whose expression it satisfies, optionally narrowed by a **projection**.
 
 ```text
-INSERT city IN {'NYC', 'ATL'} AND age = 25 MATCHES {id=8}
+INSERT city IN {'NYC', 'ATL'} AND age = 25 MATCHING {id=8}
 MATCH {city='NYC' age=25} | {&id, $age};
 ```
 
@@ -38,7 +38,7 @@ between tokens.
 ```ebnf
 command     ::= ( insert | match ) [ ";" ] ;
 
-insert      ::= "INSERT" expr_source "MATCHES" document ;
+insert      ::= "INSERT" expr_source "MATCHING" document ;
 
 match       ::= "MATCH" assignment [ "|" projection ] ;
 
@@ -92,7 +92,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    s(( )) --> kw(["INSERT"]) --> x[expr_source] --> ms(["MATCHES"]) --> d[document] --> e(( ))
+    s(( )) --> kw(["INSERT"]) --> x[expr_source] --> ms(["MATCHING"]) --> d[document] --> e(( ))
 ```
 
 ### match
@@ -105,7 +105,7 @@ flowchart LR
 
 ### expr_source
 
-One or more expression tokens, up to `MATCHES`. The tokens are not checked
+One or more expression tokens, up to `MATCHING`. The tokens are not checked
 against the expression grammar; their source text is kept as written.
 
 ```mermaid
@@ -236,7 +236,7 @@ The parser produces a `Command`:
 
 | Syntax                         | Result                                                          |
 |--------------------------------|-----------------------------------------------------------------|
-| `INSERT x MATCHES {k=v, …}`    | `Command::Insert { expr: "x", document }`                       |
+| `INSERT x MATCHING {k=v, …}`   | `Command::Insert { expr: "x", document }`                       |
 | `MATCH {k=v …}`                | `Command::Match { assignment, projection: None }`               |
 | `MATCH {k=v …} \| {i, …}`      | `Command::Match { assignment, projection: Some(vec![i, …]) }`   |
 
@@ -261,15 +261,15 @@ A repeated key means different things in the two field lists:
 
 ## Lexical notes and limitations
 
-- **Keywords are uppercase and reserved.** `INSERT`, `MATCH`, `MATCHES`,
+- **Keywords are uppercase and reserved.** `INSERT`, `MATCH`, `MATCHING`,
   `AND`, `OR`, `NOT`, and `IN` are all tokens of this grammar, so none of them
   can be a field name in a document, assignment, or projection. `INSERT`,
-  `MATCH`, and `MATCHES` also can't appear inside an `INSERT` expression.
+  `MATCH`, and `MATCHING` also can't appear inside an `INSERT` expression.
 - **The expression is lexed, not parsed.** Any run of `expr_token`s is
-  accepted, so `INSERT city='NYC' and age>=3 MATCHES {id=3}` gets through the
+  accepted, so `INSERT city='NYC' and age>=3 MATCHING {id=3}` gets through the
   client and is rejected by the server (lowercase `and`, and ordering
   comparisons are tracked in #4). Because it is lexed, a string such as
-  `'MATCHES'` inside the expression does not end it.
+  `'MATCHING'` inside the expression does not end it.
 - **Errors inside the expression** come from the server's parser, so their
   positions are relative to the expression text, not the command.
 - **Values** are only integers and strings. Sets such as `{1, 2}` can't be a

@@ -11,9 +11,9 @@ fn session(input: &str) -> String {
 #[test]
 fn insert_then_match() {
     let output = session(
-        "INSERT city='NYC' AND age=25 MATCHES {id=3}\n\
-         INSERT city IN {'NYC', 'ATL'} AND (age=25 OR age=26) MATCHES {id=8}\n\
-         INSERT city='ATL' MATCHES {id=9}\n\
+        "INSERT city='NYC' AND age=25 MATCHING {id=3}\n\
+         INSERT city IN {'NYC', 'ATL'} AND (age=25 OR age=26) MATCHING {id=8}\n\
+         INSERT city='ATL' MATCHING {id=9}\n\
          MATCH {city='NYC' age=25};\n\
          MATCH {city='NYC' age=25} | {&id, $age};\n",
     );
@@ -31,7 +31,7 @@ fn insert_then_match() {
 #[test]
 fn errors_do_not_end_the_session() {
     let output =
-        session("MATCH nonsense\nINSERT city= MATCHES {id=1}\nMATCH {a=1}\n");
+        session("MATCH nonsense\nINSERT city= MATCHING {id=1}\nMATCH {a=1}\n");
     // Parser errors span several lines, so check the prompts in order.
     let prompts: Vec<_> = output.split("default> ").skip(1).collect();
     assert!(prompts[0].starts_with("error: invalid command"), "{output}");
