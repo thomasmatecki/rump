@@ -1,10 +1,30 @@
-//! A prompt that reads one command per line and prints its result.
+//! A prompt that reads one command at a time and prints its result.
+//!
+//! On a terminal, [`run_interactive`] gives line editing, history (saved to
+//! `~/.rump_history`), hints from history, keyword completion on Tab, and
+//! continuation lines while a `{` or `(` is open. Piped input goes through
+//! [`run`], one command per line.
 
+use std::borrow::Cow;
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+
+use rustyline::completion::{Completer, Pair};
+use rustyline::error::ReadlineError;
+use rustyline::highlight::{CmdKind, Highlighter, MatchingBracketHighlighter};
+use rustyline::hint::HistoryHinter;
+use rustyline::validate::{ValidationContext, ValidationResult, Validator};
+use rustyline::{Config, Context, Editor, Helper, Hinter};
 
 use super::engine::Engine;
 
 const PROMPT: &str = "default> ";
+const HISTORY_FILE: &str = ".rump_history";
+
+/// Offered on Tab, matched case-insensitively against the word before the
+/// cursor.
+const KEYWORDS: [&str; 7] =
+    ["INSERT", "MATCHES", "MATCH", "AND", "OR", "NOT", "IN"];
 
 /// Runs until end of input. A failed command prints its error and the
 /// prompt continues.
@@ -18,13 +38,180 @@ pub fn run(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             writeln!(output)?;
             return Ok(());
         };
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+        execute(&mut engine, &line, &mut output)?;
+    }
+}
+
+/// Like [`run`], on the terminal through a line editor. Ctrl-C abandons the
+/// line being edited; Ctrl-D on an empty line exits.
+pub fn run_interactive() -> io::Result<()> {
+    let config = Config::builder()
+        .auto_add_history(true)
+        .history_ignore_space(true)
+        .history_ignore_dups(true)
+        .map_err(io::Error::other)?
+        .build();
+    let mut editor: Editor<ConsoleHelper, _> =
+        Editor::with_config(config).map_err(io::Error::other)?;
+    editor.set_helper(Some(ConsoleHelper::default()));
+
+    let history = history_path();
+    if let Some(path) = &history {
+        // Missing on first run.
+        let _ = editor.load_history(path);
+    }
+
+    let mut engine = Engine::new();
+    let mut output = io::stdout().lock();
+    loop {
+        match editor.readline(PROMPT) {
+            Ok(line) => execute(&mut engine, &line, &mut output)?,
+            Err(ReadlineError::Interrupted) => continue,
+            Err(ReadlineError::Eof) => break,
+            Err(e) => return Err(io::Error::other(e)),
         }
-        match engine.execute(line) {
-            Ok(response) => writeln!(output, "{response}")?,
-            Err(error) => writeln!(output, "error: {error}")?,
+    }
+
+    if let Some(path) = &history
+        && let Err(e) = editor.save_history(path)
+    {
+        eprintln!("could not save history to {}: {e}", path.display());
+    }
+    Ok(())
+}
+
+/// Blank lines and `#` comments are skipped.
+fn execute(
+    engine: &mut Engine,
+    line: &str,
+    output: &mut impl Write,
+) -> io::Result<()> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return Ok(());
+    }
+    match engine.execute(line) {
+        Ok(response) => writeln!(output, "{response}"),
+        Err(error) => writeln!(output, "error: {error}"),
+    }
+}
+
+fn history_path() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(HISTORY_FILE))
+}
+
+#[derive(Default, Helper, Hinter)]
+struct ConsoleHelper {
+    #[rustyline(Hinter)]
+    hinter: HistoryHinter,
+    brackets: MatchingBracketHighlighter,
+}
+
+impl Completer for ConsoleHelper {
+    type Candidate = Pair;
+
+    fn complete(
+        &self,
+        line: &str,
+        pos: usize,
+        _ctx: &Context<'_>,
+    ) -> rustyline::Result<(usize, Vec<Pair>)> {
+        let start = line[..pos]
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .map_or(0, |i| i + 1);
+        let word = &line[start..pos];
+        if word.is_empty() {
+            return Ok((pos, Vec::new()));
         }
+        let candidates = KEYWORDS
+            .iter()
+            .filter(|k| {
+                k.len() >= word.len()
+                    && k[..word.len()].eq_ignore_ascii_case(word)
+            })
+            .map(|k| Pair {
+                display: k.to_string(),
+                replacement: format!("{k} "),
+            })
+            .collect();
+        Ok((start, candidates))
+    }
+}
+
+impl Highlighter for ConsoleHelper {
+    fn highlight<'l>(&self, line: &'l str, pos: usize) -> Cow<'l, str> {
+        self.brackets.highlight(line, pos)
+    }
+
+    fn highlight_char(&self, line: &str, pos: usize, kind: CmdKind) -> bool {
+        self.brackets.highlight_char(line, pos, kind)
+    }
+
+    /// Dimmed, so a hint does not read as typed input.
+    fn highlight_hint<'h>(&self, hint: &'h str) -> Cow<'h, str> {
+        Cow::Owned(format!("\x1b[2m{hint}\x1b[0m"))
+    }
+}
+
+impl Validator for ConsoleHelper {
+    fn validate(
+        &self,
+        ctx: &mut ValidationContext<'_>,
+    ) -> rustyline::Result<ValidationResult> {
+        Ok(if is_open(ctx.input()) {
+            ValidationResult::Incomplete
+        } else {
+            ValidationResult::Valid(None)
+        })
+    }
+}
+
+/// Whether `input` has an unclosed `{`, `(` or `'`, so Enter should start a
+/// continuation line. Brackets inside strings don't count. A stray closing
+/// bracket is left for the parser to report.
+fn is_open(input: &str) -> bool {
+    let mut depth = 0usize;
+    let mut quoted = false;
+    for c in input.chars() {
+        match c {
+            '\'' => quoted = !quoted,
+            _ if quoted => {}
+            '{' | '(' => depth += 1,
+            '}' | ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    quoted || depth > 0
+}
+
+#[cfg(test)]
+mod tests {
+    use test_case::test_case;
+
+    use super::*;
+
+    #[test_case("MATCH {a=1}", false ; "closed")]
+    #[test_case("MATCH {a=1", true ; "open brace")]
+    #[test_case("INSERT (a=1 OR b=2", true ; "open paren")]
+    #[test_case("MATCH {a='x", true ; "open string")]
+    #[test_case("MATCH {a='{('}", false ; "brackets in string")]
+    #[test_case("MATCH {a=1}}", false ; "stray close")]
+    fn open_input(input: &str, expected: bool) {
+        assert_eq!(is_open(input), expected);
+    }
+
+    #[test_case("MAT", &["MATCHES", "MATCH"] ; "prefix")]
+    #[test_case("INSERT a=1 a", &["AND"] ; "lowercase")]
+    #[test_case("MATCH {city", &[] ; "field name")]
+    #[test_case("MATCH ", &[] ; "empty word")]
+    fn completes_keywords(line: &str, expected: &[&str]) {
+        let history = rustyline::history::DefaultHistory::new();
+        let ctx = Context::new(&history);
+        let (_, candidates) = ConsoleHelper::default()
+            .complete(line, line.len(), &ctx)
+            .unwrap();
+        let names: Vec<_> =
+            candidates.iter().map(|c| c.display.as_str()).collect();
+        assert_eq!(names, expected);
     }
 }

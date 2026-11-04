@@ -5,7 +5,7 @@ pub mod console;
 pub mod engine;
 pub mod network;
 
-use std::io;
+use std::io::{self, IsTerminal};
 
 use clap::Parser;
 
@@ -20,7 +20,9 @@ pub struct Args {
 }
 
 pub fn run(args: Args) -> io::Result<()> {
-    if args.console {
+    if args.console && io::stdin().is_terminal() {
+        console::run_interactive()
+    } else if args.console {
         console::run(io::stdin().lock(), io::stdout().lock())
     } else {
         network::serve()

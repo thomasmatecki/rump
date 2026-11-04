@@ -15,6 +15,26 @@ The index is @notes/ISSUES.md; `/todos` syncs it.
 
 - When you flag a new bug or TODO, open an issue (`gh issue create`) first and
   use its number in the marker. Update `notes/ISSUES.md`.
-- When a change fixes an issue, prompt the user to commit that fix on its own
-  (message ending `Fixes #N`). After it's committed, close the issue with the
-  commit sha and what changed, remove the markers, and update `notes/ISSUES.md`.
+- When a change fixes an issue, commit that fix on its own (message ending
+  `Fixes #N`; see Commits). Then close the issue with the commit sha and what
+  changed, remove the markers, and update `notes/ISSUES.md`.
+
+## Commits
+
+Commit without being asked after each big change, on the current branch. A big
+change is one coherent unit of work that builds, passes `cargo test` and
+`cargo clippy --all-targets`, and that you'd want to be able to revert by
+itself, for example:
+
+- a feature or a user-visible behaviour change
+- a refactor that moves or renames modules
+- a fix for a GitHub issue (always its own commit)
+- a build, dependency or tooling change unrelated to the feature at hand
+
+Don't commit small follow-up tweaks, work in progress, or anything that fails
+to build or test; fold those into the next big commit. Split unrelated changes
+into separate commits, staging only their files. Before staging, check
+`git status`: the user may have staged or edited files themselves, and their
+unrelated changes stay out of your commits. Write a short imperative subject
+and, when useful, a body saying why. Don't push. After committing, tell the
+user the sha and subject in one line.
