@@ -140,31 +140,47 @@ impl ConjunctionIndex {
         assignment: &Assignment,
         size: usize,
     ) -> MatchList<'_> {
-        if let Some(k_posting_lists) = self.index.get(&size) {
-            // One match line per distinct key, not per (key, value): `k` counts
-            // keys, so several values of one key must not satisfy it alone.
-            let mut v = group_by_key(assignment)
-                .into_iter()
-                .filter_map(|kvs| {
-                    let lists: Vec<_> = kvs
-                        .into_iter()
-                        .filter_map(|kv| k_posting_lists.get(kv))
-                        .map(Vec::as_slice)
-                        .collect();
-                    match lists.as_slice() {
-                        [] => None,
-                        [entries] => Some(MatchLine::new(entries)),
-                        _ => Some(MatchLine::merged(&lists)),
-                    }
-                })
-                .collect::<Vec<_>>();
-            if size == 0 {
-                v.push(MatchLine::new(&self.zero));
+        let groups = KeyGroups::new(assignment);
+        let lines =
+            self.match_lines(&groups, size, &mut Vec::new(), Vec::new());
+        MatchList::new(size, lines)
+    }
+
+    /// The lines for bucket `size`: one per key of `groups` with a posting
+    /// list there, plus `zero` in bucket 0. Fills `lines` after clearing it,
+    /// so a caller scanning several buckets reuses one allocation; `lists` is
+    /// scratch, reused the same way.
+    fn match_lines<'a>(
+        &'a self,
+        groups: &KeyGroups<'_>,
+        size: usize,
+        lists: &mut Vec<&'a [PostingEntry]>,
+        mut lines: Vec<MatchLine<'a>>,
+    ) -> Vec<MatchLine<'a>> {
+        lines.clear();
+        let Some(k_posting_lists) = self.index.get(&size) else {
+            return lines;
+        };
+        // One match line per distinct key, not per (key, value): `k` counts
+        // keys, so several values of one key must not satisfy it alone.
+        for group in groups.iter() {
+            lists.clear();
+            lists.extend(
+                group
+                    .iter()
+                    .filter_map(|kv| k_posting_lists.get(*kv))
+                    .map(Vec::as_slice),
+            );
+            match lists.as_slice() {
+                [] => {}
+                [entries] => lines.push(MatchLine::new(entries)),
+                _ => lines.push(MatchLine::merged(lists)),
             }
-            MatchList::new(size, v)
-        } else {
-            MatchList::new(size, Vec::new())
         }
+        if size == 0 {
+            lines.push(MatchLine::new(&self.zero));
+        }
+        lines
     }
 
     /// Test-only: how many size buckets the index currently holds. Used to
@@ -180,10 +196,64 @@ impl ConjunctionIndex {
         &'a self,
         assignment: &'a Assignment,
     ) -> impl Iterator<Item = ConjunctionId> + 'a {
+        let groups = KeyGroups::new(assignment);
         let i_max = self.index.keys().max().cloned().unwrap_or(0);
-        let k_max = group_by_key(assignment).len().min(i_max);
+        Matches {
+            index: self,
+            max_size: groups.len().min(i_max),
+            next_size: 0,
+            lines_capacity: groups.len() + 1,
+            groups,
+            lists: Vec::new(),
+            current: MatchList::new(0, Vec::new()),
+        }
+    }
+}
 
-        (0..=k_max).flat_map(|k| self.match_lists_for(assignment, k))
+/// What [`ConjunctionIndex::match_iter`] returns: scans the buckets in
+/// order, one [`MatchList`] at a time, refilling the same buffers for each.
+struct Matches<'a> {
+    index: &'a ConjunctionIndex,
+    groups: KeyGroups<'a>,
+    next_size: usize,
+    max_size: usize,
+    /// At most one line per key, plus `zero`.
+    lines_capacity: usize,
+    lists: Vec<&'a [PostingEntry]>,
+    current: MatchList<'a>,
+}
+
+impl Iterator for Matches<'_> {
+    type Item = ConjunctionId;
+
+    fn next(&mut self) -> Option<ConjunctionId> {
+        loop {
+            if let Some(id) = self.current.next() {
+                return Some(id);
+            }
+            if self.next_size > self.max_size {
+                return None;
+            }
+            let size = self.next_size;
+            self.next_size += 1;
+            let done = std::mem::replace(
+                &mut self.current,
+                MatchList::new(0, Vec::new()),
+            );
+            let (mut lines, mut order) = done.into_buffers();
+            // Clear first: `reserve` counts from the current length.
+            lines.clear();
+            order.clear();
+            lines.reserve(self.lines_capacity);
+            order.reserve(self.lines_capacity);
+            let lines = self.index.match_lines(
+                &self.groups,
+                size,
+                &mut self.lists,
+                lines,
+            );
+            self.current = MatchList::with_buffers(size, lines, order);
+        }
     }
 }
 
@@ -193,16 +263,27 @@ impl Default for ConjunctionIndex {
     }
 }
 
-/// Groups an assignment's key-values by key, in first-seen key order.
-fn group_by_key(assignment: &Assignment) -> Vec<Vec<&KeyValue>> {
-    let mut groups: Vec<Vec<&KeyValue>> = Vec::new();
-    for kv in assignment {
-        match groups.iter_mut().find(|g| g[0].key() == kv.key()) {
-            Some(group) => group.push(kv),
-            None => groups.push(vec![kv]),
-        }
+/// An assignment's key-values sorted by key, so each key's values sit next to
+/// each other. Grouping is then a scan, built once per query.
+struct KeyGroups<'a>(Vec<&'a KeyValue>);
+
+impl<'a> KeyGroups<'a> {
+    fn new(assignment: &'a Assignment) -> Self {
+        let mut kvs: Vec<&KeyValue> = assignment.iter().collect();
+        // Stable, so a key's values keep their order.
+        kvs.sort_by(|a, b| a.key().cmp(b.key()));
+        Self(kvs)
     }
-    groups
+
+    /// One slice per distinct key.
+    fn iter(&self) -> impl Iterator<Item = &[&'a KeyValue]> {
+        self.0.chunk_by(|a, b| a.key() == b.key())
+    }
+
+    /// Number of distinct keys.
+    fn len(&self) -> usize {
+        self.iter().count()
+    }
 }
 
 #[cfg(test)]

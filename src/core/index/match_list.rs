@@ -163,17 +163,25 @@ fn sort_key(line: &MatchLine<'_>) -> u64 {
 impl<'a> MatchList<'a> {
     /// `k` is the size of the bucket being scanned, not a result count.
     pub fn new(k: usize, v: Vec<MatchLine<'a>>) -> Self {
+        Self::with_buffers(k, v, Vec::new())
+    }
+
+    /// Like [`new`](Self::new), filling `order` after clearing it, so a caller
+    /// scanning several buckets can reuse one allocation; see
+    /// [`into_buffers`](Self::into_buffers).
+    pub fn with_buffers(
+        k: usize,
+        v: Vec<MatchLine<'a>>,
+        mut order: Vec<(u64, usize)>,
+    ) -> Self {
         // `k` Is is the number of matches needed to satisfy the assignment. The
         // match list will return a conjunction id if and only if it is present
         // in at least k of the match lines and the operations is not negated.
         // k=0 also needs one line: bucket 0 comes with an always-satisfied
         // line from `ConjunctionIndex::match_lists_for`.
         let j = k.saturating_sub(1);
-        let order = v
-            .iter()
-            .enumerate()
-            .map(|(i, l)| (sort_key(l), i))
-            .collect();
+        order.clear();
+        order.extend(v.iter().enumerate().map(|(i, l)| (sort_key(l), i)));
         Self { j, v, order }
     }
 
@@ -221,6 +229,12 @@ impl<'a> MatchList<'a> {
                 *key = sort_key(line);
             }
         }
+    }
+
+    /// Gives back the lines' and the order's buffers so the next bucket can
+    /// reuse them.
+    pub fn into_buffers(self) -> (Vec<MatchLine<'a>>, Vec<(u64, usize)>) {
+        (self.v, self.order)
     }
 
     /// Number of match lines, not number of matches.
