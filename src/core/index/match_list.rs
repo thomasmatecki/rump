@@ -1,24 +1,25 @@
 //! Query-time k-way merge over posting lists.
 
 use std::ops::{Index, IndexMut};
-use std::rc::Rc;
 
-use super::posting::{ConjunctionId, PostingEntry, PostingList};
+#[cfg(test)]
+use super::posting::PostingList;
+use super::posting::{ConjunctionId, PostingEntry};
 
-/// A position in one posting list.
+/// A position in one posting list, borrowed from the index.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Cursor {
+struct Cursor<'a> {
     pos: usize,
-    postings: Rc<PostingList>,
+    postings: &'a [PostingEntry],
 }
 
-impl Cursor {
-    fn new(postings: Rc<PostingList>) -> Self {
+impl<'a> Cursor<'a> {
+    fn new(postings: &'a [PostingEntry]) -> Self {
         Self { pos: 0, postings }
     }
 
     #[inline]
-    fn current(&self) -> Option<&PostingEntry> {
+    fn current(&self) -> Option<&'a PostingEntry> {
         self.postings.get(self.pos)
     }
 
@@ -34,17 +35,17 @@ impl Cursor {
 /// the cursor, with exhausted lines last, so sorting a `Vec<MatchLine>` brings
 /// the smallest live `conj_id` to the front.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MatchLine {
-    first: Cursor,
+pub struct MatchLine<'a> {
+    first: Cursor<'a>,
     /// The key's other values' lists; empty, and unallocated, for one list.
-    rest: Vec<Cursor>,
+    rest: Vec<Cursor<'a>>,
     /// The smallest entry under any cursor, or `None` at EOL. Cached because
     /// sorting the lines reads it on every comparison.
     head: Option<PostingEntry>,
 }
 
-impl MatchLine {
-    pub fn new(postings: Rc<PostingList>) -> Self {
+impl<'a> MatchLine<'a> {
+    pub fn new(postings: &'a [PostingEntry]) -> Self {
         Self::with_cursors(Cursor::new(postings), Vec::new())
     }
 
@@ -55,15 +56,15 @@ impl MatchLine {
     /// since `key ∉ {..}` fails if any assigned value is excluded.
     ///
     /// Panics if `lists` is empty.
-    pub fn merged(lists: &[&Rc<PostingList>]) -> Self {
+    pub fn merged(lists: &[&'a [PostingEntry]]) -> Self {
         let (first, rest) = lists.split_first().expect("at least one list");
         Self::with_cursors(
-            Cursor::new(Rc::clone(first)),
-            rest.iter().map(|l| Cursor::new(Rc::clone(l))).collect(),
+            Cursor::new(first),
+            rest.iter().map(|l| Cursor::new(l)).collect(),
         )
     }
 
-    fn with_cursors(first: Cursor, rest: Vec<Cursor>) -> Self {
+    fn with_cursors(first: Cursor<'a>, rest: Vec<Cursor<'a>>) -> Self {
         let mut line = Self {
             first,
             rest,
@@ -73,7 +74,7 @@ impl MatchLine {
         line
     }
 
-    fn cursors_mut(&mut self) -> impl Iterator<Item = &mut Cursor> {
+    fn cursors_mut(&mut self) -> impl Iterator<Item = &mut Cursor<'a>> {
         std::iter::once(&mut self.first).chain(self.rest.iter_mut())
     }
 
@@ -107,7 +108,7 @@ impl MatchLine {
     }
 }
 
-impl Ord for MatchLine {
+impl Ord for MatchLine<'_> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         let entry_a = self.current();
         let entry_b = other.current();
@@ -120,7 +121,7 @@ impl Ord for MatchLine {
     }
 }
 
-impl PartialOrd for MatchLine {
+impl PartialOrd for MatchLine<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
@@ -130,16 +131,19 @@ impl PartialOrd for MatchLine {
 ///
 /// Scans one size bucket. It yields a `conj_id` that sits on at least `k`
 /// lines and on no negated entry. It is single-pass: cursors only advance.
+///
+/// It borrows the index's posting lists, so the index can't change while a
+/// `MatchList` is alive.
 #[derive(Debug)]
-pub struct MatchList {
+pub struct MatchList<'a> {
     /// Index of the `k`-th line (`k - 1`). A candidate needs lines `0..=j`.
     j: usize,
-    v: Vec<MatchLine>,
+    v: Vec<MatchLine<'a>>,
 }
 
-impl MatchList {
+impl<'a> MatchList<'a> {
     /// `k` is the size of the bucket being scanned, not a result count.
-    pub fn new(k: usize, v: Vec<MatchLine>) -> Self {
+    pub fn new(k: usize, v: Vec<MatchLine<'a>>) -> Self {
         // `k` Is is the number of matches needed to satisfy the assignment. The
         // match list will return a conjunction id if and only if it is present
         // in at least k of the match lines and the operations is not negated.
@@ -189,21 +193,21 @@ impl MatchList {
     }
 }
 
-impl Index<usize> for MatchList {
-    type Output = MatchLine;
+impl<'a> Index<usize> for MatchList<'a> {
+    type Output = MatchLine<'a>;
 
     fn index(&self, index: usize) -> &Self::Output {
         &self.v[index]
     }
 }
 
-impl IndexMut<usize> for MatchList {
+impl IndexMut<usize> for MatchList<'_> {
     fn index_mut(&mut self, index: usize) -> &mut Self::Output {
         &mut self.v[index]
     }
 }
 
-impl Iterator for MatchList {
+impl Iterator for MatchList<'_> {
     type Item = ConjunctionId;
     /// The meat and potatoes. This is where we find the next matching
     /// conjunction id, if any.
@@ -262,6 +266,11 @@ impl Iterator for MatchList {
 mod tests {
     use super::*;
 
+    /// A line over `entries`, leaked so it outlives the test's `MatchList`.
+    fn line(entries: PostingList) -> MatchLine<'static> {
+        MatchLine::new(entries.leak())
+    }
+
     #[test]
     fn next_returns_none_for_empty_match_list() {
         let mut m = MatchList::new(0, vec![]);
@@ -271,10 +280,8 @@ mod tests {
 
     #[test]
     fn next_returns_none_for_k_equal_two() {
-        let mut m = MatchList::new(
-            2,
-            vec![MatchLine::new(Rc::new(vec![PostingEntry::new(0, false)]))],
-        );
+        let mut m =
+            MatchList::new(2, vec![line(vec![PostingEntry::new(0, false)])]);
         assert_eq!(m.next(), None);
     }
 
@@ -284,9 +291,7 @@ mod tests {
 
         let mut m = MatchList::new(
             1,
-            vec![MatchLine::new(Rc::new(vec![PostingEntry::new(
-                conj_id, false,
-            )]))],
+            vec![line(vec![PostingEntry::new(conj_id, false)])],
         );
         assert_eq!(m.next(), Some(conj_id));
     }
@@ -298,13 +303,11 @@ mod tests {
         let mut m = MatchList::new(
             2,
             vec![
-                MatchLine::new(Rc::new(vec![
+                line(vec![
                     PostingEntry::new(41, false),
                     PostingEntry::new(conj_id, false),
-                ])),
-                MatchLine::new(Rc::new(vec![PostingEntry::new(
-                    conj_id, false,
-                )])),
+                ]),
+                line(vec![PostingEntry::new(conj_id, false)]),
             ],
         );
 
@@ -320,14 +323,14 @@ mod tests {
         let mut m = MatchList::new(
             2,
             vec![
-                MatchLine::new(Rc::new(vec![
+                line(vec![
                     PostingEntry::new(conj_id0, false),
                     PostingEntry::new(conj_id1, false),
-                ])),
-                MatchLine::new(Rc::new(vec![
+                ]),
+                line(vec![
                     PostingEntry::new(conj_id0, false),
                     PostingEntry::new(conj_id1, false),
-                ])),
+                ]),
             ],
         );
 
@@ -345,18 +348,18 @@ mod tests {
         let mut m = MatchList::new(
             1,
             vec![
-                MatchLine::new(Rc::new(vec![
+                line(vec![
                     PostingEntry::new(conj_id0, false),
                     PostingEntry::new(conj_id1, false),
-                ])),
-                MatchLine::new(Rc::new(vec![
+                ]),
+                line(vec![
                     PostingEntry::new(conj_id0, false),
                     PostingEntry::new(conj_id1, false),
-                ])),
-                MatchLine::new(Rc::new(vec![
+                ]),
+                line(vec![
                     PostingEntry::new(conj_id1, false),
                     PostingEntry::new(conj_id2, false),
-                ])),
+                ]),
             ],
         );
 
@@ -373,13 +376,11 @@ mod tests {
         let mut m = MatchList::new(
             3,
             vec![
-                MatchLine::new(Rc::new(vec![
+                line(vec![
                     PostingEntry::new(41, false),
                     PostingEntry::new(conj_id, false),
-                ])),
-                MatchLine::new(Rc::new(vec![PostingEntry::new(
-                    conj_id, false,
-                )])),
+                ]),
+                line(vec![PostingEntry::new(conj_id, false)]),
             ],
         );
 
@@ -391,11 +392,11 @@ mod tests {
         let mut m = MatchList::new(
             1,
             vec![
-                MatchLine::new(Rc::new(vec![
+                line(vec![
                     PostingEntry::new(1, false),
                     PostingEntry::new(2, false),
-                ])),
-                MatchLine::new(Rc::new(vec![PostingEntry::new(1, true)])),
+                ]),
+                line(vec![PostingEntry::new(1, true)]),
             ],
         );
         assert_eq!(m.next(), Some(2));
@@ -404,15 +405,13 @@ mod tests {
 
     #[test]
     fn merged_line_yields_each_conj_id_once_in_order() {
-        let a = Rc::new(vec![
-            PostingEntry::new(1, false),
-            PostingEntry::new(3, false),
-        ]);
-        let b = Rc::new(vec![
+        let a: PostingList =
+            vec![PostingEntry::new(1, false), PostingEntry::new(3, false)];
+        let b: PostingList = vec![
             PostingEntry::new(1, false),
             PostingEntry::new(2, false),
             PostingEntry::new(4, false),
-        ]);
+        ];
 
         let m = MatchList::new(1, vec![MatchLine::merged(&[&a, &b])]);
 
@@ -423,11 +422,9 @@ mod tests {
     /// entry in one list knocks out the positive one in another.
     #[test]
     fn merged_line_negation_wins() {
-        let a = Rc::new(vec![
-            PostingEntry::new(1, false),
-            PostingEntry::new(2, false),
-        ]);
-        let b = Rc::new(vec![PostingEntry::new(1, true)]);
+        let a: PostingList =
+            vec![PostingEntry::new(1, false), PostingEntry::new(2, false)];
+        let b: PostingList = vec![PostingEntry::new(1, true)];
 
         let m = MatchList::new(1, vec![MatchLine::merged(&[&a, &b])]);
 
@@ -443,12 +440,8 @@ mod tests {
         let m = MatchList::new(
             1,
             vec![
-                MatchLine::new(Rc::new(vec![PostingEntry::new(
-                    conj_id, false,
-                )])),
-                MatchLine::new(Rc::new(vec![PostingEntry::new(
-                    conj_id, false,
-                )])),
+                line(vec![PostingEntry::new(conj_id, false)]),
+                line(vec![PostingEntry::new(conj_id, false)]),
             ],
         );
 

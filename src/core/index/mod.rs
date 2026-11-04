@@ -6,7 +6,6 @@ pub mod match_list;
 pub mod posting;
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
 use crate::core::assignment::{Assignment, KeyValue};
 use crate::core::term::{Conjunction, Term};
@@ -57,14 +56,13 @@ use posting::{ConjunctionId, PostingEntry, PostingList};
 /// - Size-0 conjunctions are also listed positively in `zero` (`[(c4, ∈)]`
 ///   here); see [`match_lists_for`](Self::match_lists_for).
 pub struct ConjunctionIndex {
-    /// Posting lists are `Rc` so a [`MatchList`] can snapshot them without
-    /// holding a borrow of the index.
-    index: HashMap<usize, HashMap<Rc<KeyValue>, Rc<PostingList>>>,
+    /// A [`MatchList`] borrows these lists, so queries copy nothing.
+    index: HashMap<usize, HashMap<KeyValue, PostingList>>,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
     /// always-true predicate `Z`, kept out of the key-value space: an
     /// all-negative conjunction has no positive posting of its own, so without
     /// this line an assignment that avoids its exclusions never reaches it.
-    zero: Rc<PostingList>,
+    zero: PostingList,
     /// Addressed by [`ConjunctionId`].
     conjunctions: Vec<Conjunction>,
 }
@@ -73,7 +71,7 @@ impl ConjunctionIndex {
     pub fn new() -> Self {
         Self {
             index: HashMap::new(),
-            zero: Rc::new(PostingList::new()),
+            zero: PostingList::new(),
             conjunctions: Vec::new(),
         }
     }
@@ -85,6 +83,9 @@ impl ConjunctionIndex {
     /// algorithm needs: at most one entry per (key, value, conjunction), and
     /// no `∈` value also excluded. An unsatisfiable conjunction still gets an
     /// id but posts nothing, so it never matches.
+    ///
+    /// Takes `&mut self`, so it can't run while a query result borrows the
+    /// index: drop the result first.
     pub fn insert(&mut self, conjunction: Conjunction) -> ConjunctionId {
         let idx = self.conjunctions.len();
         let Some(conjunction) = Conjunction::simplify(conjunction.terms())
@@ -95,8 +96,7 @@ impl ConjunctionIndex {
         let size = conjunction.size();
 
         if size == 0 {
-            // Copy-on-write, as for the posting lists below.
-            Rc::make_mut(&mut self.zero).push(PostingEntry::new(idx, false));
+            self.zero.push(PostingEntry::new(idx, false));
         }
 
         let posting_list = self.index.entry(size).or_default();
@@ -115,18 +115,10 @@ impl ConjunctionIndex {
                 if !posted.insert((key, value)) {
                     continue;
                 }
-                let kv = Rc::new(KeyValue::new(key, value.clone()));
-                let postings = posting_list.entry(Rc::clone(&kv)).or_default();
-
-                // Copy-on-write: `match_lists_for` hands out `Rc::clone`s of
-                // the posting lists, so one may still be referenced by a query
-                // result the caller is holding. `make_mut` pushes in place
-                // when the list is unshared, and clones it first when it is
-                // not - leaving that earlier result on the snapshot it was
-                // built from. Only the first write to a shared list pays for
-                // the clone; the index's copy is unshared again afterwards.
-                let postings_rc = Rc::make_mut(postings);
-                postings_rc.push(PostingEntry::new(idx, *negated));
+                posting_list
+                    .entry(KeyValue::new(key, value.clone()))
+                    .or_default()
+                    .push(PostingEntry::new(idx, *negated));
             }
         }
 
@@ -142,14 +134,12 @@ impl ConjunctionIndex {
     /// assignment's lines can only knock conjunctions out of it with negated
     /// entries.
     ///
-    /// The result is a snapshot: it shares the posting lists as they are now,
-    /// and a later [`insert`](Self::insert) copies rather than mutates them,
-    /// so conjunctions added afterwards are not visible to it.
+    /// The result borrows the index's posting lists rather than copying them.
     pub fn match_lists_for(
         &self,
         assignment: &Assignment,
         size: usize,
-    ) -> MatchList {
+    ) -> MatchList<'_> {
         if let Some(k_posting_lists) = self.index.get(&size) {
             // One match line per distinct key, not per (key, value): `k` counts
             // keys, so several values of one key must not satisfy it alone.
@@ -159,16 +149,17 @@ impl ConjunctionIndex {
                     let lists: Vec<_> = kvs
                         .into_iter()
                         .filter_map(|kv| k_posting_lists.get(kv))
+                        .map(Vec::as_slice)
                         .collect();
                     match lists.as_slice() {
                         [] => None,
-                        [entries] => Some(MatchLine::new(Rc::clone(entries))),
+                        [entries] => Some(MatchLine::new(entries)),
                         _ => Some(MatchLine::merged(&lists)),
                     }
                 })
                 .collect::<Vec<_>>();
             if size == 0 {
-                v.push(MatchLine::new(Rc::clone(&self.zero)));
+                v.push(MatchLine::new(&self.zero));
             }
             MatchList::new(size, v)
         } else {
@@ -185,10 +176,10 @@ impl ConjunctionIndex {
 
     /// Scans only buckets `0..=min(distinct keys, largest size)`. A
     /// conjunction that needs more keys than the assignment has can't match.
-    pub fn match_iter(
-        &self,
-        assignment: &Assignment,
-    ) -> impl Iterator<Item = ConjunctionId> {
+    pub fn match_iter<'a>(
+        &'a self,
+        assignment: &'a Assignment,
+    ) -> impl Iterator<Item = ConjunctionId> + 'a {
         let i_max = self.index.keys().max().cloned().unwrap_or(0);
         let k_max = group_by_key(assignment).len().min(i_max);
 
@@ -658,28 +649,6 @@ mod tests {
             .collect();
 
         assert_eq!(matches, vec![0]);
-    }
-
-    /// Inserting while an earlier query result is still alive must not panic,
-    /// and that result keeps iterating the snapshot it was built from.
-    #[test]
-    fn conjunction_index_insert_while_query_result_is_alive() {
-        let mut inverted_index = ConjunctionIndex::new();
-
-        inverted_index.insert(Conjunction::new(C0.clone()));
-
-        let assignment = vec![KeyValue::new("age", Value::Integer(3))];
-        let held = inverted_index.match_lists_for(&assignment, 1);
-
-        // Shares the posting list for (age, 3) with the index.
-        inverted_index.insert(Conjunction::new(C0.clone()));
-
-        let snapshot: Vec<ConjunctionId> = held.collect();
-        assert_eq!(snapshot, vec![0], "held result saw a later insert");
-
-        let fresh: Vec<ConjunctionId> =
-            inverted_index.match_lists_for(&assignment, 1).collect();
-        assert_eq!(fresh, vec![0, 1], "index did not record the insert");
     }
 
     /// `match_iter` borrows the index immutably, so several queries can be in
