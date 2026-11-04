@@ -1,0 +1,218 @@
+//! Benchmarks for `ConjunctionIndex::match_iter` and `insert` on a synthetic
+//! index (#8): many conjunctions of mixed size, a skewed value distribution so
+//! some posting lists are long, `NOT IN` terms, and multi-valued keys in the
+//! assignments.
+//!
+//! - `mixed` runs a batch of random assignments.
+//! - `hot` puts every key at its most common values.
+//! - `skewed` pairs a common value with a rare one, so one long list must
+//!   catch up to a short one.
+//!
+//! Run with `cargo bench`. To compare two versions, build both in the same
+//! tree with `--save-baseline <name>`, and run the first one again at the end:
+//! the repeat shows the noise floor, which is a few percent here but larger
+//! for the microsecond-scale `hot/1000` and `skewed` cases.
+
+use std::hint::black_box;
+
+use criterion::{
+    BatchSize, BenchmarkId, Criterion, Throughput, criterion_group,
+    criterion_main,
+};
+use rump::core::assignment::{Assignment, KeyValue, Value};
+use rump::core::index::ConjunctionIndex;
+use rump::core::term::{Conjunction, Term};
+
+const KEYS: usize = 20;
+const VALUES: usize = 100;
+const SIZES: [usize; 3] = [1_000, 10_000, 100_000];
+const ASSIGNMENTS: usize = 64;
+
+/// xorshift64*: deterministic across runs and machines, so every run indexes
+/// the same data.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.next() % 100 < percent
+    }
+
+    /// Heavily skewed towards 0, like `country = 'US'` in real targeting
+    /// data: `⌊VALUES · u⁴⌋` for uniform `u` gives value 0 about 32% of draws
+    /// and value 99 about 0.25%, so a few posting lists are very long.
+    fn value(&mut self) -> i64 {
+        let u = self.next() as f64 / u64::MAX as f64;
+        ((VALUES as f64 * u.powi(4)) as i64).min(VALUES as i64 - 1)
+    }
+
+    fn values(&mut self, n: usize) -> Vec<Value> {
+        (0..n).map(|_| Value::Integer(self.value())).collect()
+    }
+
+    /// `n` distinct keys.
+    fn keys(&mut self, n: usize) -> Vec<String> {
+        let mut keys: Vec<usize> = Vec::with_capacity(n);
+        while keys.len() < n {
+            let k = self.below(KEYS);
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+        keys.into_iter().map(|k| format!("k{k}")).collect()
+    }
+}
+
+/// 1–4 positive terms of 1–3 values each, on distinct keys. One in five also
+/// excludes values on another key, and one in fifty is all-negative.
+fn conjunctions(n: usize) -> Vec<Conjunction> {
+    let mut rng = Rng(0x5eed_0001);
+    (0..n)
+        .map(|_| {
+            let positive = if rng.chance(2) { 0 } else { 1 + rng.below(4) };
+            let negated = usize::from(positive == 0 || rng.chance(20));
+            let keys = rng.keys(positive + negated);
+            let terms = keys
+                .iter()
+                .enumerate()
+                .map(|(i, key)| {
+                    let n = 1 + rng.below(3);
+                    let vs = rng.values(n);
+                    if i < positive {
+                        Term::is_in(key, vs)
+                    } else {
+                        Term::not_in(key, vs)
+                    }
+                })
+                .collect();
+            Conjunction::new(terms)
+        })
+        .collect()
+}
+
+/// 8 keys each, two of them with 2–3 values.
+fn assignments() -> Vec<Assignment> {
+    let mut rng = Rng(0x5eed_0002);
+    (0..ASSIGNMENTS)
+        .map(|_| {
+            rng.keys(8)
+                .iter()
+                .enumerate()
+                .flat_map(|(i, key)| {
+                    let n = if i < 2 { 2 + rng.below(2) } else { 1 };
+                    rng.values(n)
+                        .into_iter()
+                        .map(|v| KeyValue::new(key, v))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Every key at its most common values, so every line is a long list.
+fn hot_assignment() -> Assignment {
+    (0..8)
+        .flat_map(|k| {
+            let key = format!("k{k}");
+            [0, 1].map(|v| KeyValue::new(&key, Value::Integer(v)))
+        })
+        .collect()
+}
+
+/// One key at its most common value, one at its rarest. In bucket 2 the
+/// long list keeps skipping ahead to the short one, which is where seeking
+/// beats stepping.
+fn skewed_assignment() -> Assignment {
+    vec![
+        KeyValue::new("k0", Value::Integer(0)),
+        KeyValue::new("k1", Value::Integer(VALUES as i64 - 1)),
+    ]
+}
+
+fn index_of(conjunctions: &[Conjunction]) -> ConjunctionIndex {
+    let mut index = ConjunctionIndex::new();
+    for c in conjunctions {
+        index.insert(c.clone());
+    }
+    index
+}
+
+fn match_iter(c: &mut Criterion) {
+    let assignments = assignments();
+    let hot = hot_assignment();
+    let skewed = skewed_assignment();
+
+    let mut group = c.benchmark_group("match_iter");
+    for n in SIZES {
+        let index = index_of(&conjunctions(n));
+
+        // One iteration runs every assignment, so the time is per batch of
+        // `ASSIGNMENTS` queries.
+        group.throughput(Throughput::Elements(ASSIGNMENTS as u64));
+        group.bench_with_input(
+            BenchmarkId::new("mixed", n),
+            &index,
+            |b, index| {
+                b.iter(|| {
+                    assignments
+                        .iter()
+                        .map(|a| index.match_iter(black_box(a)).count())
+                        .sum::<usize>()
+                })
+            },
+        );
+
+        group.throughput(Throughput::Elements(1));
+        group.bench_with_input(
+            BenchmarkId::new("hot", n),
+            &index,
+            |b, index| b.iter(|| index.match_iter(black_box(&hot)).count()),
+        );
+        group.bench_with_input(
+            BenchmarkId::new("skewed", n),
+            &index,
+            |b, index| b.iter(|| index.match_iter(black_box(&skewed)).count()),
+        );
+    }
+    group.finish();
+}
+
+fn insert(c: &mut Criterion) {
+    let mut group = c.benchmark_group("insert");
+    for n in SIZES {
+        let conjunctions = conjunctions(n);
+        group.throughput(Throughput::Elements(n as u64));
+        group.bench_with_input(
+            BenchmarkId::from_parameter(n),
+            &conjunctions,
+            |b, conjunctions| {
+                b.iter_batched(
+                    || conjunctions.clone(),
+                    |conjunctions| {
+                        let mut index = ConjunctionIndex::new();
+                        for c in conjunctions {
+                            index.insert(c);
+                        }
+                        index
+                    },
+                    BatchSize::LargeInput,
+                )
+            },
+        );
+    }
+    group.finish();
+}
+
+criterion_group!(benches, match_iter, insert);
+criterion_main!(benches);

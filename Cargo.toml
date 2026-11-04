@@ -10,8 +10,13 @@ lazy_static = "1.5.0"
 rustyline = { version = "19.0.0", features = ["derive"] }
 
 [dev-dependencies]
+criterion = "0.8.2"
 proptest = "1.6.0"
 test-case = "3.3.1"
 
 [build-dependencies]
 lalrpop = "0.23.1"
+
+[[bench]]
+name = "index"
+harness = false
