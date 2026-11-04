@@ -1,7 +1,7 @@
 //! Predicates shared by the expression pipeline (which produces them) and
 //! the index (which stores them).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::core::assignment::Value;
@@ -84,53 +84,25 @@ impl Conjunction {
     pub fn simplify<'a>(
         terms: impl IntoIterator<Item = &'a Term>,
     ) -> Option<Conjunction> {
-        let terms: Vec<&Term> = terms.into_iter().collect();
-        let mut excluded: HashMap<&str, HashSet<&Value>> = HashMap::new();
-        for t in terms.iter().filter(|t| t.negated) {
+        let (negative, positive): (Vec<&Term>, Vec<&Term>) =
+            terms.into_iter().partition(|t| t.negated);
+
+        // Merged, deduplicated and sorted as it is built.
+        let mut excluded: BTreeMap<&str, BTreeSet<&Value>> = BTreeMap::new();
+        for t in negative {
             excluded.entry(&t.key).or_default().extend(&t.values);
         }
 
-        let mut positive = Vec::with_capacity(terms.len());
-        for t in terms.iter().filter(|t| !t.negated) {
-            let ex = excluded.get(t.key.as_str());
-            let mut values: Vec<Value> = t
-                .values
-                .iter()
-                .filter(|v| ex.is_none_or(|ex| !ex.contains(v)))
-                .cloned()
-                .collect();
-            if values.is_empty() {
-                return None;
-            }
-            values.sort();
-            values.dedup();
-            positive.push(Term::is_in(&t.key, values));
-        }
-        // Drop each `∈` term implied by another on its key; of two equal
-        // ones, keep the first.
-        let mut out: Vec<Term> = positive
-            .iter()
-            .enumerate()
-            .filter(|&(i, t)| {
-                !positive.iter().enumerate().any(|(j, u)| {
-                    j != i
-                        && u.key == t.key
-                        && u.values.iter().all(|v| t.values.contains(v))
-                        && (u.values.len() < t.values.len() || j < i)
-                })
-            })
-            .map(|(_, t)| t.clone())
-            .collect();
-        for (key, values) in excluded {
-            // `k ∉ {}` always holds, so it adds nothing.
-            if !values.is_empty() {
-                let mut values: Vec<Value> =
-                    values.into_iter().cloned().collect();
-                values.sort();
-                out.push(Term::not_in(key, values));
-            }
-        }
+        let positive = positive
+            .into_iter()
+            .map(|t| without(t, excluded.get(t.key.as_str())))
+            .collect::<Option<Vec<_>>>()?;
 
+        let mut out = drop_implied(positive);
+        // `k ∉ {}` always holds, so it adds nothing.
+        out.extend(excluded.into_iter().filter(|(_, vs)| !vs.is_empty()).map(
+            |(key, vs)| Term::not_in(key, vs.into_iter().cloned().collect()),
+        ));
         out.sort();
         Some(Conjunction::new(out))
     }
@@ -144,6 +116,36 @@ impl Conjunction {
     pub fn size(&self) -> usize {
         self.terms.iter().filter(|t| !t.negated).count()
     }
+}
+
+/// `t`'s values minus `excluded`, sorted and deduplicated, or `None` if none
+/// are left.
+fn without(t: &Term, excluded: Option<&BTreeSet<&Value>>) -> Option<Term> {
+    let values: BTreeSet<&Value> = t
+        .values
+        .iter()
+        .filter(|v| excluded.is_none_or(|ex| !ex.contains(v)))
+        .collect();
+    (!values.is_empty())
+        .then(|| Term::is_in(&t.key, values.into_iter().cloned().collect()))
+}
+
+/// Drops each `∈` term implied by a smaller one on its key (`A ⊆ B`).
+/// Smallest first, so equal terms collapse to one.
+fn drop_implied(mut terms: Vec<Term>) -> Vec<Term> {
+    terms.sort_by(|a, b| {
+        (&a.key, a.values.len()).cmp(&(&b.key, b.values.len()))
+    });
+    let mut kept: Vec<Term> = Vec::with_capacity(terms.len());
+    for t in terms {
+        let implied = kept.iter().any(|k| {
+            k.key == t.key && k.values.iter().all(|v| t.values.contains(v))
+        });
+        if !implied {
+            kept.push(t);
+        }
+    }
+    kept
 }
 
 /// Terms joined by `∧`; an empty conjunction prints as `true`.
