@@ -138,7 +138,26 @@ impl PartialOrd for MatchLine<'_> {
 pub struct MatchList<'a> {
     /// Index of the `k`-th line (`k - 1`). A candidate needs lines `0..=j`.
     j: usize,
+    /// The lines, in the order given. They stay put; `order` is what gets
+    /// sorted.
     v: Vec<MatchLine<'a>>,
+    /// `(sort key, index into v)`, sorted by key; see [`sort_key`]. Sorting
+    /// runs on every step of [`next`](Self::next) and took most of a query's
+    /// time on `benches/index.rs` when it moved whole `MatchLine`s, or
+    /// compared them through their indices. Integer keys make each compare a
+    /// single instruction and each move 16 bytes. A key is refreshed only
+    /// when its line moves.
+    order: Vec<(u64, usize)>,
+}
+
+/// A line's current entry packed so that integer order is line order: by
+/// `conj_id`, negated before positive, exhausted lines last.
+#[inline]
+fn sort_key(line: &MatchLine<'_>) -> u64 {
+    match line.current() {
+        Some(e) => ((e.conj_id as u64) << 1) | u64::from(!e.negated),
+        None => u64::MAX,
+    }
 }
 
 impl<'a> MatchList<'a> {
@@ -150,22 +169,35 @@ impl<'a> MatchList<'a> {
         // k=0 also needs one line: bucket 0 comes with an always-satisfied
         // line from `ConjunctionIndex::match_lists_for`.
         let j = k.saturating_sub(1);
-        Self { j, v }
+        let order = v
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (sort_key(l), i))
+            .collect();
+        Self { j, v, order }
     }
 
+    /// The `i`-th smallest line's current entry.
     #[inline]
     fn line(&self, i: usize) -> Option<&PostingEntry> {
-        self.v.get(i).and_then(|line| line.current())
+        self.order.get(i).and_then(|&(_, l)| self.v[l].current())
     }
 
-    /// Skips entries in the match line at index `i` until we find an entry with
+    /// Restores `order` after lines have moved.
+    #[inline]
+    fn sort(&mut self) {
+        self.order.sort_unstable_by_key(|&(key, _)| key);
+    }
+
+    /// Skips entries in the `i`-th smallest line until we find an entry with
     /// `conj_id >= conj_id`
     #[inline]
     fn skip_to(&mut self, i: usize, conj_id: ConjunctionId) {
         // TODO(#6): a galloping search here measured 14-52% *slower* on
         // `benches/index.rs`: lines advance together, so nearly every skip
         // moves 0-1 entries. Revisit only with data where skips are long.
-        let line = &mut self.v[i];
+        let (key, l) = &mut self.order[i];
+        let line = &mut self.v[*l];
 
         while let Some(entry) = line.current() {
             if entry.conj_id < conj_id {
@@ -174,15 +206,19 @@ impl<'a> MatchList<'a> {
                 break;
             }
         }
+        *key = sort_key(line);
     }
 
     /// Advances every line parked on `conj_id`, so no line yields it again.
     #[inline]
     fn step_off(&mut self, conj_id: ConjunctionId) {
-        for entry in self.v.iter_mut() {
-            if entry.current().is_some_and(|e| e.conj_id == conj_id) {
-                // Every entry with conj_id == conj_id should be skipped
-                entry.advance();
+        // The keys say which lines are parked on `conj_id` without reading
+        // the lines. An exhausted line's key, `u64::MAX`, matches no id.
+        for (key, l) in self.order.iter_mut() {
+            if *key != u64::MAX && *key >> 1 == conj_id as u64 {
+                let line = &mut self.v[*l];
+                line.advance();
+                *key = sort_key(line);
             }
         }
     }
@@ -193,6 +229,7 @@ impl<'a> MatchList<'a> {
     }
 }
 
+/// By position in the lines given to [`MatchList::new`], not sorted order.
 impl<'a> Index<usize> for MatchList<'a> {
     type Output = MatchLine<'a>;
 
@@ -212,15 +249,10 @@ impl Iterator for MatchList<'_> {
     /// The meat and potatoes. This is where we find the next matching
     /// conjunction id, if any.
     fn next(&mut self) -> Option<Self::Item> {
-        // Elements of v must be sorted by conj_id. We sort v by the conj_id at
-        // the current cursor of each posting list...
-        //
-        // TODO(#7): This does not need a full sort of the posting lists, but only a
-        // partition; see select_nth_unstable. If we need a binary search
-        // anywhere though, THIS WON'T work (TBD).
-        self.v.sort();
-        // ... posting lists with a cursor at EOL will be sorted to the end of
-        // v, so we can ignore them. As long as the k'th posting list has not
+        // The lines must be in order of the conj_id at each cursor...
+        self.sort();
+        // ... posting lists with a cursor at EOL sort to the end, so we can
+        // ignore them. As long as the k'th posting list has not
         // reached EOL, we have a potential match...
         while let Some(conj_j) = self.line(self.j).map(|e| e.conj_id) {
             let PostingEntry {
@@ -254,8 +286,8 @@ impl Iterator for MatchList<'_> {
                     self.skip_to(i, conj_j);
                 }
             }
-            // Keep v sorted.
-            self.v.sort();
+            // Keep the lines in order.
+            self.sort();
         }
 
         None
@@ -264,6 +296,8 @@ impl Iterator for MatchList<'_> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     /// A line over `entries`, leaked so it outlives the test's `MatchList`.
@@ -429,6 +463,21 @@ mod tests {
         let m = MatchList::new(1, vec![MatchLine::merged(&[&a, &b])]);
 
         assert_eq!(m.collect::<Vec<_>>(), vec![2]);
+    }
+
+    proptest! {
+        /// Integer order on `sort_key` is the lines' own order.
+        #[test]
+        fn sort_key_order_matches_line_order(
+            a in prop::option::of((0usize..50, any::<bool>())),
+            b in prop::option::of((0usize..50, any::<bool>())),
+        ) {
+            let line_of = |e: Option<(usize, bool)>| {
+                line(e.map(|(id, n)| PostingEntry::new(id, n)).into_iter().collect())
+            };
+            let (a, b) = (line_of(a), line_of(b));
+            prop_assert_eq!(sort_key(&a).cmp(&sort_key(&b)), a.cmp(&b));
+        }
     }
 
     /// A match advances every line parked on the id, not just the first k.
