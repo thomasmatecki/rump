@@ -5,7 +5,8 @@
 pub mod match_list;
 pub mod posting;
 
-use std::{collections::HashMap, rc::Rc};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::core::assignment::{Assignment, KeyValue};
 use crate::core::term::{Conjunction, Term};
@@ -79,8 +80,18 @@ impl ConjunctionIndex {
 
     /// Ids increase with each insert, so appending keeps every posting list
     /// sorted.
+    ///
+    /// Posts the [simplified](Conjunction::simplify) form, which the match
+    /// algorithm needs: at most one entry per (key, value, conjunction), and
+    /// no `∈` value also excluded. An unsatisfiable conjunction still gets an
+    /// id but posts nothing, so it never matches.
     pub fn insert(&mut self, conjunction: Conjunction) -> ConjunctionId {
         let idx = self.conjunctions.len();
+        let Some(conjunction) = Conjunction::simplify(conjunction.terms())
+        else {
+            self.conjunctions.push(conjunction);
+            return idx;
+        };
         let size = conjunction.size();
 
         if size == 0 {
@@ -90,17 +101,10 @@ impl ConjunctionIndex {
 
         let posting_list = self.index.entry(size).or_default();
 
-        // TODO(#2): nothing here enforces at most one posting entry per
-        // (key, value, conjunction) triple, which the match algorithm assumes.
-        // Two sources violate it:
-        //   - duplicate values inside one term (`age IN {3, 3}`), which yields
-        //     the conjunction once per duplicate;
-        //   - two terms on the same key with overlapping values, which can put
-        //     both a `NotIn` and an `In` entry for the same conjunction into a
-        //     single posting list. `MatchList::step_off` then advances past the
-        //     negative entry onto the positive one *in the same line*, turning
-        //     an unsatisfiable conjunction into a false positive.
-        // Dedupe values per term and merge/reject repeated keys per conjunction.
+        // `simplify` leaves overlapping `∈` terms on one key when neither
+        // implies the other, e.g. `tag ∈ {a, b} ∧ tag ∈ {b, c}`; post their
+        // shared values once.
+        let mut posted = HashSet::new();
         for Term {
             key,
             negated,
@@ -108,6 +112,9 @@ impl ConjunctionIndex {
         } in conjunction.terms()
         {
             for value in values {
+                if !posted.insert((key, value)) {
+                    continue;
+                }
                 let kv = Rc::new(KeyValue::new(key, value.clone()));
                 let postings = posting_list.entry(Rc::clone(&kv)).or_default();
 
@@ -505,11 +512,7 @@ mod tests {
         assert!(matches.is_empty(), "tag = b is excluded, got {:?}", matches);
     }
 
-    // ---- Known defects ----------------------------------------------------
-    //
-    // The tests below assert the *correct* behaviour and currently FAIL, so
-    // they are `#[ignore]`d; run them with `cargo test -- --ignored`. Each is
-    // paired with a `TODO(#N)` comment at the site that needs fixing.
+    // ---- Fixed defects ----------------------------------------------------
 
     /// `state ∉ {CA, NY}` is a size-0 conjunction. It matches an assignment
     /// that hits none of its negative postings.
@@ -574,10 +577,8 @@ mod tests {
         assert_eq!(matches, vec![0, 2]);
     }
 
-    /// TODO(#2): `age ∈ {3, 3}` pushes two posting entries for the same
-    /// (key, value, conjunction), so the id is yielded once per duplicate.
+    /// `age ∈ {3, 3}` posts one entry, so the id is yielded once.
     #[test]
-    #[ignore = "#2"]
     fn conjunction_index_match_iter_duplicate_values_in_term() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -593,11 +594,9 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// TODO(#2): `b ∈ {2} ∧ b ∉ {3} ∧ b ∈ {2, 3}` is satisfied by
-    /// `b = 2`, but `size()` reports 2 while the assignment can only ever
-    /// produce one match line for key `b`, so `k` is unreachable.
+    /// `b ∈ {2} ∧ b ∉ {3} ∧ b ∈ {2, 3}` simplifies to `b ∈ {2} ∧ b ∉ {3}`,
+    /// size 1, which the one match line for `b` can reach.
     #[test]
-    #[ignore = "#2"]
     fn conjunction_index_match_iter_repeated_positive_key_matches() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -614,11 +613,10 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// TODO(#2): `c ∉ {2} ∧ c ∈ {2}` is unsatisfiable, but both entries
-    /// land in the posting list for (c, 2). `step_off` advances past the
-    /// negative entry onto the positive one in the *same* line, which matches.
+    /// `c ∉ {2} ∧ c ∈ {2}` is unsatisfiable, so it posts nothing. Posted
+    /// as-is, `step_off` would advance past the negative entry onto the
+    /// positive one in the same line and match.
     #[test]
-    #[ignore = "#2"]
     fn conjunction_index_match_iter_contradictory_terms_never_match() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -632,6 +630,34 @@ mod tests {
             .collect();
 
         assert!(matches.is_empty(), "unsatisfiable, got {:?}", matches);
+    }
+
+    // ---- Known defects ----------------------------------------------------
+    //
+    // The tests below assert the *correct* behaviour and currently FAIL, so
+    // they are `#[ignore]`d; run them with `cargo test -- --ignored`. Each is
+    // paired with a `TODO(#N)` comment at the site that needs fixing.
+
+    /// TODO(#20): `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by `{tag=a, tag=b}`,
+    /// but its size is 2 and key `tag` makes only one match line.
+    #[test]
+    #[ignore = "#20"]
+    fn conjunction_index_match_iter_incomparable_positive_terms_on_one_key() {
+        let mut inverted_index = ConjunctionIndex::new();
+
+        inverted_index.insert(Conjunction::new(vec![
+            Term::is_in("tag", vec![Value::String("a".to_string())]),
+            Term::is_in("tag", vec![Value::String("b".to_string())]),
+        ]));
+
+        let matches: Vec<ConjunctionId> = inverted_index
+            .match_iter(&vec![
+                KeyValue::new("tag", Value::String("a".to_string())),
+                KeyValue::new("tag", Value::String("b".to_string())),
+            ])
+            .collect();
+
+        assert_eq!(matches, vec![0]);
     }
 
     /// Inserting while an earlier query result is still alive must not panic,

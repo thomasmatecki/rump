@@ -1,9 +1,8 @@
 //! BooleanExpr → DNF, the shape the index ingests.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
-use crate::core::assignment::Value;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::error::ExprError;
 use crate::core::term::{Conjunction, Term};
@@ -119,60 +118,22 @@ fn check_limit(n: usize) -> Result<(), ExprError> {
     }
 }
 
-/// Canonicalizes one conjunction, or returns `None` if nothing satisfies it.
-///
-/// Every rewrite here also holds for multi-valued assignments, where `∈`
-/// means "some assigned value is in the set" and `∉` means "none is":
-/// - `k ∉ A ∧ k ∉ B` → `k ∉ A∪B`
-/// - `k ∈ P ∧ k ∉ N` → `k ∈ P∖N ∧ k ∉ N`; an empty `P∖N` is unsatisfiable.
-///
-/// `∈` terms on one key are deliberately *not* intersected: with
-/// multi-valued keys, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by `{a, b}`.
+/// See [`Conjunction::simplify`].
 fn simplify(terms: Vec<Rc<Term>>) -> Option<Conjunction> {
-    let mut excluded: HashMap<&str, HashSet<&Value>> = HashMap::new();
-    for t in terms.iter().filter(|t| t.negated) {
-        excluded.entry(&t.key).or_default().extend(&t.values);
-    }
-
-    let mut out = Vec::with_capacity(terms.len());
-    for t in terms.iter().filter(|t| !t.negated) {
-        let ex = excluded.get(t.key.as_str());
-        let mut values: Vec<Value> = t
-            .values
-            .iter()
-            .filter(|v| ex.is_none_or(|ex| !ex.contains(v)))
-            .cloned()
-            .collect();
-        if values.is_empty() {
-            return None;
-        }
-        values.sort();
-        values.dedup();
-        out.push(Term::is_in(&t.key, values));
-    }
-    for (key, values) in excluded {
-        // `k ∉ {}` always holds, so it adds nothing.
-        if !values.is_empty() {
-            let mut values: Vec<Value> = values.into_iter().cloned().collect();
-            values.sort();
-            out.push(Term::not_in(key, values));
-        }
-    }
-
-    out.sort();
-    out.dedup();
-    Some(Conjunction::new(out))
+    Conjunction::simplify(terms.iter().map(|t| &**t))
 }
 
 #[cfg(test)]
 mod tests {
 
+    use std::collections::HashMap;
     use std::vec;
 
     use lazy_static::lazy_static;
     use proptest::prelude::*;
 
     use super::*;
+    use crate::core::assignment::Value;
 
     macro_rules! term {
     ($key:expr, In, $($val:expr),+ $(,)?) => {
@@ -458,6 +419,14 @@ mod tests {
         assert_eq!(
             dnf(and!(term!("tag", In, "a"), term!("tag", In, "b"))),
             canonical(vec![vec![term!("tag", In, "a"), term!("tag", In, "b")]])
+        );
+    }
+
+    #[test]
+    fn simplify_drops_implied_positive_term() {
+        assert_eq!(
+            dnf(and!(term!("b", In, 2, 3), term!("b", In, 2))),
+            vec![vec![term!("b", In, 2)]]
         );
     }
 

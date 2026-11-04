@@ -1,6 +1,7 @@
 //! Predicates shared by the expression pipeline (which produces them) and
 //! the index (which stores them).
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::core::assignment::Value;
@@ -68,11 +69,75 @@ impl Conjunction {
         &self.terms
     }
 
-    // TODO(#2): this counts positive *terms*, but the query side builds
-    // one match line per distinct (key, value) in the assignment. Two positive
-    // terms on the same key (`b IN {2} AND b IN {2,3}`) therefore report a size
-    // that the query can never reach, and the conjunction never matches. Count
-    // distinct positive keys, or reject/merge repeated keys at insert time.
+    /// Canonicalizes the AND of `terms`, or returns `None` if nothing
+    /// satisfies it. Terms come out sorted, with sorted, deduplicated values,
+    /// at most one `∉` term per key, and no `∈` value also excluded.
+    ///
+    /// Every rewrite here also holds for multi-valued assignments, where `∈`
+    /// means "some assigned value is in the set" and `∉` means "none is":
+    /// - `k ∉ A ∧ k ∉ B` → `k ∉ A∪B`
+    /// - `k ∈ P ∧ k ∉ N` → `k ∈ P∖N ∧ k ∉ N`; an empty `P∖N` is unsatisfiable.
+    /// - `k ∈ A ∧ k ∈ B` with `A ⊆ B` → `k ∈ A`
+    ///
+    /// Other `∈` terms on one key are deliberately *not* intersected: with
+    /// multi-valued keys, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by `{a, b}`.
+    pub fn simplify<'a>(
+        terms: impl IntoIterator<Item = &'a Term>,
+    ) -> Option<Conjunction> {
+        let terms: Vec<&Term> = terms.into_iter().collect();
+        let mut excluded: HashMap<&str, HashSet<&Value>> = HashMap::new();
+        for t in terms.iter().filter(|t| t.negated) {
+            excluded.entry(&t.key).or_default().extend(&t.values);
+        }
+
+        let mut positive = Vec::with_capacity(terms.len());
+        for t in terms.iter().filter(|t| !t.negated) {
+            let ex = excluded.get(t.key.as_str());
+            let mut values: Vec<Value> = t
+                .values
+                .iter()
+                .filter(|v| ex.is_none_or(|ex| !ex.contains(v)))
+                .cloned()
+                .collect();
+            if values.is_empty() {
+                return None;
+            }
+            values.sort();
+            values.dedup();
+            positive.push(Term::is_in(&t.key, values));
+        }
+        // Drop each `∈` term implied by another on its key; of two equal
+        // ones, keep the first.
+        let mut out: Vec<Term> = positive
+            .iter()
+            .enumerate()
+            .filter(|&(i, t)| {
+                !positive.iter().enumerate().any(|(j, u)| {
+                    j != i
+                        && u.key == t.key
+                        && u.values.iter().all(|v| t.values.contains(v))
+                        && (u.values.len() < t.values.len() || j < i)
+                })
+            })
+            .map(|(_, t)| t.clone())
+            .collect();
+        for (key, values) in excluded {
+            // `k ∉ {}` always holds, so it adds nothing.
+            if !values.is_empty() {
+                let mut values: Vec<Value> =
+                    values.into_iter().cloned().collect();
+                values.sort();
+                out.push(Term::not_in(key, values));
+            }
+        }
+
+        out.sort();
+        Some(Conjunction::new(out))
+    }
+
+    // TODO(#20): two `∈` terms on one key that `simplify` can't merge count
+    // twice here, but the query side makes one match line per key, so the
+    // conjunction never matches.
     /// Number of positive terms. This is the `k` bucket the conjunction is
     /// filed under. Negated terms don't count because they can only
     /// disqualify a match. An all-negative conjunction has size 0.
