@@ -38,3 +38,6 @@ into separate commits, staging only their files. Before staging, check
 unrelated changes stay out of your commits. Write a short imperative subject
 and, when useful, a body saying why. Don't push. After committing, tell the
 user the sha and subject in one line.
+
+End commit messages with the `Claude-Session:` trailer only. Don't add a
+`Co-Authored-By:` line.
