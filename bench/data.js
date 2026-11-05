@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1793879699102,
+  "lastUpdate": 1793881054797,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Benchmark": [
@@ -191,6 +191,102 @@ window.BENCHMARK_DATA = {
             "name": "insert/100000",
             "value": 174487980,
             "range": "± 7883783",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "05678e7f77ae003c0c155dbe0e532413e1a64e8e",
+          "message": "Add a manual workflow comparing two commits' benchmarks on one runner\n\nThe per-push Benchmarks job lands on a different shared runner each\ntime: insert, which #22 didn't touch, moved 14-25% between two runs.\nRunning base, head and base again in one job measures the change\nagainst the same machine and shows that machine's noise.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-05T12:09:01Z",
+          "tree_id": "1953de46acbd9d3e03228971a82b77858b8d434f",
+          "url": "https://github.com/thomasmatecki/rump/commit/05678e7f77ae003c0c155dbe0e532413e1a64e8e"
+        },
+        "date": 1793881053721,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 698251,
+            "range": "± 11155",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 14699,
+            "range": "± 332",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 751,
+            "range": "± 17",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 4927783,
+            "range": "± 301738",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 178083,
+            "range": "± 2961",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 4356,
+            "range": "± 53",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 44676662,
+            "range": "± 1678665",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 1956833,
+            "range": "± 84088",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 42244,
+            "range": "± 629",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "insert/1000",
+            "value": 1470695,
+            "range": "± 29367",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "insert/10000",
+            "value": 13651582,
+            "range": "± 284371",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "insert/100000",
+            "value": 166996155,
+            "range": "± 8369313",
             "unit": "ns/iter"
           }
         ]
