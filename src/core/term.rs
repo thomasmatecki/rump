@@ -1,7 +1,6 @@
 //! Predicates shared by the expression pipeline (which produces them) and
 //! the index (which stores them).
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::core::assignment::Value;
@@ -93,22 +92,21 @@ impl Conjunction {
         let (negative, positive): (Vec<&Term>, Vec<&Term>) =
             terms.into_iter().partition(|t| t.negated);
 
-        // Merged, deduplicated and sorted as it is built.
-        let mut excluded: BTreeMap<&str, BTreeSet<&Value>> = BTreeMap::new();
-        for t in negative {
-            excluded.entry(&t.key).or_default().extend(&t.values);
-        }
+        // At most one `∉` term per key, sorted by key.
+        let excluded = merge_exclusions(negative);
+        let excluded_for = |key: &str| {
+            excluded
+                .binary_search_by(|t| t.key.as_str().cmp(key))
+                .map_or(&[][..], |i| &excluded[i].values)
+        };
 
         let positive = positive
             .into_iter()
-            .map(|t| without(t, excluded.get(t.key.as_str())))
+            .map(|t| without(t, excluded_for(&t.key)))
             .collect::<Option<Vec<_>>>()?;
 
         let mut out = drop_implied(positive);
-        // `k ∉ {}` always holds, so it adds nothing.
-        out.extend(excluded.into_iter().filter(|(_, vs)| !vs.is_empty()).map(
-            |(key, vs)| Term::not_in(key, vs.into_iter().cloned().collect()),
-        ));
+        out.extend(excluded);
         out.sort();
         Some(Conjunction { terms: out })
     }
@@ -124,21 +122,46 @@ impl Conjunction {
     }
 }
 
-/// `t`'s values minus `excluded`, sorted and deduplicated, or `None` if none
-/// are left. With `excluded = {4}`:
+/// Sorts `values` and removes duplicates, in place.
+fn canonical(mut values: Vec<Value>) -> Vec<Value> {
+    values.sort_unstable();
+    values.dedup();
+    values
+}
+
+/// One `∉` term per key, sorted by key, holding the union of that key's
+/// excluded values. `k ∉ {}` always holds, so it adds nothing and is dropped:
+///
+/// ```text
+/// b ∉ {3}, a ∉ {2}, b ∉ {1, 3}, c ∉ {}  →  a ∉ {2}, b ∉ {1, 3}
+/// ```
+fn merge_exclusions(mut negative: Vec<&Term>) -> Vec<Term> {
+    negative.sort_by(|a, b| a.key.cmp(&b.key));
+    negative
+        .chunk_by(|a, b| a.key == b.key)
+        .map(|same_key| {
+            let values = same_key.iter().flat_map(|t| &t.values).cloned();
+            Term::not_in(&same_key[0].key, canonical(values.collect()))
+        })
+        .filter(|t| !t.values.is_empty())
+        .collect()
+}
+
+/// `t`'s values minus `excluded` (sorted), sorted and deduplicated, or `None`
+/// if none are left. With `excluded = {4}`:
 ///
 /// ```text
 /// age ∈ {5, 3, 4, 3}  →  Some(age ∈ {3, 5})
 /// age ∈ {4}           →  None
 /// ```
-fn without(t: &Term, excluded: Option<&BTreeSet<&Value>>) -> Option<Term> {
-    let values: BTreeSet<&Value> = t
+fn without(t: &Term, excluded: &[Value]) -> Option<Term> {
+    let values: Vec<Value> = t
         .values
         .iter()
-        .filter(|v| excluded.is_none_or(|ex| !ex.contains(v)))
+        .filter(|v| excluded.binary_search(v).is_err())
+        .cloned()
         .collect();
-    (!values.is_empty())
-        .then(|| Term::is_in(&t.key, values.into_iter().cloned().collect()))
+    (!values.is_empty()).then(|| Term::is_in(&t.key, canonical(values)))
 }
 
 /// Drops each `∈` term implied by a smaller one on its key (`A ⊆ B`).
