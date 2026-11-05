@@ -55,12 +55,17 @@ fn key(i: usize) -> String {
     format!("k{i}")
 }
 
+/// The simplified conjunction of `terms`, which must be satisfiable.
+fn conj(terms: Vec<Term>) -> Conjunction {
+    Conjunction::simplify(&terms).expect("satisfiable")
+}
+
 /// One conjunction of each size `1..=sizes` over keys `k0, k1, …`, all at
 /// value 1, so the index has `sizes` buckets.
 fn index_with_buckets(sizes: usize) -> ConjunctionIndex {
     let mut index = ConjunctionIndex::new();
     for size in 1..=sizes {
-        index.insert(Conjunction::new(
+        index.insert(conj(
             (0..size)
                 .map(|i| Term::is_in(key(i), vec![Value::Integer(1)]))
                 .collect(),
@@ -115,7 +120,7 @@ fn two_valued_index(
     let mut index = ConjunctionIndex::new();
     for size in sizes {
         for start in 0..6 {
-            index.insert(Conjunction::new(
+            index.insert(conj(
                 (start..start + size)
                     .map(|i| {
                         Term::is_in(

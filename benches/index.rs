@@ -86,7 +86,7 @@ fn conjunctions(n: usize) -> Vec<Conjunction> {
             let positive = if rng.chance(2) { 0 } else { 1 + rng.below(4) };
             let negated = usize::from(positive == 0 || rng.chance(20));
             let keys = rng.keys(positive + negated);
-            let terms = keys
+            let terms: Vec<Term> = keys
                 .iter()
                 .enumerate()
                 .map(|(i, key)| {
@@ -99,7 +99,7 @@ fn conjunctions(n: usize) -> Vec<Conjunction> {
                     }
                 })
                 .collect();
-            Conjunction::new(terms)
+            Conjunction::simplify(&terms).expect("satisfiable")
         })
         .collect()
 }

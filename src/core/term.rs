@@ -62,16 +62,15 @@ impl fmt::Display for Term {
 }
 
 /// One disjunct of a DNF, and the unit the index stores and returns.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+///
+/// Always in [simplified](Self::simplify) form, which is its only
+/// constructor, so the index can post one as is.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Conjunction {
     terms: Vec<Term>,
 }
 
 impl Conjunction {
-    pub fn new(terms: Vec<Term>) -> Self {
-        Conjunction { terms }
-    }
-
     pub fn terms(&self) -> &[Term] {
         &self.terms
     }
@@ -111,7 +110,7 @@ impl Conjunction {
             |(key, vs)| Term::not_in(key, vs.into_iter().cloned().collect()),
         ));
         out.sort();
-        Some(Conjunction::new(out))
+        Some(Conjunction { terms: out })
     }
 
     // TODO(#20): two `∈` terms on one key that `simplify` can't merge count

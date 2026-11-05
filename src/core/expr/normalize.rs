@@ -1,6 +1,5 @@
 //! BooleanExpr → DNF, the shape the index ingests.
 
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::core::expr::ast::BooleanExpr;
@@ -51,12 +50,13 @@ impl TryFrom<BooleanExpr> for DisjunctiveNormalForm {
     type Error = ExprError;
 
     fn try_from(expr: BooleanExpr) -> Result<Self, ExprError> {
-        let mut seen = HashSet::new();
-        let conjunctions = expand(expr, false)?
+        let mut conjunctions: Vec<Conjunction> = expand(expr, false)?
             .into_iter()
             .filter_map(simplify)
-            .filter(|c| seen.insert(c.clone()))
             .collect();
+        // Sorting brings duplicates together without copying any.
+        conjunctions.sort_unstable();
+        conjunctions.dedup();
         Ok(DisjunctiveNormalForm(conjunctions))
     }
 }
