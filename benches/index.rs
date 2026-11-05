@@ -8,6 +8,9 @@
 //! - `skewed` pairs a common value with a rare one, so one long list must
 //!   catch up to a short one.
 //!
+//! `engine` runs the same workload as command text through
+//! `Engine::execute`, so parsing and normalization are measured too.
+//!
 //! Run with `cargo bench`. To compare two versions, build both in the same
 //! tree with `--save-baseline <name>`, and run the first one again at the end:
 //! the repeat shows the noise floor, which is a few percent here but larger
@@ -22,6 +25,7 @@ use criterion::{
 use rump::core::assignment::{Assignment, KeyValue, Value};
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
+use rump::server::engine::Engine;
 
 const KEYS: usize = 20;
 const VALUES: usize = 100;
@@ -214,5 +218,79 @@ fn insert(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, match_iter, insert);
+/// `k3 IN {1, 5} AND k7 NOT IN {2}`.
+fn expr_text(c: &Conjunction) -> String {
+    let terms: Vec<String> = c
+        .terms()
+        .iter()
+        .map(|t| {
+            let values: Vec<String> =
+                t.values.iter().map(ToString::to_string).collect();
+            let op = if t.negated { "NOT IN" } else { "IN" };
+            format!("{} {op} {{{}}}", t.key, values.join(", "))
+        })
+        .collect();
+    terms.join(" AND ")
+}
+
+fn insert_text(i: usize, c: &Conjunction) -> String {
+    format!("INSERT {} MATCHING {{id={i}}}", expr_text(c))
+}
+
+/// `MATCH {k3=1 k3=5 k7=2}`.
+fn match_text(a: &Assignment) -> String {
+    let fields: Vec<String> = a
+        .iter()
+        .map(|kv| format!("{}={}", kv.key(), kv.value()))
+        .collect();
+    format!("MATCH {{{}}}", fields.join(" "))
+}
+
+/// Text through `Engine::execute`, at one index size: what a client's
+/// request costs end to end, short of the network.
+fn engine(c: &mut Criterion) {
+    const N: usize = 10_000;
+    let inserts: Vec<String> = conjunctions(N)
+        .iter()
+        .enumerate()
+        .map(|(i, c)| insert_text(i, c))
+        .collect();
+    let matches: Vec<String> = assignments().iter().map(match_text).collect();
+
+    let mut engine = Engine::new();
+    for text in &inserts {
+        engine.execute(text).expect("valid INSERT");
+    }
+
+    let mut group = c.benchmark_group("engine");
+    group.throughput(Throughput::Elements(ASSIGNMENTS as u64));
+    group.bench_function(BenchmarkId::new("match", N), |b| {
+        b.iter(|| {
+            for text in &matches {
+                black_box(
+                    engine.execute(black_box(text)).expect("valid MATCH"),
+                );
+            }
+        })
+    });
+
+    // The first 1k, into a fresh engine each time.
+    let inserts = &inserts[..1_000];
+    group.throughput(Throughput::Elements(inserts.len() as u64));
+    group.bench_function(BenchmarkId::new("insert", inserts.len()), |b| {
+        b.iter_batched(
+            Engine::new,
+            |mut engine| {
+                for text in inserts {
+                    engine.execute(text).expect("valid INSERT");
+                }
+                engine
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    group.finish();
+}
+
+criterion_group!(benches, match_iter, insert, engine);
 criterion_main!(benches);
