@@ -1,0 +1,30 @@
+name: Benchmarks
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write      # push results to gh-pages
+  deployments: write
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Criterion: emit libtest-style output the action can parse
+      - run: cargo bench -- --output-format bencher | tee output.txt
+
+      - uses: benchmark-action/github-action-benchmark@v1
+        with:
+          tool: cargo
+          output-file-path: output.txt
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          gh-pages-branch: main
+          benchmark-data-dir-path: pages/bench
+          auto-push: true            # commit results to gh-pages
+          alert-threshold: '150%'
+          comment-on-alert: true     # comment on the commit if it regresses
+          fail-on-alert: false
