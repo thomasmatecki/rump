@@ -21,7 +21,8 @@
         "tamasfe.even-better-toml",
         "guyutongxue.lalrpop-syntax-highlight",
         "anthropic.claude-code",
-        "Gruntfuggly.todo-tree"
+        "Gruntfuggly.todo-tree",
+        "github.vscode-github-actions"
       ],
       "settings": {
         "editor.formatOnSave": true,
