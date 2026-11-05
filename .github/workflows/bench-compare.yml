@@ -1,0 +1,76 @@
+name: Bench compare
+# Runs base, head, then base again on one runner, so the change is measured
+# against the same machine and the repeat shows its noise. Shared CI runners
+# differ by 10-25% between jobs, which swamps most changes.
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Commit, branch or tag to compare against
+        required: true
+        default: HEAD~1
+      head:
+        description: Commit, branch or tag to measure
+        required: true
+        default: main
+      filter:
+        description: Criterion benchmark filter
+        required: false
+        default: match_iter
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ inputs.base }}
+      HEAD: ${{ inputs.head }}
+      FILTER: ${{ inputs.filter }}
+      # One target dir, so all three runs write baselines to one criterion/.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target-shared
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check out base and head
+        run: |
+          git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          resolve() { git rev-parse --verify "$1^{commit}" 2>/dev/null || git rev-parse --verify "origin/$1^{commit}"; }
+          base=$(resolve "$BASE") && head=$(resolve "$HEAD")
+          git worktree add --detach ../base "$base"
+          git worktree add --detach ../head "$head"
+          echo "base $base"; echo "head $head"
+
+      - name: Build both
+        run: |
+          (cd ../base && cargo bench --bench index --no-run)
+          (cd ../head && cargo bench --bench index --no-run)
+
+      - name: Run base, head, base
+        run: |
+          run() { (cd "../$1" && cargo bench -q --bench index -- "$FILTER" --save-baseline "$2" > /dev/null); }
+          run base A1
+          run head B
+          run base A2
+
+      - name: Summarize
+        run: |
+          python3 - <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, os, pathlib
+          root = pathlib.Path(os.environ["CARGO_TARGET_DIR"], "criterion")
+          mean = lambda d, b: json.loads((d / b / "estimates.json").read_text())["mean"]["point_estimate"]
+          print(f"Base `{os.environ['BASE']}`, head `{os.environ['HEAD']}`, filter `{os.environ['FILTER']}`.\n")
+          print("| Benchmark | Base | Head | Change | Noise (base vs base) |")
+          print("|---|---:|---:|---:|---:|")
+          for d in sorted(p.parent.parent for p in root.glob("**/A1/estimates.json")):
+              if not (d / "B").is_dir() or not (d / "A2").is_dir():
+                  continue
+              a1, b, a2 = mean(d, "A1"), mean(d, "B"), mean(d, "A2")
+              a = (a1 + a2) / 2
+              name = d.relative_to(root).as_posix()
+              print(f"| {name} | {a / 1e3:,.1f} µs | {b / 1e3:,.1f} µs | {100 * (b / a - 1):+.1f}% | {100 * abs(a2 / a1 - 1):.1f}% |")
+          EOF
