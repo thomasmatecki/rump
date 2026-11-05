@@ -14,8 +14,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
 
-      # Criterion: emit libtest-style output the action can parse
-      - run: cargo bench -- --output-format bencher | tee output.txt
+      # Criterion: emit libtest-style output the action can parse. Only the
+      # criterion target: libtest's harness for the lib/bin rejects
+      # --output-format on stable.
+      - run: cargo bench --bench index -- --output-format bencher | tee output.txt
 
       - uses: benchmark-action/github-action-benchmark@v1
         with:
