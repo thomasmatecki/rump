@@ -24,8 +24,8 @@ jobs:
           tool: cargo
           output-file-path: output.txt
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          gh-pages-branch: main
-          benchmark-data-dir-path: pages/bench
+          gh-pages-branch: gh-pages  # must exist; results live there, not on main
+          benchmark-data-dir-path: bench
           auto-push: true            # commit results to gh-pages
           alert-threshold: '150%'
           comment-on-alert: true     # comment on the commit if it regresses
