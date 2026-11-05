@@ -5,7 +5,9 @@
 pub mod match_list;
 pub mod posting;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+
+use foldhash::HashMap;
 
 use crate::core::assignment::{Assignment, KeyValue};
 use crate::core::term::{Conjunction, Term};
@@ -70,7 +72,7 @@ pub struct ConjunctionIndex {
 impl ConjunctionIndex {
     pub fn new() -> Self {
         Self {
-            index: HashMap::new(),
+            index: HashMap::default(),
             max_size: 0,
             zero: PostingList::new(),
             conjunctions: Vec::new(),
