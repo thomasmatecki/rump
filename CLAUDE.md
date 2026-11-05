@@ -42,5 +42,12 @@ unrelated changes stay out of your commits. Write a short imperative subject
 and, when useful, a body saying why. Don't push. After committing, tell the
 user the sha and subject in one line.
 
+Start the subject with a tag for each of these that applies, in this order:
+`[performance]` (speed or allocations), `[readability]` (clearer code or docs,
+same behaviour), `[ergonomics]` (easier to use: APIs, CLI, console, tooling).
+For example, `[readability] Rewrite ConjunctionIndex::insert as if-let`, or
+`[performance] [readability] …` for both. Leave the tags out when none fits,
+e.g. for a bug fix or a feature.
+
 End commit messages with the `Claude-Session:` trailer only. Don't add a
 `Co-Authored-By:` line.
