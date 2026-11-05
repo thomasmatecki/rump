@@ -87,16 +87,28 @@ impl ConjunctionIndex {
     /// Takes `&mut self`, so it can't run while a query result borrows the
     /// index: drop the result first.
     pub fn insert(&mut self, conjunction: Conjunction) -> ConjunctionId {
-        let idx = self.conjunctions.len();
-        let Some(conjunction) = Conjunction::simplify(conjunction.terms())
-        else {
-            self.conjunctions.push(conjunction);
-            return idx;
+        let id = self.conjunctions.len();
+        let stored = if let Some(simplified) =
+            Conjunction::simplify(conjunction.terms())
+        {
+            self.post(id, &simplified);
+            simplified
+        } else {
+            // Unsatisfiable (e.g. `age ∈ {3} ∧ age ∉ {3}`): nothing is posted,
+            // so it never matches, but it still takes the next id.
+            conjunction
         };
+        self.conjunctions.push(stored);
+        id
+    }
+
+    /// Adds `conjunction`'s entries to the posting lists of its size bucket,
+    /// and to `zero` if it has no positive terms.
+    fn post(&mut self, id: ConjunctionId, conjunction: &Conjunction) {
         let size = conjunction.size();
 
         if size == 0 {
-            self.zero.push(PostingEntry::new(idx, false));
+            self.zero.push(PostingEntry::new(id, false));
         }
 
         let posting_list = self.index.entry(size).or_default();
@@ -118,13 +130,9 @@ impl ConjunctionIndex {
                 posting_list
                     .entry(KeyValue::new(key, value.clone()))
                     .or_default()
-                    .push(PostingEntry::new(idx, *negated));
+                    .push(PostingEntry::new(id, *negated));
             }
         }
-
-        self.conjunctions.push(conjunction);
-
-        idx
     }
 
     /// Builds a [`MatchList`] over the size-`size` bucket for `assignment`.
