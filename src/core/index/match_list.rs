@@ -141,12 +141,12 @@ pub struct MatchList<'a> {
     /// The lines, in the order given. They stay put; `order` is what gets
     /// sorted.
     v: Vec<MatchLine<'a>>,
-    /// `(sort key, index into v)`, sorted by key; see [`sort_key`]. Sorting
-    /// runs on every step of [`next`](Self::next) and took most of a query's
-    /// time on `benches/index.rs` when it moved whole `MatchLine`s, or
-    /// compared them through their indices. Integer keys make each compare a
-    /// single instruction and each move 16 bytes. A key is refreshed only
-    /// when its line moves.
+    /// `(sort key, index into v)`, kept sorted by key; see [`sort_key`].
+    /// Ordering took most of a query's time on `benches/index.rs` when it
+    /// moved whole `MatchLine`s, or compared them through their indices.
+    /// Integer keys make each compare a single instruction and each move 16
+    /// bytes. A key is refreshed only when its line moves, and exhausted
+    /// lines are dropped from the end.
     order: Vec<(u64, usize)>,
 }
 
@@ -182,7 +182,10 @@ impl<'a> MatchList<'a> {
         let j = k.saturating_sub(1);
         order.clear();
         order.extend(v.iter().enumerate().map(|(i, l)| (sort_key(l), i)));
-        Self { j, v, order }
+        order.sort_unstable_by_key(|&(key, _)| key);
+        let mut m = Self { j, v, order };
+        m.drop_exhausted();
+        m
     }
 
     /// The `i`-th smallest line's current entry.
@@ -191,10 +194,43 @@ impl<'a> MatchList<'a> {
         self.order.get(i).and_then(|&(_, l)| self.v[l].current())
     }
 
-    /// Restores `order` after lines have moved.
+    // TODO(#23): with 50+ lines, a heap or loser tree behind the first
+    // `j + 1` would bound this at O(m log n).
+    /// Restores `order` after its first `m` lines moved. Every step moves a
+    /// prefix (the lines skipped, or the lines parked on the smallest id) and
+    /// leaves the rest sorted, so each moved line is shifted right into the
+    /// sorted suffix: about one compare per line when lines advance together,
+    /// rather than a sort over all of them.
     #[inline]
-    fn sort(&mut self) {
-        self.order.sort_unstable_by_key(|&(key, _)| key);
+    fn resettle(&mut self, m: usize) {
+        let order = &mut self.order[..];
+        for i in (0..m).rev() {
+            // Most moved lines stay put; writing them back anyway measured
+            // 30-60% slower on `skewed`.
+            if i + 1 >= order.len() || order[i].0 <= order[i + 1].0 {
+                continue;
+            }
+            // Hold the moved line and shift smaller ones left past it, one
+            // write each, rather than swapping it along.
+            let moved = order[i];
+            let mut p = i;
+            while p + 1 < order.len() && order[p + 1].0 < moved.0 {
+                order[p] = order[p + 1];
+                p += 1;
+            }
+            order[p] = moved;
+        }
+        self.drop_exhausted();
+        debug_assert!(self.order.is_sorted_by_key(|&(key, _)| key));
+    }
+
+    /// Exhausted lines sort last and never come back, so later steps can
+    /// skip them.
+    #[inline]
+    fn drop_exhausted(&mut self) {
+        while self.order.last().is_some_and(|&(key, _)| key == u64::MAX) {
+            self.order.pop();
+        }
     }
 
     /// Skips entries in the `i`-th smallest line until we find an entry with
@@ -217,18 +253,24 @@ impl<'a> MatchList<'a> {
         *key = sort_key(line);
     }
 
-    /// Advances every line parked on `conj_id`, so no line yields it again.
+    /// Advances every line parked on `conj_id`, so no line yields it again,
+    /// and returns how many there were. `conj_id` must be the smallest id in
+    /// `order`, so those lines are its prefix.
     #[inline]
-    fn step_off(&mut self, conj_id: ConjunctionId) {
+    fn step_off(&mut self, conj_id: ConjunctionId) -> usize {
         // The keys say which lines are parked on `conj_id` without reading
-        // the lines. An exhausted line's key, `u64::MAX`, matches no id.
+        // the lines.
+        let mut m = 0;
         for (key, l) in self.order.iter_mut() {
-            if *key != u64::MAX && *key >> 1 == conj_id as u64 {
-                let line = &mut self.v[*l];
-                line.advance();
-                *key = sort_key(line);
+            if *key >> 1 != conj_id as u64 {
+                break;
             }
+            let line = &mut self.v[*l];
+            line.advance();
+            *key = sort_key(line);
+            m += 1;
         }
+        m
     }
 
     /// Gives back the lines' and the order's buffers so the next bucket can
@@ -263,10 +305,9 @@ impl Iterator for MatchList<'_> {
     /// The meat and potatoes. This is where we find the next matching
     /// conjunction id, if any.
     fn next(&mut self) -> Option<Self::Item> {
-        // The lines must be in order of the conj_id at each cursor...
-        self.sort();
-        // ... posting lists with a cursor at EOL sort to the end, so we can
-        // ignore them. As long as the k'th posting list has not
+        // The lines are kept in order of the conj_id at each cursor...
+        // ... posting lists with a cursor at EOL are dropped from the end, so
+        // we can ignore them. As long as the k'th posting list has not
         // reached EOL, we have a potential match...
         while let Some(conj_j) = self.line(self.j).map(|e| e.conj_id) {
             let PostingEntry {
@@ -284,12 +325,14 @@ impl Iterator for MatchList<'_> {
                     // conj_j is not a match, step each posting list that is
                     // currently on an entry with conj_j to the next entry and
                     // continue searching for a match.
-                    self.step_off(conj_j);
+                    let m = self.step_off(conj_j);
+                    self.resettle(m);
                 } else {
                     // conj_j is a match, advance every posting list parked on
                     // conj_j (not just the first k, or the surplus would yield
                     // conj_j again) and return conj_j.
-                    self.step_off(conj_j);
+                    let m = self.step_off(conj_j);
+                    self.resettle(m);
 
                     return Some(conj_j);
                 }
@@ -299,9 +342,8 @@ impl Iterator for MatchList<'_> {
                 for i in 0..=self.j {
                     self.skip_to(i, conj_j);
                 }
+                self.resettle(self.j + 1);
             }
-            // Keep the lines in order.
-            self.sort();
         }
 
         None
@@ -491,6 +533,37 @@ mod tests {
             };
             let (a, b) = (line_of(a), line_of(b));
             prop_assert_eq!(sort_key(&a).cmp(&sort_key(&b)), a.cmp(&b));
+        }
+
+        /// `next` yields, in order, each id on at least `k` lines (at least
+        /// one for k=0) with no negated entry: the same as counting.
+        #[test]
+        fn next_matches_brute_force(
+            k in 0usize..5,
+            lines in prop::collection::vec(
+                prop::collection::btree_map(0usize..30, prop::bool::weighted(0.2), 0..15),
+                0..8,
+            ),
+        ) {
+            let mut expected = Vec::new();
+            for id in 0..30 {
+                let on: Vec<bool> =
+                    lines.iter().filter_map(|l| l.get(&id).copied()).collect();
+                if on.len() >= k.max(1) && !on.contains(&true) {
+                    expected.push(id);
+                }
+            }
+
+            let m = MatchList::new(
+                k,
+                lines
+                    .iter()
+                    .map(|l| {
+                        line(l.iter().map(|(&id, &n)| PostingEntry::new(id, n)).collect())
+                    })
+                    .collect(),
+            );
+            prop_assert_eq!(m.collect::<Vec<_>>(), expected);
         }
     }
 
