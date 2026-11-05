@@ -1,6 +1,6 @@
 ---
 name: todos
-description: Sync TODO markers in the rump codebase with GitHub issues on thomasmatecki/rump - file issues for untracked TODOs, close issues whose TODOs are resolved, and refresh notes/ISSUES.md.
+description: Sync TODO markers in the rump codebase with GitHub issues on thomasmatecki/rump - file issues for untracked TODOs, close issues whose TODOs are resolved, and refresh rump.wiki/ISSUES.md.
 ---
 
 # /todos — sync TODOs with GitHub issues
@@ -8,14 +8,14 @@ description: Sync TODO markers in the rump codebase with GitHub issues on thomas
 Conventions (also in `CLAUDE.md`):
 - Every TODO is `TODO(#N)` where `#N` is an issue on `thomasmatecki/rump`.
   Prose references use `#N`; ignored defect tests use `#[ignore = "#N"]`.
-- `notes/ISSUES.md` is the index of issues, their state and code sites.
+- `rump.wiki/ISSUES.md` is the index of issues, their state and code sites.
 
 ## Steps
 
 1. **Gather state.**
    - `grep -rnE 'TODO|FIXME|XXX|HACK|todo!\(' --exclude-dir=target --exclude-dir=.git .`
    - `gh issue list -R thomasmatecki/rump --state all --limit 200 --json number,title,state,labels`
-   - Read `notes/ISSUES.md` and `git status` / `git log --oneline -20`.
+   - Read `rump.wiki/ISSUES.md` and `git status` / `git log --oneline -20`.
 
 2. **Untracked TODOs** (a marker without `(#N)`, or one referring to an issue
    that doesn't exist): read the surrounding code, then `gh issue create` with
@@ -38,7 +38,7 @@ Conventions (also in `CLAUDE.md`):
    closed prematurely (reopen with a comment) or the marker is stale (remove
    it).
 
-5. **Refresh `notes/ISSUES.md`** to match GitHub and the code sites.
+5. **Refresh `rump.wiki/ISSUES.md`** to match GitHub and the code sites.
 
 6. **Report** a short table: created, closed, awaiting commit, stale markers.
    Don't commit anything yourself unless asked.

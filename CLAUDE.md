@@ -11,13 +11,16 @@ non-Rust files, comments, and string literals.
 
 Every TODO is tracked as a GitHub issue on `thomasmatecki/rump` and marked
 `TODO(#N)` in code (`#[ignore = "#N"]` on ignored defect tests, `#N` in prose).
-The index is @notes/ISSUES.md; `/todos` syncs it.
+The index is @rump.wiki/ISSUES.md; `/todos` syncs it. `rump.wiki/` is the
+GitHub wiki checked out as a submodule: commit and push changes there
+(`git -C rump.wiki`), then commit the submodule bump here with the change it
+records.
 
 - When you flag a new bug or TODO, open an issue (`gh issue create`) first and
-  use its number in the marker. Update `notes/ISSUES.md`.
+  use its number in the marker. Update `rump.wiki/ISSUES.md`.
 - When a change fixes an issue, commit that fix on its own (message ending
   `Fixes #N`; see Commits). Then close the issue with the commit sha and what
-  changed, remove the markers, and update `notes/ISSUES.md`.
+  changed, remove the markers, and update `rump.wiki/ISSUES.md`.
 
 ## Commits
 
