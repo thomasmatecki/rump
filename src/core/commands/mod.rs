@@ -25,7 +25,10 @@ pub type Error<'i> = ParseError<usize, Tok<'i>, CommandError>;
 
 impl grammar::CommandParser {
     /// Lexes `input` with the command keywords and parses it.
-    pub fn parse_str<'i>(&self, input: &'i str) -> Result<Command, Error<'i>> {
+    pub fn parse_str<'i>(
+        &self,
+        input: &'i str,
+    ) -> Result<Command<'i>, Error<'i>> {
         self.parse(input, Lexer::new(input, COMMAND_KEYWORDS))
     }
 }

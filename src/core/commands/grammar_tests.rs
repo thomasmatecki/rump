@@ -3,14 +3,17 @@
 
 use lalrpop_util::ParseError;
 
-use crate::core::assignment::{KeyValue, Value};
+use crate::core::assignment::{KeyValueRef, Value, ValueRef};
 use crate::core::commands::ast::{Command, Projection};
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
 use crate::core::document::Document;
 
-fn kv(key: &str, value: impl Into<Value>) -> KeyValue {
-    KeyValue::new(key, value.into())
+fn kv<'a>(key: &'a str, value: impl Into<ValueRef<'a>>) -> KeyValueRef<'a> {
+    KeyValueRef {
+        key,
+        value: value.into(),
+    }
 }
 
 #[test]
@@ -20,7 +23,7 @@ fn parse_insert_command() {
     assert_eq!(
         c.unwrap(),
         Command::Insert {
-            expr: "city IN {'NYC', 'ATL'} AND age=25".to_string(),
+            expr: "city IN {'NYC', 'ATL'} AND age=25",
             document: Document::new(vec![("id".to_string(), 8.into())])
                 .unwrap(),
         }
@@ -103,8 +106,8 @@ fn parse_match_command_with_projection() {
         Command::Match {
             assignment: vec![kv("city", "NYC"), kv("age", 25)],
             projection: Some(vec![
-                Projection::Document("id".to_string()),
-                Projection::Assignment("age".to_string()),
+                Projection::Document("id"),
+                Projection::Assignment("age"),
             ]),
         }
     );

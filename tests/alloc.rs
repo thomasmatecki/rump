@@ -195,3 +195,18 @@ fn engine_match_does_not_allocate_per_document() {
         "10 matches: {few} allocations, 1000 matches: {many}"
     );
 }
+
+/// A `MATCH` borrows its keys and string values from the command text
+/// (#15), so string values cost no more allocations than integers.
+#[test]
+fn engine_match_does_not_copy_strings_from_the_command() {
+    let mut engine = engine_matching_all(1);
+    let mut run = |text: &str| {
+        allocations(|| {
+            engine.execute(text).expect("valid MATCH");
+        })
+    };
+    let ints = run("MATCH {a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8}");
+    let strings = run("MATCH {a=1 b='x' c='y' d='z' e='w' f='v' g='u' h='t'}");
+    assert_eq!(ints, strings, "integers: {ints}, strings: {strings}");
+}

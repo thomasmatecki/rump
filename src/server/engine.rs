@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use crate::core::assignment::{Assignment, Value};
+use crate::core::assignment::{KeyValueRef, Value};
 use crate::core::commands::{self, ast::Command, ast::Projection};
 use crate::core::document::Document;
 use crate::core::expr::{self, normalize::DisjunctiveNormalForm};
@@ -58,7 +58,7 @@ impl Engine {
             .parse_str(text)
             .map_err(|e| Error::Command(e.to_string()))?;
         match command {
-            Command::Insert { expr, document } => self.insert(&expr, document),
+            Command::Insert { expr, document } => self.insert(expr, document),
             Command::Match {
                 assignment,
                 projection,
@@ -91,7 +91,7 @@ impl Engine {
 
     fn match_(
         &self,
-        assignment: &Assignment,
+        assignment: &[KeyValueRef],
         projection: Option<&[Projection]>,
     ) -> Response<'_> {
         let mut doc_ids: Vec<_> = self
@@ -126,25 +126,25 @@ impl Default for Engine {
 /// already matched.
 fn project(
     doc: &Document,
-    assignment: &Assignment,
+    assignment: &[KeyValueRef],
     projection: &[Projection],
 ) -> Document {
     let mut fields: Vec<(String, Value)> = Vec::new();
     for p in projection {
-        let (key, value) = match p {
-            Projection::Document(key) => (key, doc.get(key)),
+        let (key, value) = match *p {
+            Projection::Document(key) => (key, doc.get(key).cloned()),
             Projection::Assignment(key) => (
                 key,
                 assignment
                     .iter()
-                    .find(|kv| kv.key() == key)
-                    .map(|kv| kv.value()),
+                    .find(|kv| kv.key == key)
+                    .map(|kv| kv.value.to_owned()),
             ),
         };
         if let Some(value) = value
             && !fields.iter().any(|(k, _)| k == key)
         {
-            fields.push((key.clone(), value.clone()));
+            fields.push((key.to_string(), value));
         }
     }
     Document::new(fields).expect("keys are deduplicated above")

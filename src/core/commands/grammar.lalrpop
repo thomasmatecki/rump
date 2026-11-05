@@ -4,7 +4,7 @@ use std::vec::Vec;
 use lalrpop_util::ParseError;
 
 use crate::core::lexer::Tok;
-use crate::core::assignment::{Assignment, KeyValue, Value};
+use crate::core::assignment::{KeyValueRef, Value, ValueRef};
 use crate::core::commands::ast::{Command, Projection};
 use crate::core::commands::error::CommandError;
 use crate::core::document::Document;
@@ -47,17 +47,17 @@ extern {
 }
 
 /// ::= (Insert | Match) ";"?
-pub Command: Command = {
+pub Command: Command<'input> = {
     <Insert> ";"?,
     <Match> ";"?,
 };
 
 /// ::= "INSERT" ExprSource "MATCHING" Document
-Insert: Command = "INSERT" <expr:ExprSource> "MATCHING" <document:Document> =>
+Insert: Command<'input> = "INSERT" <expr:ExprSource> "MATCHING" <document:Document> =>
     Command::Insert { expr, document };
 
 /// ::= "MATCH" Assignment ("|" ProjectionList)?
-Match: Command = "MATCH" <assignment:Assignment> <projection:("|" <ProjectionList>)?> =>
+Match: Command<'input> = "MATCH" <assignment:Assignment> <projection:("|" <ProjectionList>)?> =>
     Command::Match { assignment, projection };
 
 /// ::= ExprToken+, kept as the exact source text.
@@ -65,7 +65,7 @@ Match: Command = "MATCH" <assignment:Assignment> <projection:("|" <ProjectionLis
 /// The expression is lexed, not parsed: the server parses it with the
 /// expression grammar. Lexing is what lets a string like `'MATCHING'` appear
 /// inside it without ending it.
-pub ExprSource: String = <l:@L> ExprToken+ <r:@R> => input[l..r].to_string();
+pub ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
 
 /// Everything an expression may contain, a superset of what the server
 /// accepts today. Ordering operators and `-` are here already so the client
@@ -78,28 +78,32 @@ ExprToken: () = {
     "-" => (),
 };
 
-/// ::= "{" Fields "}"
-Document: Document = "{" <fields:Fields> "}" =>? Document::new(fields)
+/// ::= "{" Fields "}". Owned, since the server stores it.
+Document: Document = "{" <fields:Fields<OwnedField>> "}" =>? Document::new(fields)
     .map_err(|key| ParseError::User { error: CommandError::DuplicateField(key) });
 
 /// ::= "{" Fields "}". Unlike a document, a key may repeat: that is a
-/// multi-valued attribute.
-Assignment: Assignment = "{" <fields:Fields> "}" =>
-    fields.into_iter().map(|(k, v)| KeyValue::new(&k, v)).collect();
+/// multi-valued attribute. Borrowed from the input, since a `MATCH` only
+/// looks its values up.
+Assignment: Vec<KeyValueRef<'input>> = "{" <Fields<FieldValue>> "}";
 
 /// ::= (Field "=" Value ","?)*
 ///
 /// Commas are optional because the README writes both `{id=3, age=4}` and
 /// `{city='NYC' age=25}`.
-Fields: Vec<(String, Value)> = (<FieldValue> ","?)*;
+Fields<F>: Vec<F> = (<F> ","?)*;
 
-FieldValue: (String, Value) = <Field> "=" <Value>;
+FieldValue: KeyValueRef<'input> = <key:Field> "=" <value:Value> =>
+    KeyValueRef { key, value };
+
+OwnedField: (String, Value) = <key:Field> "=" <value:Value> =>
+    (key.to_string(), value.to_owned());
 
 /// ::= "{" (ProjectionItem ("," ProjectionItem)* ","?)? "}"
-ProjectionList: Vec<Projection> = "{" <Comma<ProjectionItem>> "}";
+ProjectionList: Vec<Projection<'input>> = "{" <Comma<ProjectionItem>> "}";
 
 /// ::= "&" Field | "$" Field
-ProjectionItem: Projection = {
+ProjectionItem: Projection<'input> = {
     "&" <Field> => Projection::Document(<>),
     "$" <Field> => Projection::Assignment(<>),
 };
@@ -116,15 +120,15 @@ Comma<T>: Vec<T> = {
 // rather than shared so the client and server grammars stay independent.
 
 /// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
-Field: String = <symbol:Ident> => symbol.to_string();
+Field: &'input str = <Ident>;
 
 /// ::= Int | Str
-Value: Value = {
-    <i:IntLit> =>? i64::from_str(i).map(Value::Integer).map_err(|_| ParseError::User {
+Value: ValueRef<'input> = {
+    <i:IntLit> =>? i64::from_str(i).map(ValueRef::Integer).map_err(|_| ParseError::User {
         error: CommandError::IntegerOverflow(i.to_string()),
     }),
-    <s:Str> => Value::String(s),
+    <Str> => ValueRef::String(<>),
 };
 
 /// ::= StrLit, `'[^']*'` (the lexer drops the quotes)
-Str: String = <s:StrLit> => s.to_string();
+Str: &'input str = <StrLit>;

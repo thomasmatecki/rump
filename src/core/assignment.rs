@@ -6,12 +6,57 @@ use std::hash::{Hash, Hasher};
 
 /// Equality is structural, so `Integer(3)` and `String("3")` are different
 /// posting keys. The `Ord` is only for canonical ordering.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone)]
+///
+/// Hashes as its [`ValueRef`], so the two can find each other in a map.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone)]
 pub enum Value {
     String(String),
     Integer(i64),
     //    Float(f64),
     //    Boolean(bool),
+}
+
+/// A borrowed [`Value`], e.g. one pointing into the text of a `MATCH`.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
+pub enum ValueRef<'a> {
+    String(&'a str),
+    Integer(i64),
+}
+
+impl Value {
+    pub fn as_ref(&self) -> ValueRef<'_> {
+        match self {
+            Value::String(s) => ValueRef::String(s),
+            Value::Integer(i) => ValueRef::Integer(*i),
+        }
+    }
+}
+
+impl Hash for Value {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_ref().hash(state);
+    }
+}
+
+impl<'a> From<&'a str> for ValueRef<'a> {
+    fn from(s: &'a str) -> Self {
+        ValueRef::String(s)
+    }
+}
+
+impl From<i64> for ValueRef<'_> {
+    fn from(n: i64) -> Self {
+        ValueRef::Integer(n)
+    }
+}
+
+impl ValueRef<'_> {
+    pub fn to_owned(self) -> Value {
+        match self {
+            ValueRef::String(s) => Value::String(s.to_string()),
+            ValueRef::Integer(i) => Value::Integer(i),
+        }
+    }
 }
 
 /// Renders in query syntax: strings single-quoted.
@@ -36,10 +81,11 @@ impl From<i64> for Value {
     }
 }
 
-/// One attribute of an [`Assignment`]; also the key of a posting list.
+/// An owned attribute; the key of a posting list. A parsed `MATCH` holds
+/// [`KeyValueRef`]s instead.
 ///
 /// Equality and hashing match [`AsKeyValue`]'s, so a map keyed by
-/// `KeyValue` can be searched with a borrowed `(&str, &Value)`.
+/// `KeyValue` can be searched with a [`KeyValueRef`] or a `(&str, &Value)`.
 #[derive(Debug, Clone)]
 pub struct KeyValue {
     key: String,
@@ -63,12 +109,20 @@ impl KeyValue {
     }
 }
 
+/// A borrowed [`KeyValue`]: one attribute of a parsed `MATCH`, pointing
+/// into its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyValueRef<'a> {
+    pub key: &'a str,
+    pub value: ValueRef<'a>,
+}
+
 /// A key-value pair, owned or borrowed. A map keyed by [`KeyValue`] can be
-/// searched with a `&dyn AsKeyValue`, so a lookup by `(&str, &Value)`
-/// needn't allocate a `KeyValue` first.
+/// searched with a `&dyn AsKeyValue`, so a lookup needn't allocate a
+/// `KeyValue` first. Queries take any `AsKeyValue`.
 pub trait AsKeyValue {
     fn key(&self) -> &str;
-    fn value(&self) -> &Value;
+    fn value(&self) -> ValueRef<'_>;
 }
 
 impl AsKeyValue for KeyValue {
@@ -76,8 +130,18 @@ impl AsKeyValue for KeyValue {
         &self.key
     }
 
-    fn value(&self) -> &Value {
-        &self.value
+    fn value(&self) -> ValueRef<'_> {
+        self.value.as_ref()
+    }
+}
+
+impl AsKeyValue for KeyValueRef<'_> {
+    fn key(&self) -> &str {
+        self.key
+    }
+
+    fn value(&self) -> ValueRef<'_> {
+        self.value
     }
 }
 
@@ -86,8 +150,8 @@ impl AsKeyValue for (&str, &Value) {
         self.0
     }
 
-    fn value(&self) -> &Value {
-        self.1
+    fn value(&self) -> ValueRef<'_> {
+        self.1.as_ref()
     }
 }
 
@@ -152,5 +216,25 @@ mod tests {
         assert!(Borrow::<dyn AsKeyValue>::borrow(&owned) == borrowed);
         let other: &dyn AsKeyValue = &("state", &Value::Integer(1));
         assert!(Borrow::<dyn AsKeyValue>::borrow(&owned) != other);
+
+        let parsed: &dyn AsKeyValue = &KeyValueRef {
+            key: "state",
+            value: ValueRef::String("NY"),
+        };
+        assert_eq!(hasher.hash_one(&owned), hasher.hash_one(parsed));
+        assert!(Borrow::<dyn AsKeyValue>::borrow(&owned) == parsed);
+    }
+
+    /// A string and an integer that print alike are still different values.
+    #[test]
+    fn borrowed_value_keeps_its_variant() {
+        let hasher = foldhash::fast::FixedState::default();
+        let int = Value::Integer(3);
+        assert_eq!(
+            hasher.hash_one(&int),
+            hasher.hash_one(ValueRef::Integer(3))
+        );
+        assert_ne!(int.as_ref(), ValueRef::String("3"));
+        assert_eq!(ValueRef::String("3").to_owned(), Value::from("3"));
     }
 }

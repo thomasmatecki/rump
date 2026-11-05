@@ -7,7 +7,7 @@ pub mod posting;
 
 use foldhash::HashMap;
 
-use crate::core::assignment::{AsKeyValue, Assignment, KeyValue, Value};
+use crate::core::assignment::{AsKeyValue, KeyValue, Value};
 use crate::core::term::{Conjunction, Term};
 use match_list::{CursorPool, MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
@@ -141,7 +141,7 @@ impl ConjunctionIndex {
     /// The result borrows the index's posting lists rather than copying them.
     pub fn match_lists_for(
         &self,
-        assignment: &Assignment,
+        assignment: &[impl AsKeyValue],
         size: usize,
     ) -> MatchList<'_> {
         let groups = KeyGroups::new(self, assignment);
@@ -202,10 +202,12 @@ impl ConjunctionIndex {
 
     /// Scans only buckets `0..=min(distinct keys, largest size)`. A
     /// conjunction that needs more keys than the assignment has can't match.
-    pub fn match_iter<'a>(
-        &'a self,
-        assignment: &'a Assignment,
-    ) -> impl Iterator<Item = ConjunctionId> + 'a {
+    ///
+    /// Takes owned or borrowed key-values, e.g. an
+    /// [`Assignment`](crate::core::assignment::Assignment) or a parsed
+    /// `MATCH`'s [`KeyValueRef`](crate::core::assignment::KeyValueRef)s. The
+    /// result borrows only the index, not the assignment.
+    pub fn match_iter(&self, assignment: &[impl AsKeyValue]) -> Matches<'_> {
         let groups = KeyGroups::new(self, assignment);
         let keys = groups.len();
         Matches {
@@ -223,7 +225,7 @@ impl ConjunctionIndex {
 
 /// What [`ConjunctionIndex::match_iter`] returns: scans the buckets in
 /// order, one [`MatchList`] at a time, refilling the same buffers for each.
-struct Matches<'a> {
+pub struct Matches<'a> {
     index: &'a ConjunctionIndex,
     groups: KeyGroups<'a>,
     next_size: usize,
@@ -285,13 +287,18 @@ struct KeyGroups<'a>(Vec<(&'a str, &'a [PostingList])>);
 impl<'a> KeyGroups<'a> {
     /// The keys are borrowed from the index's copy, so the groups live as
     /// long as the index, not the assignment.
-    fn new(index: &'a ConjunctionIndex, assignment: &Assignment) -> Self {
+    fn new(
+        index: &'a ConjunctionIndex,
+        assignment: &[impl AsKeyValue],
+    ) -> Self {
         // Sized for every key-value, so dropping unknown ones never grows it.
         let mut kvs = Vec::with_capacity(assignment.len());
         kvs.extend(
             assignment
                 .iter()
-                .filter_map(|kv| index.index.get_key_value(kv))
+                .filter_map(|kv| {
+                    index.index.get_key_value(kv as &dyn AsKeyValue)
+                })
                 .map(|(kv, by_size)| (kv.key(), &by_size[..])),
         );
         // Stable, so a key's values keep their order.
@@ -502,7 +509,7 @@ mod tests {
         inverted_index.insert(conj(conjunction));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![
+            .match_iter(&[
                 KeyValue::new("age", Value::Integer(3)),
                 KeyValue::new("state", Value::String("CA".to_string())),
                 KeyValue::new("gender", Value::String("M".to_string())),
@@ -523,7 +530,7 @@ mod tests {
         inverted_index.insert(conj(conjunction));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![
+            .match_iter(&[
                 KeyValue::new("age", Value::Integer(3)),
                 KeyValue::new("state", Value::String("CA".to_string())),
                 KeyValue::new("gender", Value::String("M".to_string())),
@@ -545,7 +552,7 @@ mod tests {
         inverted_index.insert(conj(C6.clone()));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![
+            .match_iter(&[
                 KeyValue::new("age", Value::Integer(3)),
                 KeyValue::new("state", Value::String("CA".to_string())),
                 KeyValue::new("gender", Value::String("M".to_string())),
@@ -571,7 +578,7 @@ mod tests {
         )]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![
+            .match_iter(&[
                 KeyValue::new("tag", Value::String("a".to_string())),
                 KeyValue::new("tag", Value::String("b".to_string())),
             ])
@@ -625,7 +632,7 @@ mod tests {
         ]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![
+            .match_iter(&[
                 KeyValue::new("tag", Value::String("a".to_string())),
                 KeyValue::new("tag", Value::String("b".to_string())),
             ])
@@ -644,7 +651,7 @@ mod tests {
         inverted_index.insert(conj(C6.clone()));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![KeyValue::new(
+            .match_iter(&[KeyValue::new(
                 "state",
                 Value::String("TX".to_string()),
             )])
@@ -662,7 +669,7 @@ mod tests {
         inverted_index.insert(conj(C6.clone()));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![KeyValue::new("age", Value::Integer(3))])
+            .match_iter(&[KeyValue::new("age", Value::Integer(3))])
             .collect();
 
         assert_eq!(matches, vec![0]);
@@ -681,7 +688,7 @@ mod tests {
             .insert(conj(vec![Term::is_in("age", vec![Value::Integer(3)])]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![
+            .match_iter(&[
                 KeyValue::new("state", Value::String("CA".to_string())),
                 KeyValue::new("age", Value::Integer(4)),
             ])
@@ -689,7 +696,7 @@ mod tests {
         assert_eq!(matches, vec![1]);
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![KeyValue::new("age", Value::Integer(3))])
+            .match_iter(&[KeyValue::new("age", Value::Integer(3))])
             .collect();
         assert_eq!(matches, vec![0, 2]);
     }
@@ -705,7 +712,7 @@ mod tests {
         )]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![KeyValue::new("age", Value::Integer(3))])
+            .match_iter(&[KeyValue::new("age", Value::Integer(3))])
             .collect();
 
         assert_eq!(matches, vec![0]);
@@ -724,7 +731,7 @@ mod tests {
         ]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![KeyValue::new("b", Value::Integer(2))])
+            .match_iter(&[KeyValue::new("b", Value::Integer(2))])
             .collect();
 
         assert_eq!(matches, vec![0]);
@@ -767,7 +774,7 @@ mod tests {
         ]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&vec![
+            .match_iter(&[
                 KeyValue::new("tag", Value::String("a".to_string())),
                 KeyValue::new("tag", Value::String("b".to_string())),
             ])
