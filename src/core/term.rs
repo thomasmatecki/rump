@@ -16,30 +16,37 @@ pub struct Term {
 }
 
 impl Term {
-    pub fn new(key: &str, negated: bool, values: Vec<Value>) -> Self {
+    /// Takes the key by value, so a caller that owns a `String` (the
+    /// grammar does) moves it in rather than copying it.
+    pub fn new(
+        key: impl Into<String>,
+        negated: bool,
+        values: Vec<Value>,
+    ) -> Self {
         Self {
-            key: key.to_string(),
+            key: key.into(),
             negated,
             values,
         }
     }
 
     /// `key ∈ values`
-    pub fn is_in(key: &str, values: Vec<Value>) -> Self {
+    pub fn is_in(key: impl Into<String>, values: Vec<Value>) -> Self {
         Self::new(key, false, values)
     }
 
     /// `key ∉ values`
-    pub fn not_in(key: &str, values: Vec<Value>) -> Self {
+    pub fn not_in(key: impl Into<String>, values: Vec<Value>) -> Self {
         Self::new(key, true, values)
     }
 
     /// Flips `∈`/`∉`. This is how normalization pushes `NOT` into the leaves, so
     /// `BooleanExpr` never needs a negated leaf of its own.
-    pub fn negate(&self) -> Self {
+    /// Takes `self`: normalization owns the term, so it flips it in place.
+    pub fn negate(self) -> Self {
         Self {
             negated: !self.negated,
-            ..self.clone()
+            ..self
         }
     }
 }

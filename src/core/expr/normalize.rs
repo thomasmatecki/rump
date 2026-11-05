@@ -191,19 +191,28 @@ mod tests {
 
     #[test]
     fn dnf_from_not_in_term() {
-        assert_eq!(dnf(not!(T0.clone())), canonical(vec![vec![T0.negate()]]));
+        assert_eq!(
+            dnf(not!(T0.clone())),
+            canonical(vec![vec![T0.clone().negate()]])
+        );
     }
 
     #[test]
     fn dnf_from_not_notin_term() {
-        assert_eq!(dnf(not!(T0.negate())), canonical(vec![vec![T0.clone()]]));
+        assert_eq!(
+            dnf(not!(T0.clone().negate())),
+            canonical(vec![vec![T0.clone()]])
+        );
     }
 
     #[test]
     fn dnf_from_not_and() {
         assert_eq!(
             dnf(not!(and!(T0.clone(), T1.clone()))),
-            canonical(vec![vec![T0.negate()], vec![T1.negate()]])
+            canonical(vec![
+                vec![T0.clone().negate()],
+                vec![T1.clone().negate()]
+            ])
         );
     }
 
@@ -211,7 +220,7 @@ mod tests {
     fn dnf_from_not_or() {
         assert_eq!(
             dnf(not!(or!(T0.clone(), T1.clone()))),
-            canonical(vec![vec![T0.negate(), T1.negate()]])
+            canonical(vec![vec![T0.clone().negate(), T1.clone().negate()]])
         );
     }
 
@@ -219,7 +228,10 @@ mod tests {
     fn dnf_from_not_or_and() {
         assert_eq!(
             dnf(not!(or!(and!(T0.clone(), T1.clone())))),
-            canonical(vec![vec![T0.negate()], vec![T1.negate()]])
+            canonical(vec![
+                vec![T0.clone().negate()],
+                vec![T1.clone().negate()]
+            ])
         );
     }
 
@@ -227,7 +239,7 @@ mod tests {
     fn dnf_from_not_and_or() {
         assert_eq!(
             dnf(not!(and!(or!(T0.clone(), T1.clone())))),
-            canonical(vec![vec![T0.negate(), T1.negate()]])
+            canonical(vec![vec![T0.clone().negate(), T1.clone().negate()]])
         );
     }
 
@@ -250,8 +262,8 @@ mod tests {
     #[test]
     fn dnf_from_nested_not_and_ors() {
         let expected = canonical(vec![
-            vec![T0.negate(), T1.negate()],
-            vec![T2.negate(), T3.negate()],
+            vec![T0.clone().negate(), T1.clone().negate()],
+            vec![T2.clone().negate(), T3.clone().negate()],
         ]);
         assert_eq!(
             dnf(not!(and!(
@@ -280,8 +292,8 @@ mod tests {
             canonical(vec![vec![
                 T0.clone(),
                 T1.clone(),
-                T2.negate(),
-                T3.negate(),
+                T2.clone().negate(),
+                T3.clone().negate(),
             ]])
         );
     }

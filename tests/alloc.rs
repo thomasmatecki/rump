@@ -62,7 +62,7 @@ fn index_with_buckets(sizes: usize) -> ConjunctionIndex {
     for size in 1..=sizes {
         index.insert(Conjunction::new(
             (0..size)
-                .map(|i| Term::is_in(&key(i), vec![Value::Integer(1)]))
+                .map(|i| Term::is_in(key(i), vec![Value::Integer(1)]))
                 .collect(),
         ));
     }
@@ -119,7 +119,7 @@ fn two_valued_index(
                 (start..start + size)
                     .map(|i| {
                         Term::is_in(
-                            &key(i % 6),
+                            key(i % 6),
                             vec![Value::Integer(1), Value::Integer(2)],
                         )
                     })

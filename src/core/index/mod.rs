@@ -38,8 +38,6 @@ use posting::{ConjunctionId, PostingEntry, PostingList};
 /// │ (state, CA)  │ [(c4, ∉)] │ []                 │ [(c2, ∉)]          │
 /// │ (state, NY)  │ [(c4, ∉)] │ []                 │ [(c1, ∈)]          │
 /// └──────────────┴───────────┴────────────────────┴────────────────────┘
-///
-/// conjunctions: [c0, c1, c2, c3, c4]
 /// ```
 ///
 /// - A conjunction's size is its number of positive terms. All of its terms,
@@ -65,8 +63,9 @@ pub struct ConjunctionIndex {
     /// all-negative conjunction has no positive posting of its own, so without
     /// this line an assignment that avoids its exclusions never reaches it.
     zero: PostingList,
-    /// Addressed by [`ConjunctionId`].
-    conjunctions: Vec<Conjunction>,
+    /// How many conjunctions have been inserted, which is the next id. The
+    /// conjunctions themselves aren't kept: matching only needs postings.
+    inserted: usize,
 }
 
 impl ConjunctionIndex {
@@ -75,7 +74,7 @@ impl ConjunctionIndex {
             index: HashMap::default(),
             max_size: 0,
             zero: PostingList::new(),
-            conjunctions: Vec::new(),
+            inserted: 0,
         }
     }
 
@@ -93,18 +92,13 @@ impl ConjunctionIndex {
     /// Panics once ids pass [`PostingEntry::MAX_CONJ_ID`] (about 2.1 billion
     /// conjunctions), the most a packed entry can hold.
     pub fn insert(&mut self, conjunction: Conjunction) -> ConjunctionId {
-        let id = self.conjunctions.len();
-        let stored = if let Some(simplified) =
-            Conjunction::simplify(conjunction.terms())
-        {
+        let id = self.inserted;
+        self.inserted += 1;
+        // `None` when unsatisfiable (e.g. `age ∈ {3} ∧ age ∉ {3}`): nothing
+        // is posted, so it never matches, but it still took the next id.
+        if let Some(simplified) = Conjunction::simplify(conjunction.terms()) {
             self.post(id, &simplified);
-            simplified
-        } else {
-            // Unsatisfiable (e.g. `age ∈ {3} ∧ age ∉ {3}`): nothing is posted,
-            // so it never matches, but it still takes the next id.
-            conjunction
-        };
-        self.conjunctions.push(stored);
+        }
         id
     }
 
