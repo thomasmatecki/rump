@@ -13,10 +13,9 @@ use match_list::{MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
 
 /// An inverted index for conjunctions. This is used to quickly find candidate
-/// conjunctions that match a given assignment. The index is organized by the
-/// size of the conjunctions, and for each size, it maintains a mapping from
-/// key-value pairs to posting lists of conjunction IDs, each flagged as
-/// positive (∈) or negated (∉).
+/// conjunctions that match a given assignment. Each key-value pair maps to
+/// its posting lists, one per conjunction size, of conjunction IDs, each
+/// flagged as positive (∈) or negated (∉).
 ///
 /// For example, after inserting these in order:
 ///
@@ -27,37 +26,38 @@ use posting::{ConjunctionId, PostingEntry, PostingList};
 /// c3: age ∈ {3, 4}                              size 1
 /// c4: state ∉ {CA, NY}                          size 0
 ///
-/// index
-/// ┌──────┬──────────────────────────────────────┐
-/// │ size │ (key, value) → posting list          │
-/// ├──────┼──────────────────────────────────────┤
-/// │ 0    │ (state, CA)  → [(c4, ∉)]             │
-/// │      │ (state, NY)  → [(c4, ∉)]             │
-/// ├──────┼──────────────────────────────────────┤
-/// │ 1    │ (age, 3)     → [(c0, ∈), (c3, ∈)]    │
-/// │      │ (age, 4)     → [(c3, ∈)]             │
-/// ├──────┼──────────────────────────────────────┤
-/// │ 2    │ (age, 3)     → [(c1, ∈), (c2, ∈)]    │
-/// │      │ (state, NY)  → [(c1, ∈)]             │
-/// │      │ (gender, M)  → [(c2, ∈)]             │
-/// │      │ (state, CA)  → [(c2, ∉)]             │
-/// └──────┴──────────────────────────────────────┘
+/// index: (key, value) → posting list by size
+/// ┌──────────────┬───────────┬────────────────────┬────────────────────┐
+/// │ (key, value) │ size 0    │ size 1             │ size 2             │
+/// ├──────────────┼───────────┼────────────────────┼────────────────────┤
+/// │ (age, 3)     │ []        │ [(c0, ∈), (c3, ∈)] │ [(c1, ∈), (c2, ∈)] │
+/// │ (age, 4)     │ []        │ [(c3, ∈)]          │                    │
+/// │ (gender, M)  │ []        │ []                 │ [(c2, ∈)]          │
+/// │ (state, CA)  │ [(c4, ∉)] │ []                 │ [(c2, ∉)]          │
+/// │ (state, NY)  │ [(c4, ∉)] │ []                 │ [(c1, ∈)]          │
+/// └──────────────┴───────────┴────────────────────┴────────────────────┘
 ///
 /// conjunctions: [c0, c1, c2, c3, c4]
 /// ```
 ///
 /// - A conjunction's size is its number of positive terms. All of its terms,
-///   negated ones included, post only into that size's bucket. That is why
-///   `(age, 3)` has a separate list in buckets 1 and 2.
+///   negated ones included, post only into that size's list. That is why
+///   `(age, 3)` has separate lists for sizes 1 and 2.
 /// - A term posts once per value, so `age ∈ {3, 4}` appears under both.
 /// - Lists are in [`ConjunctionId`] order because ids are assigned in
 ///   insertion order.
-/// - Buckets are created on first insert.
+/// - A key-value's lists are a `Vec` indexed by size, grown on insert to the
+///   largest size it's posted at; sizes it skips hold empty lists.
 /// - Size-0 conjunctions are also listed positively in `zero` (`[(c4, ∈)]`
 ///   here); see [`match_lists_for`](Self::match_lists_for).
 pub struct ConjunctionIndex {
-    /// A [`MatchList`] borrows these lists, so queries copy nothing.
-    index: HashMap<usize, HashMap<KeyValue, PostingList>>,
+    /// Each key-value's posting lists, indexed by conjunction size. A query
+    /// looks each of its key-values up once, then reaches every size bucket
+    /// by indexing. A [`MatchList`] borrows these lists, so queries copy
+    /// nothing.
+    index: HashMap<KeyValue, Vec<PostingList>>,
+    /// The largest size posted, so queries know which buckets exist.
+    max_size: usize,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
     /// always-true predicate `Z`, kept out of the key-value space: an
     /// all-negative conjunction has no positive posting of its own, so without
@@ -71,6 +71,7 @@ impl ConjunctionIndex {
     pub fn new() -> Self {
         Self {
             index: HashMap::new(),
+            max_size: 0,
             zero: PostingList::new(),
             conjunctions: Vec::new(),
         }
@@ -110,8 +111,7 @@ impl ConjunctionIndex {
         if size == 0 {
             self.zero.push(PostingEntry::new(id, false));
         }
-
-        let posting_list = self.index.entry(size).or_default();
+        self.max_size = self.max_size.max(size);
 
         // `simplify` leaves overlapping `∈` terms on one key when neither
         // implies the other, e.g. `tag ∈ {a, b} ∧ tag ∈ {b, c}`; post their
@@ -127,10 +127,14 @@ impl ConjunctionIndex {
                 if !posted.insert((key, value)) {
                     continue;
                 }
-                posting_list
+                let by_size = self
+                    .index
                     .entry(KeyValue::new(key, value.clone()))
-                    .or_default()
-                    .push(PostingEntry::new(id, *negated));
+                    .or_default();
+                if by_size.len() <= size {
+                    by_size.resize_with(size + 1, PostingList::new);
+                }
+                by_size[size].push(PostingEntry::new(id, *negated));
             }
         }
     }
@@ -148,7 +152,7 @@ impl ConjunctionIndex {
         assignment: &Assignment,
         size: usize,
     ) -> MatchList<'_> {
-        let groups = KeyGroups::new(assignment);
+        let groups = KeyGroups::new(self, assignment);
         let lines =
             self.match_lines(&groups, size, &mut Vec::new(), Vec::new());
         MatchList::new(size, lines)
@@ -160,15 +164,12 @@ impl ConjunctionIndex {
     /// scratch, reused the same way.
     fn match_lines<'a>(
         &'a self,
-        groups: &KeyGroups<'_>,
+        groups: &KeyGroups<'a>,
         size: usize,
         lists: &mut Vec<&'a [PostingEntry]>,
         mut lines: Vec<MatchLine<'a>>,
     ) -> Vec<MatchLine<'a>> {
         lines.clear();
-        let Some(k_posting_lists) = self.index.get(&size) else {
-            return lines;
-        };
         // One match line per distinct key, not per (key, value): `k` counts
         // keys, so several values of one key must not satisfy it alone.
         for group in groups.iter() {
@@ -176,7 +177,8 @@ impl ConjunctionIndex {
             lists.extend(
                 group
                     .iter()
-                    .filter_map(|kv| k_posting_lists.get(*kv))
+                    .filter_map(|(_, by_size)| by_size.get(size))
+                    .filter(|list| !list.is_empty())
                     .map(Vec::as_slice),
             );
             match lists.as_slice() {
@@ -185,17 +187,18 @@ impl ConjunctionIndex {
                 _ => lines.push(MatchLine::merged(lists)),
             }
         }
-        if size == 0 {
+        if size == 0 && !self.zero.is_empty() {
             lines.push(MatchLine::new(&self.zero));
         }
         lines
     }
 
-    /// Test-only: how many size buckets the index currently holds. Used to
-    /// assert that queries do not mutate the index. See #3.
+    /// Test-only: how many (key-value, size) posting lists the index holds,
+    /// empty ones included. Used to assert that queries do not mutate the
+    /// index. See #3.
     #[cfg(test)]
-    pub fn bucket_count(&self) -> usize {
-        self.index.len()
+    pub fn posting_list_count(&self) -> usize {
+        self.index.values().map(Vec::len).sum()
     }
 
     /// Scans only buckets `0..=min(distinct keys, largest size)`. A
@@ -204,11 +207,10 @@ impl ConjunctionIndex {
         &'a self,
         assignment: &'a Assignment,
     ) -> impl Iterator<Item = ConjunctionId> + 'a {
-        let groups = KeyGroups::new(assignment);
-        let i_max = self.index.keys().max().cloned().unwrap_or(0);
+        let groups = KeyGroups::new(self, assignment);
         Matches {
             index: self,
-            max_size: groups.len().min(i_max),
+            max_size: groups.len().min(self.max_size),
             next_size: 0,
             lines_capacity: groups.len() + 1,
             groups,
@@ -271,21 +273,32 @@ impl Default for ConjunctionIndex {
     }
 }
 
-/// An assignment's key-values sorted by key, so each key's values sit next to
-/// each other. Grouping is then a scan, built once per query.
-struct KeyGroups<'a>(Vec<&'a KeyValue>);
+/// An assignment's key-values that the index has postings for, each resolved
+/// to its lists by size, and sorted by key so each key's values sit next to
+/// each other. Built once per query: these are the query's only hash lookups,
+/// and grouping is then a scan.
+struct KeyGroups<'a>(Vec<(&'a str, &'a [PostingList])>);
 
 impl<'a> KeyGroups<'a> {
-    fn new(assignment: &'a Assignment) -> Self {
-        let mut kvs: Vec<&KeyValue> = assignment.iter().collect();
+    /// The keys are borrowed from the index's copy, so the groups live as
+    /// long as the index, not the assignment.
+    fn new(index: &'a ConjunctionIndex, assignment: &Assignment) -> Self {
+        // Sized for every key-value, so dropping unknown ones never grows it.
+        let mut kvs = Vec::with_capacity(assignment.len());
+        kvs.extend(
+            assignment
+                .iter()
+                .filter_map(|kv| index.index.get_key_value(kv))
+                .map(|(kv, by_size)| (kv.key(), &by_size[..])),
+        );
         // Stable, so a key's values keep their order.
-        kvs.sort_by(|a, b| a.key().cmp(b.key()));
+        kvs.sort_by(|a, b| a.0.cmp(b.0));
         Self(kvs)
     }
 
     /// One slice per distinct key.
-    fn iter(&self) -> impl Iterator<Item = &[&'a KeyValue]> {
-        self.0.chunk_by(|a, b| a.key() == b.key())
+    fn iter(&self) -> impl Iterator<Item = &[(&'a str, &'a [PostingList])]> {
+        self.0.chunk_by(|a, b| a.0 == b.0)
     }
 
     /// Number of distinct keys.
@@ -761,11 +774,11 @@ mod tests {
         let mut inverted_index = ConjunctionIndex::new();
 
         inverted_index.insert(Conjunction::new(C1.clone()));
-        let before = inverted_index.bucket_count();
+        let before = inverted_index.posting_list_count();
 
         let assignment = vec![KeyValue::new("age", Value::Integer(3))];
         let _ = inverted_index.match_lists_for(&assignment, 0);
 
-        assert_eq!(inverted_index.bucket_count(), before);
+        assert_eq!(inverted_index.posting_list_count(), before);
     }
 }
