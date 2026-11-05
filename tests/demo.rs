@@ -25,7 +25,7 @@ const MATCHES: [(&str, bool); 6] = [
 fn expression_matches_expected_assignments() {
     // Parse: text -> BooleanExpr.
     let parsed = expr::grammar::ExprParser::new()
-        .parse(EXPRESSION)
+        .parse_str(EXPRESSION)
         .expect("expression parses");
     println!("expression:\n  {EXPRESSION}\n");
 
@@ -47,7 +47,7 @@ fn expression_matches_expected_assignments() {
     let parser = commands::grammar::CommandParser::new();
     for (text, expected) in MATCHES {
         let Command::Match { assignment, .. } =
-            parser.parse(text).expect("command parses")
+            parser.parse_str(text).expect("command parses")
         else {
             unreachable!("only MATCH commands here");
         };

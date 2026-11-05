@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use crate::core::lexer::LexError;
+
 /// Raised from grammar actions as `ParseError::User`, so it carries no
 /// location of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,11 +13,14 @@ pub enum CommandError {
     IntegerOverflow(String),
     /// A document literal such as `{id=3, id=4}` repeats a key.
     DuplicateField(String),
+    /// From the lexer: input no token starts with.
+    Lex(LexError),
 }
 
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            CommandError::Lex(e) => write!(f, "{e}"),
             CommandError::IntegerOverflow(literal) => {
                 write!(f, "integer literal {literal} does not fit in an i64")
             }
@@ -27,3 +32,9 @@ impl fmt::Display for CommandError {
 }
 
 impl std::error::Error for CommandError {}
+
+impl From<LexError> for CommandError {
+    fn from(e: LexError) -> Self {
+        CommandError::Lex(e)
+    }
+}

@@ -11,18 +11,18 @@ use crate::core::term::Term;
 
 #[test]
 fn parse_num() {
-    assert!(grammar::IntParser::new().parse("22").is_ok());
+    assert!(grammar::IntParser::new().parse_str("22").is_ok());
 }
 
 #[test]
 fn parse_str() {
-    assert!(grammar::StrParser::new().parse("'foo'").is_ok());
+    assert!(grammar::StrParser::new().parse_str("'foo'").is_ok());
 }
 
 #[test]
 fn parse_str_value() {
     assert_eq!(
-        grammar::ValueParser::new().parse("'foo'"),
+        grammar::ValueParser::new().parse_str("'foo'"),
         Ok(Value::String("foo".to_string()))
     );
 }
@@ -30,7 +30,7 @@ fn parse_str_value() {
 #[test]
 fn parse_num_set() {
     assert_eq!(
-        grammar::ValueSetParser::new().parse("{22}"),
+        grammar::ValueSetParser::new().parse_str("{22}"),
         Ok(vec![Value::Integer(22)])
     );
 }
@@ -38,7 +38,7 @@ fn parse_num_set() {
 #[test]
 fn parse_str_set() {
     assert_eq!(
-        grammar::ValueSetParser::new().parse("{'foo'}"),
+        grammar::ValueSetParser::new().parse_str("{'foo'}"),
         Ok(vec![Value::from("foo")])
     );
 }
@@ -46,14 +46,14 @@ fn parse_str_set() {
 #[test]
 fn parse_str_set_multiple() {
     assert_eq!(
-        grammar::ValueSetParser::new().parse("{'foo', 'bar'}"),
+        grammar::ValueSetParser::new().parse_str("{'foo', 'bar'}"),
         Ok(vec![Value::from("foo"), Value::from("bar")])
     );
 }
 
 #[test]
 fn parse_field() {
-    let s = grammar::FieldParser::new().parse("foo");
+    let s = grammar::FieldParser::new().parse_str("foo");
     assert!(s.is_ok());
 
     let s = s.unwrap();
@@ -63,7 +63,7 @@ fn parse_field() {
 #[test]
 fn parse_in_set_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse("age IN {1,2,3}"),
+        grammar::ClauseParser::new().parse_str("age IN {1,2,3}"),
         Ok(Term::is_in(
             "age",
             vec![Value::Integer(1), Value::Integer(2), Value::Integer(3)]
@@ -74,7 +74,7 @@ fn parse_in_set_clause() {
 #[test]
 fn parse_not_in_set_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse("age NOT IN {1,2,3}"),
+        grammar::ClauseParser::new().parse_str("age NOT IN {1,2,3}"),
         Ok(Term::not_in(
             "age",
             vec![Value::Integer(1), Value::Integer(2), Value::Integer(3)]
@@ -85,7 +85,7 @@ fn parse_not_in_set_clause() {
 #[test]
 fn parse_value_equal_field_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse("3 = age"),
+        grammar::ClauseParser::new().parse_str("3 = age"),
         Ok(Term::is_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -93,7 +93,7 @@ fn parse_value_equal_field_clause() {
 #[test]
 fn parse_value_equal_field_clause_no_whitespace() {
     assert_eq!(
-        grammar::ClauseParser::new().parse("3=age"),
+        grammar::ClauseParser::new().parse_str("3=age"),
         Ok(Term::is_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -101,7 +101,7 @@ fn parse_value_equal_field_clause_no_whitespace() {
 #[test]
 fn parse_field_equal_value_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse("age=3"),
+        grammar::ClauseParser::new().parse_str("age=3"),
         Ok(Term::is_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -109,7 +109,7 @@ fn parse_field_equal_value_clause() {
 #[test]
 fn parse_field_not_equal_value_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse("age!=3"),
+        grammar::ClauseParser::new().parse_str("age!=3"),
         Ok(Term::not_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -118,7 +118,7 @@ fn parse_field_not_equal_value_clause() {
 fn parse_set_not_equal_field_clause() {
     // The field is moved to the left whichever side it was written on.
     assert_eq!(
-        grammar::ClauseParser::new().parse("{3, 4} != age"),
+        grammar::ClauseParser::new().parse_str("{3, 4} != age"),
         Ok(Term::not_in(
             "age",
             vec![Value::Integer(3), Value::Integer(4)]
@@ -129,7 +129,7 @@ fn parse_set_not_equal_field_clause() {
 #[test]
 fn parse_value_not_equal_field_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse("3!=age"),
+        grammar::ClauseParser::new().parse_str("3!=age"),
         Ok(Term::not_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -138,7 +138,7 @@ fn parse_value_not_equal_field_clause() {
 fn parse_not_field_equal_value_clause() {
     // `NOT` is an expression-level prefix, not a clause rule: it wraps the
     // term in `Not` and leaves cancellation to normalization.
-    let s = grammar::ExprParser::new().parse("NOT age=3");
+    let s = grammar::ExprParser::new().parse_str("NOT age=3");
     assert!(s.is_ok());
 
     assert_eq!(
@@ -154,7 +154,7 @@ fn parse_not_field_equal_value_clause() {
 fn parse_not_field_not_equal_value_clause() {
     // The parser no longer cancels the double negation; it produces
     // `Not(age NOT IN {3})` and normalization collapses it later.
-    let s = grammar::ExprParser::new().parse("NOT age!=3");
+    let s = grammar::ExprParser::new().parse_str("NOT age!=3");
     assert!(s.is_ok());
 
     assert_eq!(
@@ -172,7 +172,7 @@ fn term(key: &str, v: i64) -> BooleanExpr {
 
 #[test]
 fn parse_and_of_clauses() {
-    let s = grammar::ExprParser::new().parse("age=1 AND weight=2");
+    let s = grammar::ExprParser::new().parse_str("age=1 AND weight=2");
     assert_eq!(
         s.unwrap(),
         BooleanExpr::And(vec![term("age", 1), term("weight", 2),])
@@ -181,7 +181,7 @@ fn parse_and_of_clauses() {
 
 #[test]
 fn parse_or_of_clauses() {
-    let s = grammar::ExprParser::new().parse("age=1 OR weight=2");
+    let s = grammar::ExprParser::new().parse_str("age=1 OR weight=2");
     assert_eq!(
         s.unwrap(),
         BooleanExpr::Or(vec![term("age", 1), term("weight", 2),])
@@ -191,7 +191,8 @@ fn parse_or_of_clauses() {
 #[test]
 fn parse_and_binds_tighter_than_or() {
     // a OR b AND c  ==  a OR (b AND c)
-    let s = grammar::ExprParser::new().parse("age=1 OR weight=2 AND height=3");
+    let s =
+        grammar::ExprParser::new().parse_str("age=1 OR weight=2 AND height=3");
     assert_eq!(
         s.unwrap(),
         BooleanExpr::Or(vec![
@@ -203,13 +204,13 @@ fn parse_and_binds_tighter_than_or() {
 
 #[test]
 fn parse_chains_into_one_nary_node() {
-    let s = grammar::ExprParser::new().parse("age=1 OR age=2 OR age=3");
+    let s = grammar::ExprParser::new().parse_str("age=1 OR age=2 OR age=3");
     assert_eq!(
         s.unwrap(),
         BooleanExpr::Or(vec![term("age", 1), term("age", 2), term("age", 3)])
     );
 
-    let s = grammar::ExprParser::new().parse("age=1 AND age=2 AND age=3");
+    let s = grammar::ExprParser::new().parse_str("age=1 AND age=2 AND age=3");
     assert_eq!(
         s.unwrap(),
         BooleanExpr::And(vec![term("age", 1), term("age", 2), term("age", 3)])
@@ -219,8 +220,8 @@ fn parse_chains_into_one_nary_node() {
 #[test]
 fn parse_parens_override_precedence() {
     // (a OR b) AND c  groups the OR first
-    let s =
-        grammar::ExprParser::new().parse("(age=1 OR weight=2) AND height=3");
+    let s = grammar::ExprParser::new()
+        .parse_str("(age=1 OR weight=2) AND height=3");
     assert_eq!(
         s.unwrap(),
         BooleanExpr::And(vec![
@@ -232,7 +233,7 @@ fn parse_parens_override_precedence() {
 
 #[test]
 fn parse_not_applies_to_parenthesized_group() {
-    let s = grammar::ExprParser::new().parse("NOT (age=1 AND weight=2)");
+    let s = grammar::ExprParser::new().parse_str("NOT (age=1 AND weight=2)");
     assert_eq!(
         s.unwrap(),
         BooleanExpr::Not(Box::new(BooleanExpr::And(vec![
@@ -245,7 +246,7 @@ fn parse_not_applies_to_parenthesized_group() {
 #[test]
 fn parse_field_equal_set_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse("event_ids={42,23,235}"),
+        grammar::ClauseParser::new().parse_str("event_ids={42,23,235}"),
         Ok(Term::is_in(
             "event_ids",
             vec![Value::Integer(42), Value::Integer(23), Value::Integer(235)]
@@ -256,7 +257,7 @@ fn parse_field_equal_set_clause() {
 #[test]
 fn parse_field_equal_set_clause_with_whitespace() {
     assert_eq!(
-        grammar::ClauseParser::new().parse("event_ids = {42,23,235}"),
+        grammar::ClauseParser::new().parse_str("event_ids = {42,23,235}"),
         Ok(Term::is_in(
             "event_ids",
             vec![Value::Integer(42), Value::Integer(23), Value::Integer(235)]
@@ -267,7 +268,7 @@ fn parse_field_equal_set_clause_with_whitespace() {
 #[test]
 fn parse_in_set_expression() {
     let s = grammar::ExprParser::new()
-        .parse("event_id IN {'purchase','visit','checkout'}");
+        .parse_str("event_id IN {'purchase','visit','checkout'}");
     assert!(s.is_ok());
 
     let s = s.unwrap();
@@ -287,7 +288,7 @@ fn parse_in_set_expression() {
 #[test]
 fn parse_equal_and_in_set_expression() {
     let s = grammar::ExprParser::new()
-        .parse("age=3 AND event_id IN {'purchase','visit','checkout'}");
+        .parse_str("age=3 AND event_id IN {'purchase','visit','checkout'}");
     assert!(s.is_ok());
 
     let s = s.unwrap();
@@ -310,7 +311,7 @@ fn parse_equal_and_in_set_expression() {
 #[test]
 fn parse_equal_or_in_set_expression() {
     let s = grammar::ExprParser::new()
-        .parse("age=3 OR event_id IN {'purchase','visit','checkout'}");
+        .parse_str("age=3 OR event_id IN {'purchase','visit','checkout'}");
     assert!(s.is_ok());
 
     let s = s.unwrap();
@@ -332,7 +333,7 @@ fn parse_equal_or_in_set_expression() {
 
 #[test]
 fn parse_equal_or_and_expression() {
-    let s = grammar::ExprParser::new().parse(
+    let s = grammar::ExprParser::new().parse_str(
         "age=3 OR age=4 AND event_id IN {'purchase','visit','checkout'}",
     );
     assert!(s.is_ok());
@@ -358,7 +359,7 @@ fn parse_equal_or_and_expression() {
 }
 #[test]
 fn parse_grouped_or_and_expression() {
-    let s = grammar::ExprParser::new().parse(
+    let s = grammar::ExprParser::new().parse_str(
         "(age=3 OR age=4) AND event_id IN {'purchase','visit','checkout'}",
     );
     assert!(s.is_ok());
@@ -382,7 +383,7 @@ fn parse_grouped_or_and_expression() {
 
 #[test]
 fn parse_and_or_expression() {
-    let s = grammar::ExprParser::new().parse(
+    let s = grammar::ExprParser::new().parse_str(
         "age=3 AND event_id IN {'purchase','visit','checkout'} OR age=4",
     );
     assert!(s.is_ok());
@@ -408,7 +409,7 @@ fn parse_and_or_expression() {
 
 #[test]
 fn parse_integer_overflow_is_an_error_not_a_panic() {
-    let s = grammar::ExprParser::new().parse("age = 99999999999999999999");
+    let s = grammar::ExprParser::new().parse_str("age = 99999999999999999999");
     assert!(matches!(
         s,
         Err(ParseError::User { error: ExprError::IntegerOverflow(ref lit) })
@@ -418,7 +419,7 @@ fn parse_integer_overflow_is_an_error_not_a_panic() {
 
 #[test]
 fn parse_field_equal_field_is_an_error_not_a_panic() {
-    let s = grammar::ExprParser::new().parse("age = state");
+    let s = grammar::ExprParser::new().parse_str("age = state");
     assert_eq!(
         s.unwrap_err(),
         ParseError::User {
@@ -429,7 +430,7 @@ fn parse_field_equal_field_is_an_error_not_a_panic() {
 
 #[test]
 fn parse_scalar_equal_scalar_is_an_error_not_a_panic() {
-    let s = grammar::ExprParser::new().parse("3 = 4");
+    let s = grammar::ExprParser::new().parse_str("3 = 4");
     assert_eq!(
         s.unwrap_err(),
         ParseError::User {
@@ -440,7 +441,7 @@ fn parse_scalar_equal_scalar_is_an_error_not_a_panic() {
 
 #[test]
 fn parse_set_equal_set_is_an_error() {
-    let s = grammar::ExprParser::new().parse("{3} != {4, 5}");
+    let s = grammar::ExprParser::new().parse_str("{3} != {4, 5}");
     assert_eq!(
         s.unwrap_err(),
         ParseError::User {
@@ -451,7 +452,8 @@ fn parse_set_equal_set_is_an_error() {
 
 #[test]
 fn parse_error_inside_larger_expression_propagates() {
-    let s = grammar::ExprParser::new().parse("age = 3 AND (3 = 4 OR x = 1)");
+    let s =
+        grammar::ExprParser::new().parse_str("age = 3 AND (3 = 4 OR x = 1)");
     assert_eq!(
         s.unwrap_err(),
         ParseError::User {
@@ -465,7 +467,7 @@ fn parse_error_inside_larger_expression_propagates() {
 #[test]
 fn normalize_grouped_or_and_expression_to_dnf() {
     let s = "(age=3 OR age=4) AND event_id IN {'purchase','visit','checkout'}";
-    let expr = grammar::ExprParser::new().parse(s);
+    let expr = grammar::ExprParser::new().parse_str(s);
 
     let dnf = DisjunctiveNormalForm::try_from(expr.unwrap()).unwrap();
 
@@ -482,7 +484,7 @@ fn long_or_chain_does_not_overflow_the_stack() {
         .map(|i| format!("age={i}"))
         .collect::<Vec<_>>()
         .join(" OR ");
-    let expr = grammar::ExprParser::new().parse(&s).unwrap();
+    let expr = grammar::ExprParser::new().parse_str(&s).unwrap();
 
     let dnf = DisjunctiveNormalForm::try_from(expr).unwrap();
 
@@ -496,7 +498,7 @@ fn long_or_chain_does_not_overflow_the_stack() {
 #[test]
 #[ignore = "#4"]
 fn parse_negative_integer_literal() {
-    let s = grammar::ExprParser::new().parse("age = -3");
+    let s = grammar::ExprParser::new().parse_str("age = -3");
     assert_eq!(s.unwrap(), term("age", -3));
 }
 
@@ -505,7 +507,7 @@ fn parse_negative_integer_literal() {
 #[test]
 #[ignore = "#4"]
 fn parse_greater_than_or_equal_clause() {
-    let s = grammar::ExprParser::new().parse("age >= 3");
+    let s = grammar::ExprParser::new().parse_str("age >= 3");
     assert!(s.is_ok());
 }
 
@@ -513,6 +515,6 @@ fn parse_greater_than_or_equal_clause() {
 #[test]
 #[ignore = "#4"]
 fn parse_range_expression() {
-    let s = grammar::ExprParser::new().parse("age > 20 AND age < 30");
+    let s = grammar::ExprParser::new().parse_str("age > 20 AND age < 30");
     assert!(s.is_ok());
 }

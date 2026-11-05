@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::core::lexer::LexError;
+
 /// Parse-time variants are raised from grammar actions as
 /// `ParseError::User`, so they carry no location of their own.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,11 +18,14 @@ pub enum ExprError {
     TwoFields(String),
     /// Expanding to DNF would exceed `limit` conjunctions.
     TooManyConjunctions { limit: usize },
+    /// From the lexer: input no token starts with.
+    Lex(LexError),
 }
 
 impl fmt::Display for ExprError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ExprError::Lex(e) => write!(f, "{e}"),
             ExprError::IntegerOverflow(literal) => {
                 write!(f, "integer literal {literal} does not fit in an i64")
             }
@@ -41,3 +46,9 @@ impl fmt::Display for ExprError {
 }
 
 impl std::error::Error for ExprError {}
+
+impl From<LexError> for ExprError {
+    fn from(e: LexError) -> Self {
+        ExprError::Lex(e)
+    }
+}

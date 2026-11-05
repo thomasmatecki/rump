@@ -5,7 +5,11 @@
 pub mod ast;
 pub mod error;
 
-use lalrpop_util::lalrpop_mod;
+use lalrpop_util::{ParseError, lalrpop_mod};
+
+use crate::core::commands::ast::Command;
+use crate::core::commands::error::CommandError;
+use crate::core::lexer::{COMMAND_KEYWORDS, Lexer, Tok};
 
 lalrpop_mod!(
     // See `expr::grammar`: redirects the reference doc's `.md` link.
@@ -15,6 +19,16 @@ lalrpop_mod!(
     pub grammar,
     "/core/commands/grammar.rs"
 );
+
+/// A command parse error, quoting the offending token from the input.
+pub type Error<'i> = ParseError<usize, Tok<'i>, CommandError>;
+
+impl grammar::CommandParser {
+    /// Lexes `input` with the command keywords and parses it.
+    pub fn parse_str<'i>(&self, input: &'i str) -> Result<Command, Error<'i>> {
+        self.parse(input, Lexer::new(input, COMMAND_KEYWORDS))
+    }
+}
 
 #[cfg(test)]
 mod grammar_tests;

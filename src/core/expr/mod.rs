@@ -9,7 +9,10 @@ pub mod ast;
 pub mod error;
 pub mod normalize;
 
-use lalrpop_util::lalrpop_mod;
+use lalrpop_util::{ParseError, lalrpop_mod};
+
+use crate::core::expr::error::ExprError;
+use crate::core::lexer::{EXPR_KEYWORDS, Lexer, Tok};
 
 lalrpop_mod!(
     // The first definition of a link reference wins, so this sends the
@@ -21,6 +24,31 @@ lalrpop_mod!(
     pub grammar,
     "/core/expr/grammar.rs"
 );
+
+/// An expression parse error, quoting the offending token from the input.
+pub type Error<'i> = ParseError<usize, Tok<'i>, ExprError>;
+
+/// `parse_str` on each of the grammar's parsers: lexes `input` with the
+/// expression keywords and parses it.
+macro_rules! parse_str {
+    ($($parser:ident -> $output:ty),* $(,)?) => {$(
+        impl grammar::$parser {
+            pub fn parse_str<'i>(&self, input: &'i str) -> Result<$output, Error<'i>> {
+                self.parse(input, Lexer::new(input, EXPR_KEYWORDS))
+            }
+        }
+    )*};
+}
+
+parse_str! {
+    ExprParser -> ast::BooleanExpr,
+    ClauseParser -> crate::core::term::Term,
+    FieldParser -> String,
+    ValueParser -> crate::core::assignment::Value,
+    ValueSetParser -> Vec<crate::core::assignment::Value>,
+    IntParser -> i64,
+    StrParser -> String,
+}
 
 #[cfg(test)]
 mod grammar_tests;

@@ -51,7 +51,7 @@ impl Engine {
     pub fn execute(&mut self, text: &str) -> Result<Response, Error> {
         let command = self
             .commands
-            .parse(text)
+            .parse_str(text)
             .map_err(|e| Error::Command(e.to_string()))?;
         match command {
             Command::Insert { expr, document } => self.insert(&expr, document),
@@ -69,7 +69,7 @@ impl Engine {
     ) -> Result<Response, Error> {
         let parsed = self
             .exprs
-            .parse(expr)
+            .parse_str(expr)
             .map_err(|e| Error::Expr(e.to_string()))?;
         let dnf = DisjunctiveNormalForm::try_from(parsed)
             .map_err(|e| Error::Expr(e.to_string()))?;

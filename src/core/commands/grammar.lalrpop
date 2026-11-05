@@ -3,15 +3,47 @@ use std::vec::Vec;
 
 use lalrpop_util::ParseError;
 
+use crate::core::lexer::Tok;
 use crate::core::assignment::{Assignment, KeyValue, Value};
 use crate::core::commands::ast::{Command, Projection};
 use crate::core::commands::error::CommandError;
 use crate::core::document::Document;
 
-grammar;
+grammar<'input>(input: &'input str);
 
+// Tokens come from `core::lexer`, not lalrpop's built-in lexer.
 extern {
+    type Location = usize;
     type Error = CommandError;
+
+    enum Tok<'input> {
+        "INSERT" => Tok::Insert,
+        "MATCHING" => Tok::Matching,
+        "MATCH" => Tok::Match,
+        ";" => Tok::Semi,
+        "|" => Tok::Pipe,
+        "&" => Tok::Amp,
+        "$" => Tok::Dollar,
+        "-" => Tok::Minus,
+        "AND" => Tok::And,
+        "OR" => Tok::Or,
+        "NOT" => Tok::Not,
+        "IN" => Tok::In,
+        "{" => Tok::LBrace,
+        "}" => Tok::RBrace,
+        "(" => Tok::LParen,
+        ")" => Tok::RParen,
+        "," => Tok::Comma,
+        "=" => Tok::Eq,
+        "!=" => Tok::NotEq,
+        "<" => Tok::Lt,
+        "<=" => Tok::Le,
+        ">" => Tok::Gt,
+        ">=" => Tok::Ge,
+        Ident => Tok::Ident(<&'input str>),
+        IntLit => Tok::Int(<&'input str>),
+        StrLit => Tok::Str(<&'input str>),
+    }
 }
 
 /// ::= (Insert | Match) ";"?
@@ -39,7 +71,7 @@ pub ExprSource: String = <l:@L> ExprToken+ <r:@R> => input[l..r].to_string();
 /// accepts today. Ordering operators and `-` are here already so the client
 /// does not change when the server gains them (#4).
 ExprToken: () = {
-    Field => (), r"[0-9]+" => (), Str => (),
+    Field => (), IntLit => (), Str => (),
     "AND" => (), "OR" => (), "NOT" => (), "IN" => (),
     "(" => (), ")" => (), "{" => (), "}" => (), "," => (),
     "=" => (), "!=" => (), "<" => (), "<=" => (), ">" => (), ">=" => (),
@@ -83,16 +115,16 @@ Comma<T>: Vec<T> = {
 // The lexical rules below mirror the expression grammar's. They are repeated
 // rather than shared so the client and server grammars stay independent.
 
-/// ::= r"[a-zA-Z_][a-zA-Z0-9_]*"
-Field: String = <symbol:r"[a-zA-Z_][a-zA-Z0-9_]*"> => symbol.to_string();
+/// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
+Field: String = <symbol:Ident> => symbol.to_string();
 
 /// ::= Int | Str
 Value: Value = {
-    <i:r"[0-9]+"> =>? i64::from_str(i).map(Value::Integer).map_err(|_| ParseError::User {
+    <i:IntLit> =>? i64::from_str(i).map(Value::Integer).map_err(|_| ParseError::User {
         error: CommandError::IntegerOverflow(i.to_string()),
     }),
     <s:Str> => Value::String(s),
 };
 
-/// ::= r"'[^']*'"
-Str: String = <s:r"'[^']*'"> => s[1..s.len()-1].to_string();
+/// ::= StrLit, `'[^']*'` (the lexer drops the quotes)
+Str: String = <s:StrLit> => s.to_string();

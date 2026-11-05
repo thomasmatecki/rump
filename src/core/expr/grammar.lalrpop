@@ -3,15 +3,39 @@ use std::vec::Vec;
 
 use lalrpop_util::ParseError;
 
+use crate::core::lexer::Tok;
 use crate::core::assignment::Value;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::error::ExprError;
 use crate::core::term::Term;
 
-grammar;
+grammar<'input>(input: &'input str);
 
+// Tokens come from `core::lexer`, not lalrpop's built-in lexer.
 extern {
+    type Location = usize;
     type Error = ExprError;
+
+    enum Tok<'input> {
+        "AND" => Tok::And,
+        "OR" => Tok::Or,
+        "NOT" => Tok::Not,
+        "IN" => Tok::In,
+        "{" => Tok::LBrace,
+        "}" => Tok::RBrace,
+        "(" => Tok::LParen,
+        ")" => Tok::RParen,
+        "," => Tok::Comma,
+        "=" => Tok::Eq,
+        "!=" => Tok::NotEq,
+        "<" => Tok::Lt,
+        "<=" => Tok::Le,
+        ">" => Tok::Gt,
+        ">=" => Tok::Ge,
+        Ident => Tok::Ident(<&'input str>),
+        IntLit => Tok::Int(<&'input str>),
+        StrLit => Tok::Str(<&'input str>),
+    }
 }
 
 /// ::= Expr "OR" AndExpr | AndExpr
@@ -96,8 +120,8 @@ Comma<T>: Vec<T> = {
     }
 };
 
-/// ::= r"[a-zA-Z_][a-zA-Z0-9_]*"
-pub Field: String = <symbol:r"[a-zA-Z_][a-zA-Z0-9_]*"> => symbol.to_string();
+/// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
+pub Field: String = <symbol:Ident> => symbol.to_string();
 
 /// ::= Int | Str
 pub Value: Value = {
@@ -107,10 +131,10 @@ pub Value: Value = {
 
 // TODO(#4): the terminal is `[0-9]+`, so negative literals do not lex
 // (`age = -3` is an "Invalid token" error).
-/// ::= r"[0-9]+"
-pub Int: i64 = <i:r"[0-9]+"> =>? i64::from_str(i).map_err(|_| ParseError::User {
+/// ::= IntLit, `[0-9]+`
+pub Int: i64 = <i:IntLit> =>? i64::from_str(i).map_err(|_| ParseError::User {
     error: ExprError::IntegerOverflow(i.to_string()),
 });
 
-/// ::= r"'[^']*'"
-pub Str: String = <s:r"'[^']*'"> => s[1..s.len()-1].to_string();
+/// ::= StrLit, `'[^']*'` (the lexer drops the quotes)
+pub Str: String = <s:StrLit> => s.to_string();

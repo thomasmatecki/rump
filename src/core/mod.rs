@@ -5,4 +5,5 @@ pub mod commands;
 pub mod document;
 pub mod expr;
 pub mod index;
+pub mod lexer;
 pub mod term;

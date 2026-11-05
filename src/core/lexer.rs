@@ -1,0 +1,291 @@
+//! The tokenizer both grammars share, in place of lalrpop's built-in lexer.
+//!
+//! lalrpop's lexer is a regex set run by a lazy DFA, and it starts every
+//! parse with an empty DFA cache, so each command rebuilt its DFA states:
+//! about 55% of an `INSERT` through `Engine::execute`. These tokens are
+//! simple enough to scan by hand.
+//!
+//! It follows the rules of the lexer it replaces: whitespace separates
+//! tokens, the longest match wins (`MATCHING` over `MATCH`, `!=` over `!`),
+//! and a word is a keyword only if it is exactly one; `MATCHES` is a field.
+
+use std::fmt;
+
+/// A token, borrowing its text from the input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tok<'i> {
+    Insert,
+    Matching,
+    Match,
+    And,
+    Or,
+    Not,
+    In,
+    /// `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword.
+    Ident(&'i str),
+    /// `[0-9]+`, as written.
+    Int(&'i str),
+    /// `'[^']*'`, without the quotes.
+    Str(&'i str),
+    LBrace,
+    RBrace,
+    LParen,
+    RParen,
+    Comma,
+    Semi,
+    Pipe,
+    Amp,
+    Dollar,
+    Eq,
+    NotEq,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Minus,
+}
+
+/// The keywords of the expression grammar. A field may use any other word.
+pub const EXPR_KEYWORDS: &[(&str, Tok<'static>)] = &[
+    ("AND", Tok::And),
+    ("OR", Tok::Or),
+    ("NOT", Tok::Not),
+    ("IN", Tok::In),
+];
+
+/// The command grammar's keywords: the expression ones, which it lexes inside
+/// an `INSERT`, plus its own.
+pub const COMMAND_KEYWORDS: &[(&str, Tok<'static>)] = &[
+    ("AND", Tok::And),
+    ("OR", Tok::Or),
+    ("NOT", Tok::Not),
+    ("IN", Tok::In),
+    ("INSERT", Tok::Insert),
+    ("MATCHING", Tok::Matching),
+    ("MATCH", Tok::Match),
+];
+
+/// A character that starts no token, or an unterminated string, at byte
+/// offset `at`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LexError {
+    pub at: usize,
+}
+
+impl fmt::Display for LexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid token at {}", self.at)
+    }
+}
+
+/// Yields `(start, token, end)` byte spans, as lalrpop expects. `E` is the
+/// grammar's error type, which lexer errors are converted into.
+pub struct Lexer<'i, E> {
+    input: &'i str,
+    pos: usize,
+    keywords: &'static [(&'static str, Tok<'static>)],
+    error: std::marker::PhantomData<E>,
+}
+
+impl<'i, E> Lexer<'i, E> {
+    pub fn new(
+        input: &'i str,
+        keywords: &'static [(&'static str, Tok<'static>)],
+    ) -> Self {
+        Self {
+            input,
+            pos: 0,
+            keywords,
+            error: std::marker::PhantomData,
+        }
+    }
+
+    /// Length of the run of bytes from `from` that satisfy `f`.
+    fn run(&self, from: usize, f: impl Fn(u8) -> bool) -> usize {
+        self.input.as_bytes()[from..]
+            .iter()
+            .take_while(|&&b| f(b))
+            .count()
+    }
+}
+
+impl<'i, E: From<LexError>> Iterator for Lexer<'i, E> {
+    type Item = Result<(usize, Tok<'i>, usize), E>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.pos += self.run(self.pos, |b| b.is_ascii_whitespace());
+        let start = self.pos;
+        let rest = &self.input.as_bytes()[start..];
+        let &first = rest.first()?;
+        let second = rest.get(1).copied();
+
+        let (tok, len) = match first {
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+                let len =
+                    self.run(start, |b| b.is_ascii_alphanumeric() || b == b'_');
+                let word = &self.input[start..start + len];
+                let keyword = self.keywords.iter().find(|(k, _)| *k == word);
+                (keyword.map_or(Tok::Ident(word), |&(_, tok)| tok), len)
+            }
+            b'0'..=b'9' => {
+                let len = self.run(start, |b| b.is_ascii_digit());
+                (Tok::Int(&self.input[start..start + len]), len)
+            }
+            b'\'' => match rest[1..].iter().position(|&b| b == b'\'') {
+                Some(n) => {
+                    (Tok::Str(&self.input[start + 1..start + 1 + n]), n + 2)
+                }
+                None => return Some(Err(LexError { at: start }.into())),
+            },
+            b'!' if second == Some(b'=') => (Tok::NotEq, 2),
+            b'<' if second == Some(b'=') => (Tok::Le, 2),
+            b'>' if second == Some(b'=') => (Tok::Ge, 2),
+            b'<' => (Tok::Lt, 1),
+            b'>' => (Tok::Gt, 1),
+            b'=' => (Tok::Eq, 1),
+            b'{' => (Tok::LBrace, 1),
+            b'}' => (Tok::RBrace, 1),
+            b'(' => (Tok::LParen, 1),
+            b')' => (Tok::RParen, 1),
+            b',' => (Tok::Comma, 1),
+            b';' => (Tok::Semi, 1),
+            b'|' => (Tok::Pipe, 1),
+            b'&' => (Tok::Amp, 1),
+            b'$' => (Tok::Dollar, 1),
+            b'-' => (Tok::Minus, 1),
+            _ => return Some(Err(LexError { at: start }.into())),
+        };
+        self.pos = start + len;
+        Some(Ok((start, tok, self.pos)))
+    }
+}
+
+/// As written in the source, so parse errors quote what the user typed.
+impl fmt::Display for Tok<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = match self {
+            Tok::Insert => "INSERT",
+            Tok::Matching => "MATCHING",
+            Tok::Match => "MATCH",
+            Tok::And => "AND",
+            Tok::Or => "OR",
+            Tok::Not => "NOT",
+            Tok::In => "IN",
+            Tok::Ident(s) | Tok::Int(s) => s,
+            Tok::Str(s) => return write!(f, "'{s}'"),
+            Tok::LBrace => "{",
+            Tok::RBrace => "}",
+            Tok::LParen => "(",
+            Tok::RParen => ")",
+            Tok::Comma => ",",
+            Tok::Semi => ";",
+            Tok::Pipe => "|",
+            Tok::Amp => "&",
+            Tok::Dollar => "$",
+            Tok::Eq => "=",
+            Tok::NotEq => "!=",
+            Tok::Lt => "<",
+            Tok::Le => "<=",
+            Tok::Gt => ">",
+            Tok::Ge => ">=",
+            Tok::Minus => "-",
+        };
+        f.write_str(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lex(input: &str) -> Result<Vec<Tok<'_>>, LexError> {
+        Lexer::<LexError>::new(input, COMMAND_KEYWORDS)
+            .map(|r| r.map(|(_, t, _)| t))
+            .collect()
+    }
+
+    #[test]
+    fn longest_match_and_exact_keywords() {
+        assert_eq!(
+            lex("MATCHING MATCH MATCHES matching IN INX").unwrap(),
+            vec![
+                Tok::Matching,
+                Tok::Match,
+                Tok::Ident("MATCHES"),
+                Tok::Ident("matching"),
+                Tok::In,
+                Tok::Ident("INX"),
+            ]
+        );
+    }
+
+    #[test]
+    fn operators_strings_and_numbers() {
+        assert_eq!(
+            lex("a!=1 b<=2 c>=3 d<4 e>5 f='x y' {1,2};|&$()").unwrap(),
+            vec![
+                Tok::Ident("a"),
+                Tok::NotEq,
+                Tok::Int("1"),
+                Tok::Ident("b"),
+                Tok::Le,
+                Tok::Int("2"),
+                Tok::Ident("c"),
+                Tok::Ge,
+                Tok::Int("3"),
+                Tok::Ident("d"),
+                Tok::Lt,
+                Tok::Int("4"),
+                Tok::Ident("e"),
+                Tok::Gt,
+                Tok::Int("5"),
+                Tok::Ident("f"),
+                Tok::Eq,
+                Tok::Str("x y"),
+                Tok::LBrace,
+                Tok::Int("1"),
+                Tok::Comma,
+                Tok::Int("2"),
+                Tok::RBrace,
+                Tok::Semi,
+                Tok::Pipe,
+                Tok::Amp,
+                Tok::Dollar,
+                Tok::LParen,
+                Tok::RParen,
+            ]
+        );
+    }
+
+    #[test]
+    fn digits_then_letters_are_two_tokens() {
+        assert_eq!(
+            lex("12ab").unwrap(),
+            vec![Tok::Int("12"), Tok::Ident("ab")]
+        );
+    }
+
+    #[test]
+    fn spans_are_byte_offsets() {
+        let spans: Vec<_> = Lexer::<LexError>::new(" ab  'c' ", EXPR_KEYWORDS)
+            .map(|r| r.map(|(l, _, r)| (l, r)))
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(spans, vec![(1, 3), (5, 8)]);
+    }
+
+    #[test]
+    fn match_is_a_field_in_expressions() {
+        let toks: Vec<_> = Lexer::<LexError>::new("MATCH IN", EXPR_KEYWORDS)
+            .map(|r| r.unwrap().1)
+            .collect();
+        assert_eq!(toks, vec![Tok::Ident("MATCH"), Tok::In]);
+    }
+
+    #[test]
+    fn errors_report_their_offset() {
+        assert_eq!(lex("a = #3"), Err(LexError { at: 4 }));
+        assert_eq!(lex("a = 'open"), Err(LexError { at: 4 }));
+        assert_eq!(lex("a ! b"), Err(LexError { at: 2 }));
+    }
+}
