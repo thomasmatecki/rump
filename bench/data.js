@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1793881054797,
+  "lastUpdate": 1793889664734,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Benchmark": [
@@ -287,6 +287,102 @@ window.BENCHMARK_DATA = {
             "name": "insert/100000",
             "value": 166996155,
             "range": "± 8369313",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "7ff42e1565429976596d981118d63168d7fd8e7b",
+          "message": "Bump wiki: #10 closed\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-05T13:49:08Z",
+          "tree_id": "5f65e5c9155a49f2dfb7d1c8fe426ac9bef14af7",
+          "url": "https://github.com/thomasmatecki/rump/commit/7ff42e1565429976596d981118d63168d7fd8e7b"
+        },
+        "date": 1793889663771,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 350435,
+            "range": "± 28227",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 7144,
+            "range": "± 109",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 425,
+            "range": "± 28",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 3249868,
+            "range": "± 205626",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 61877,
+            "range": "± 6273",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 2781,
+            "range": "± 294",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 28756272,
+            "range": "± 386675",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 1254365,
+            "range": "± 21259",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 27772,
+            "range": "± 281",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "insert/1000",
+            "value": 1008056,
+            "range": "± 62364",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "insert/10000",
+            "value": 8942754,
+            "range": "± 633460",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "insert/100000",
+            "value": 97478031,
+            "range": "± 7073195",
             "unit": "ns/iter"
           }
         ]
