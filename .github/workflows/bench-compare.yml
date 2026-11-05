@@ -44,6 +44,9 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Runner CPU
+        run: lscpu | grep -E 'Model name|^CPU\(s\)'
+
       - name: Check out base and head
         run: |
           git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'

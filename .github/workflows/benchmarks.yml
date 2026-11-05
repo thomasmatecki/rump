@@ -1,4 +1,9 @@
 name: Benchmarks
+# Charts each push relative to a pinned baseline commit, both measured in this
+# job on this runner. Shared runners differ by up to 2x between jobs (the
+# same commit measured 62 and 135 us on hot/10000), which swamps any change
+# when charting raw times. A slower runner slows both commits alike, so the
+# ratio cancels most of it: 100 means "as fast as the baseline".
 on:
   push:
     branches: [main]
@@ -7,26 +12,87 @@ permissions:
   contents: write      # push results to gh-pages
   deployments: write
 
+env:
+  # The commit every push is measured against. Move it forward when it gets
+  # too old to be a useful reference; the chart restarts near 100%.
+  BASELINE: 44226c62f94f26578787fab2ed469f6b81fa546d
+  # One target dir, so all runs write baselines to one criterion/.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target-shared
+
 jobs:
   bench:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
 
-      # Criterion: emit libtest-style output the action can parse. Only the
-      # criterion target: libtest's harness for the lib/bin rejects
-      # --output-format on stable.
-      - run: cargo bench --bench index -- --output-format bencher | tee output.txt
+      - name: Runner CPU
+        run: lscpu | grep -E 'Model name|^CPU\(s\)' | tee cpu.txt
+
+      - name: Check out baseline and head
+        run: |
+          git worktree add --detach ../baseline "$BASELINE"
+          git worktree add --detach ../head "$GITHUB_SHA"
+
+      - name: Build both
+        run: |
+          (cd ../baseline && cargo bench --bench index --no-run)
+          (cd ../head && cargo bench --bench index --no-run)
+
+      # Baseline, head, baseline: the two baseline runs give the noise.
+      - name: Run baseline, head, baseline
+        run: |
+          run() { (cd "../$1" && cargo bench -q --bench index -- --warm-up-time 1 --measurement-time 3 --save-baseline "$2" > /dev/null); }
+          run baseline A1
+          run head B
+          run baseline A2
+
+      - name: Ratios
+        run: |
+          python3 - <<'EOF'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ["CARGO_TARGET_DIR"], "criterion")
+          mean = lambda d, b: json.loads((d / b / "estimates.json").read_text())["mean"]["point_estimate"]
+          lines = pathlib.Path("cpu.txt").read_text().splitlines()
+          cpu = next((l.split(":", 1)[1].strip() for l in lines if l.startswith("Model name")), "unknown CPU")
+          points, rows = [], []
+          # A benchmark the baseline doesn't have yet has no A1/A2, so it is skipped.
+          for d in sorted(p.parent.parent for p in root.glob("**/A1/estimates.json")):
+              if not (d / "B").is_dir() or not (d / "A2").is_dir():
+                  continue
+              a1, b, a2 = mean(d, "A1"), mean(d, "B"), mean(d, "A2")
+              a = (a1 + a2) / 2
+              name = d.relative_to(root).as_posix()
+              noise = 100 * abs(a2 / a1 - 1)
+              points.append({
+                  "name": name,
+                  "unit": "% of baseline",
+                  "value": round(100 * b / a, 2),
+                  "extra": f"head {b / 1e3:,.1f} µs, baseline {a / 1e3:,.1f} µs, noise {noise:.1f}%, {cpu}",
+              })
+              rows.append(f"| {name} | {a / 1e3:,.1f} µs | {b / 1e3:,.1f} µs | {100 * b / a:.1f}% | {noise:.1f}% |")
+          pathlib.Path("ratios.json").write_text(json.dumps(points, indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"Head `{os.environ['GITHUB_SHA'][:7]}` vs baseline `{os.environ['BASELINE'][:7]}` on {cpu}.\n\n")
+              summary.write("| Benchmark | Baseline | Head | Head as % of baseline | Noise (baseline vs baseline) |\n|---|---:|---:|---:|---:|\n")
+              summary.writelines(r + "\n" for r in rows)
+          EOF
 
       - uses: benchmark-action/github-action-benchmark@v1
         with:
-          tool: cargo
-          output-file-path: output.txt
+          # A new chart name, so these ratios don't share a series with the
+          # raw times recorded before.
+          name: Relative to baseline
+          tool: customSmallerIsBetter
+          output-file-path: ratios.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
           gh-pages-branch: gh-pages  # must exist; results live there, not on main
           benchmark-data-dir-path: bench
           auto-push: true            # commit results to gh-pages
-          alert-threshold: '150%'
+          # Ratios are against the previous push's ratio; with runner speed
+          # cancelled out, 10% is a real change.
+          alert-threshold: '110%'
           comment-on-alert: true     # comment on the commit if it regresses
           fail-on-alert: false
