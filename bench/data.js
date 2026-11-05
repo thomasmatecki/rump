@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1793889664734,
+  "lastUpdate": 1793895804437,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Benchmark": [
@@ -383,6 +383,114 @@ window.BENCHMARK_DATA = {
             "name": "insert/100000",
             "value": 97478031,
             "range": "± 7073195",
+            "unit": "ns/iter"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "44226c62f94f26578787fab2ed469f6b81fa546d",
+          "message": "Update docs",
+          "timestamp": "2026-11-05T16:17:27Z",
+          "tree_id": "abc428eb2b20e08133901dd0679021fa3731f337",
+          "url": "https://github.com/thomasmatecki/rump/commit/44226c62f94f26578787fab2ed469f6b81fa546d"
+        },
+        "date": 1793895803462,
+        "tool": "cargo",
+        "benches": [
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 467717,
+            "range": "± 50476",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 11578,
+            "range": "± 309",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 709,
+            "range": "± 27",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 3895086,
+            "range": "± 31921",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 150999,
+            "range": "± 1067",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 4195,
+            "range": "± 511",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 34498191,
+            "range": "± 167278",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 1579025,
+            "range": "± 45387",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 41743,
+            "range": "± 588",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "insert/1000",
+            "value": 1522385,
+            "range": "± 188034",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "insert/10000",
+            "value": 14684378,
+            "range": "± 245345",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "insert/100000",
+            "value": 150912048,
+            "range": "± 2487604",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 6633438,
+            "range": "± 40179",
+            "unit": "ns/iter"
+          },
+          {
+            "name": "engine/insert/1000",
+            "value": 6876718,
+            "range": "± 43666",
             "unit": "ns/iter"
           }
         ]
