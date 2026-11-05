@@ -18,6 +18,9 @@ records.
 
 - When you flag a new bug or TODO, open an issue (`gh issue create`) first and
   use its number in the marker. Update `rump.wiki/ISSUES.md`.
+- Every issue you open includes a proposed fix: the change, the code it
+  touches, and how to check it (tests, and for performance, which benchmark
+  should move). Read the code first; a sketch is fine.
 - When a change fixes an issue, commit that fix on its own (message ending
   `Fixes #N`; see Commits). Then close the issue with the commit sha and what
   changed, remove the markers, and update `rump.wiki/ISSUES.md`.
