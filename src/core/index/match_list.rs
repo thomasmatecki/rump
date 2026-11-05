@@ -150,35 +150,44 @@ pub struct MatchList<'a> {
     order: Vec<Slot>,
 }
 
-/// One entry of [`MatchList`]'s order: a line's [`sort_key`] and its index
-/// in `v`. A tuple rather than a struct: a named struct, or a newtype for the
-/// key, changed register allocation in `next` and measured ~4% slower on
-/// `skewed`.
-pub(super) type Slot = (u64, usize);
-
-/// The key of an exhausted line. Sorts after every entry.
-const EXHAUSTED: u64 = u64::MAX;
-
 /// A line's current entry packed so that integer order is line order: by
 /// `conj_id`, negated before positive, exhausted lines last.
-#[inline]
-fn sort_key(line: &MatchLine<'_>) -> u64 {
-    match line.current() {
-        Some(e) => ((e.conj_id as u64) << 1) | u64::from(!e.negated),
-        None => EXHAUSTED,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+pub(super) struct SortKey(u64);
+
+impl SortKey {
+    /// Sorts after every entry.
+    const EXHAUSTED: Self = Self(u64::MAX);
+
+    #[inline]
+    fn of(line: &MatchLine<'_>) -> Self {
+        match line.current() {
+            // The id in the high bits; the low bit is 0 for negated, so a
+            // negation sorts first within its id.
+            Some(e) => Self(((e.conj_id as u64) << 1) | u64::from(!e.negated)),
+            None => Self::EXHAUSTED,
+        }
+    }
+
+    /// Whether the entry is on `conj_id`, negated or not.
+    #[inline]
+    fn is_on(self, conj_id: ConjunctionId) -> bool {
+        self.0 >> 1 == conj_id as u64
+    }
+
+    #[inline]
+    fn is_exhausted(self) -> bool {
+        self == Self::EXHAUSTED
     }
 }
 
-/// Whether a [`sort_key`] is for an entry on `conj_id`, negated or not:
-/// dropping the low (negation) bit leaves the id.
-#[inline]
-fn key_is_on(key: u64, conj_id: ConjunctionId) -> bool {
-    key >> 1 == conj_id as u64
-}
-
-#[inline]
-fn is_exhausted(key: u64) -> bool {
-    key == EXHAUSTED
+/// One entry of [`MatchList`]'s order: a line's key and its index in `v`.
+/// `pub(super)` because `Matches` hands the buffer between buckets.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Slot {
+    key: SortKey,
+    line: usize,
 }
 
 impl<'a> MatchList<'a> {
@@ -190,7 +199,7 @@ impl<'a> MatchList<'a> {
     /// Like [`new`](Self::new), filling `order` after clearing it, so a caller
     /// scanning several buckets can reuse one allocation; see
     /// [`into_buffers`](Self::into_buffers).
-    pub fn with_buffers(
+    pub(super) fn with_buffers(
         k: usize,
         v: Vec<MatchLine<'a>>,
         mut order: Vec<Slot>,
@@ -202,8 +211,11 @@ impl<'a> MatchList<'a> {
         // line from `ConjunctionIndex::match_lists_for`.
         let j = k.saturating_sub(1);
         order.clear();
-        order.extend(v.iter().enumerate().map(|(i, l)| (sort_key(l), i)));
-        order.sort_unstable_by_key(|&(key, _)| key);
+        order.extend(v.iter().enumerate().map(|(line, l)| Slot {
+            key: SortKey::of(l),
+            line,
+        }));
+        order.sort_unstable_by_key(|s| s.key);
         let mut m = Self { j, v, order };
         m.drop_exhausted();
         m
@@ -212,7 +224,7 @@ impl<'a> MatchList<'a> {
     /// The `i`-th smallest line's current entry.
     #[inline]
     fn line(&self, i: usize) -> Option<&PostingEntry> {
-        self.order.get(i).and_then(|&(_, l)| self.v[l].current())
+        self.order.get(i).and_then(|s| self.v[s.line].current())
     }
 
     // TODO(#23): with 50+ lines, a heap or loser tree behind the first
@@ -222,47 +234,51 @@ impl<'a> MatchList<'a> {
     /// leaves the rest sorted, so each moved line is shifted right into the
     /// sorted suffix: about one compare per line when lines advance together,
     /// rather than a sort over all of them.
-    #[inline]
+    ///
+    /// This and the other helpers `next` calls are `#[inline(always)]`:
+    /// with `Slot` a struct, LLVM's own choice measured ~4% slower on
+    /// `skewed`.
+    #[inline(always)]
     fn resettle(&mut self, m: usize) {
         let order = &mut self.order[..];
         for i in (0..m).rev() {
             // Most moved lines stay put; writing them back anyway measured
             // 30-60% slower on `skewed`.
-            if i + 1 >= order.len() || order[i].0 <= order[i + 1].0 {
+            if i + 1 >= order.len() || order[i].key <= order[i + 1].key {
                 continue;
             }
             // Hold the moved line and shift smaller ones left past it, one
             // write each, rather than swapping it along.
             let moved = order[i];
             let mut p = i;
-            while p + 1 < order.len() && order[p + 1].0 < moved.0 {
+            while p + 1 < order.len() && order[p + 1].key < moved.key {
                 order[p] = order[p + 1];
                 p += 1;
             }
             order[p] = moved;
         }
         self.drop_exhausted();
-        debug_assert!(self.order.is_sorted_by_key(|&(key, _)| key));
+        debug_assert!(self.order.is_sorted_by_key(|s| s.key));
     }
 
     /// Exhausted lines sort last and never come back, so later steps can
     /// skip them.
-    #[inline]
+    #[inline(always)]
     fn drop_exhausted(&mut self) {
-        while self.order.last().is_some_and(|&(key, _)| is_exhausted(key)) {
+        while self.order.last().is_some_and(|s| s.key.is_exhausted()) {
             self.order.pop();
         }
     }
 
     /// Skips entries in the `i`-th smallest line until we find an entry with
     /// `conj_id >= conj_id`
-    #[inline]
+    #[inline(always)]
     fn skip_to(&mut self, i: usize, conj_id: ConjunctionId) {
         // TODO(#6): a galloping search here measured 14-52% *slower* on
         // `benches/index.rs`: lines advance together, so nearly every skip
         // moves 0-1 entries. Revisit only with data where skips are long.
-        let (key, l) = &mut self.order[i];
-        let line = &mut self.v[*l];
+        let slot = &mut self.order[i];
+        let line = &mut self.v[slot.line];
 
         while let Some(entry) = line.current() {
             if entry.conj_id < conj_id {
@@ -271,24 +287,24 @@ impl<'a> MatchList<'a> {
                 break;
             }
         }
-        *key = sort_key(line);
+        slot.key = SortKey::of(line);
     }
 
     /// Advances every line parked on `conj_id`, so no line yields it again,
     /// and returns how many there were. `conj_id` must be the smallest id in
     /// `order`, so those lines are its prefix.
-    #[inline]
+    #[inline(always)]
     fn step_off(&mut self, conj_id: ConjunctionId) -> usize {
         // The keys say which lines are parked on `conj_id` without reading
         // the lines, and those lines come first, so stop at the first other.
         let mut m = 0;
-        for (key, l) in self.order.iter_mut() {
-            if !key_is_on(*key, conj_id) {
+        for slot in self.order.iter_mut() {
+            if !slot.key.is_on(conj_id) {
                 break;
             }
-            let line = &mut self.v[*l];
+            let line = &mut self.v[slot.line];
             line.advance();
-            *key = sort_key(line);
+            slot.key = SortKey::of(line);
             m += 1;
         }
         m
@@ -296,7 +312,7 @@ impl<'a> MatchList<'a> {
 
     /// Gives back the lines' and the order's buffers so the next bucket can
     /// reuse them.
-    pub fn into_buffers(self) -> (Vec<MatchLine<'a>>, Vec<Slot>) {
+    pub(super) fn into_buffers(self) -> (Vec<MatchLine<'a>>, Vec<Slot>) {
         (self.v, self.order)
     }
 
@@ -591,9 +607,9 @@ mod tests {
     }
 
     proptest! {
-        /// Integer order on `sort_key` is the lines' own order.
+        /// `SortKey` order is the lines' own order.
         #[test]
-        fn sort_key_order_matches_line_order(
+        fn sort_key_of_matches_line_order(
             a in prop::option::of((0usize..50, any::<bool>())),
             b in prop::option::of((0usize..50, any::<bool>())),
         ) {
@@ -601,7 +617,7 @@ mod tests {
                 line(e.map(|(id, n)| PostingEntry::new(id, n)).into_iter().collect())
             };
             let (a, b) = (line_of(a), line_of(b));
-            prop_assert_eq!(sort_key(&a).cmp(&sort_key(&b)), a.cmp(&b));
+            prop_assert_eq!(SortKey::of(&a).cmp(&SortKey::of(&b)), a.cmp(&b));
         }
 
         /// `next` yields, in order, each id on at least `k` lines (at least
