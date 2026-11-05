@@ -142,14 +142,22 @@ pub struct MatchList<'a> {
     /// The lines, in the order given. They stay put; `order` is what gets
     /// sorted.
     v: Vec<MatchLine<'a>>,
-    /// `(sort key, index into v)`, kept sorted by key; see [`sort_key`].
-    /// Ordering took most of a query's time on `benches/index.rs` when it
+    /// One slot per live line, kept sorted by key. Ordering took most of a query's time on `benches/index.rs` when it
     /// moved whole `MatchLine`s, or compared them through their indices.
     /// Integer keys make each compare a single instruction and each move 16
     /// bytes. A key is refreshed only when its line moves, and exhausted
     /// lines are dropped from the end.
-    order: Vec<(u64, usize)>,
+    order: Vec<Slot>,
 }
+
+/// One entry of [`MatchList`]'s order: a line's [`sort_key`] and its index
+/// in `v`. A tuple rather than a struct: a named struct, or a newtype for the
+/// key, changed register allocation in `next` and measured ~4% slower on
+/// `skewed`.
+pub(super) type Slot = (u64, usize);
+
+/// The key of an exhausted line. Sorts after every entry.
+const EXHAUSTED: u64 = u64::MAX;
 
 /// A line's current entry packed so that integer order is line order: by
 /// `conj_id`, negated before positive, exhausted lines last.
@@ -157,8 +165,20 @@ pub struct MatchList<'a> {
 fn sort_key(line: &MatchLine<'_>) -> u64 {
     match line.current() {
         Some(e) => ((e.conj_id as u64) << 1) | u64::from(!e.negated),
-        None => u64::MAX,
+        None => EXHAUSTED,
     }
+}
+
+/// Whether a [`sort_key`] is for an entry on `conj_id`, negated or not:
+/// dropping the low (negation) bit leaves the id.
+#[inline]
+fn key_is_on(key: u64, conj_id: ConjunctionId) -> bool {
+    key >> 1 == conj_id as u64
+}
+
+#[inline]
+fn is_exhausted(key: u64) -> bool {
+    key == EXHAUSTED
 }
 
 impl<'a> MatchList<'a> {
@@ -173,7 +193,7 @@ impl<'a> MatchList<'a> {
     pub fn with_buffers(
         k: usize,
         v: Vec<MatchLine<'a>>,
-        mut order: Vec<(u64, usize)>,
+        mut order: Vec<Slot>,
     ) -> Self {
         // `k` Is is the number of matches needed to satisfy the assignment. The
         // match list will return a conjunction id if and only if it is present
@@ -229,7 +249,7 @@ impl<'a> MatchList<'a> {
     /// skip them.
     #[inline]
     fn drop_exhausted(&mut self) {
-        while self.order.last().is_some_and(|&(key, _)| key == u64::MAX) {
+        while self.order.last().is_some_and(|&(key, _)| is_exhausted(key)) {
             self.order.pop();
         }
     }
@@ -260,10 +280,10 @@ impl<'a> MatchList<'a> {
     #[inline]
     fn step_off(&mut self, conj_id: ConjunctionId) -> usize {
         // The keys say which lines are parked on `conj_id` without reading
-        // the lines.
+        // the lines, and those lines come first, so stop at the first other.
         let mut m = 0;
         for (key, l) in self.order.iter_mut() {
-            if *key >> 1 != conj_id as u64 {
+            if !key_is_on(*key, conj_id) {
                 break;
             }
             let line = &mut self.v[*l];
@@ -276,7 +296,7 @@ impl<'a> MatchList<'a> {
 
     /// Gives back the lines' and the order's buffers so the next bucket can
     /// reuse them.
-    pub fn into_buffers(self) -> (Vec<MatchLine<'a>>, Vec<(u64, usize)>) {
+    pub fn into_buffers(self) -> (Vec<MatchLine<'a>>, Vec<Slot>) {
         (self.v, self.order)
     }
 
@@ -303,43 +323,76 @@ impl IndexMut<usize> for MatchList<'_> {
 
 impl Iterator for MatchList<'_> {
     type Item = ConjunctionId;
-    /// The meat and potatoes. This is where we find the next matching
-    /// conjunction id, if any.
+    /// The meat and potatoes.
+    ///
+    /// Returns the next conjunction id in this bucket that matches, in
+    /// ascending id order, or `None` once no more can.
+    ///
+    /// A `conj_id` matches when it sits on at least `k` lines (one line per
+    /// assignment key, so `k` distinct keys hit it) and on no negated entry.
+    ///
+    /// # How it works
+    ///
+    /// `order` keeps the lines sorted by the entry under each cursor: by
+    /// `conj_id`, a negated entry first within an id, exhausted lines dropped.
+    /// So `line(0)` is the smallest id still in play and `line(j)` is the
+    /// `k`-th smallest. Fewer than `k` lines can be on anything smaller than
+    /// `line(j)`'s id, `conj_j`, so it is the next candidate. Each step is one
+    /// of:
+    ///
+    /// 1. **`line(0)` is behind `conj_j`:** ids below `conj_j` can't reach
+    ///    `k` lines, so skip lines `0..=j` forward to `conj_j`.
+    /// 2. **`line(0)` is on `conj_j` and negated:** `k` lines are on it, but
+    ///    one excludes it (`key ∉ {..}`), so step every line off it.
+    /// 3. **`line(0)` is on `conj_j` and positive:** lines `0..=j` all hold
+    ///    it and none is negated (a negation would sort first), so it
+    ///    matches. Step *every* line off it, including any beyond `j`, so it
+    ///    isn't yielded twice, then return it.
+    ///
+    /// After each step only a prefix of `order` has moved, and only forward,
+    /// so `resettle` restores the order without a full sort.
+    ///
+    /// With `k = 2` and lines `A = [1, 3, 5]`, `B = [3, ¬5]`, `C = [5]`:
+    ///
+    /// ```text
+    /// order          line(0)  line(j)  step
+    /// A1  B3  C5       1        3      1: skip A to 3
+    /// A3  B3  C5       3        3      3: match 3, step A and B off it
+    /// B¬5 A5  C5       ¬5       5      2: step all off 5
+    /// (all exhausted)                  line(j) is None: done
+    /// ```
+    ///
+    /// Yields `3`. `5` is on three lines but `B` excludes it.
+    ///
+    /// Cursors only advance, so each posting entry is passed at most once
+    /// over the whole iteration.
     fn next(&mut self) -> Option<Self::Item> {
-        // The lines are kept in order of the conj_id at each cursor...
-        // ... posting lists with a cursor at EOL are dropped from the end, so
-        // we can ignore them. As long as the k'th posting list has not
-        // reached EOL, we have a potential match...
+        // Lines are kept in order, so the candidate is the `k`-th smallest
+        // entry. Running out of lines before `j` ends the bucket.
         while let Some(conj_j) = self.line(self.j).map(|e| e.conj_id) {
             let PostingEntry {
                 conj_id: conj_0,
                 negated: negated_0,
             } = self.line(0)?;
-            // ... if the conj_id at the cursor of the first posting list
-            // matches conj_j, then we have k conjunctions with matching
-            // conj_id...
             if *conj_0 == conj_j {
-                // ... the sort puts the posting list with negative comparison
-                // result at the front of v, so if line 0 is negated, then
-                // conj_j does not match the assignment.
+                // Lines `0..=j` are all on `conj_j`: `k` keys hit it.
                 if *negated_0 {
-                    // conj_j is not a match, step each posting list that is
-                    // currently on an entry with conj_j to the next entry and
-                    // continue searching for a match.
+                    // Case 2: a negated entry sorts first, so one of the
+                    // keys excludes `conj_j`. Move every line past it.
                     let m = self.step_off(conj_j);
                     self.resettle(m);
                 } else {
-                    // conj_j is a match, advance every posting list parked on
-                    // conj_j (not just the first k, or the surplus would yield
-                    // conj_j again) and return conj_j.
+                    // Case 3: a match. Advance every line parked on
+                    // `conj_j`, not just the first `k`, or the surplus would
+                    // yield it again.
                     let m = self.step_off(conj_j);
                     self.resettle(m);
 
                     return Some(conj_j);
                 }
             } else {
-                // conj_j is not equal to conj_0, so we need to advance each
-                // posting list with conj_id < conj_j to conj_j.
+                // Case 1: fewer than `k` lines are on anything below
+                // `conj_j`, so bring lines `0..=j` up to it.
                 for i in 0..=self.j {
                     self.skip_to(i, conj_j);
                 }
@@ -360,6 +413,21 @@ mod tests {
     /// A line over `entries`, leaked so it outlives the test's `MatchList`.
     fn line(entries: PostingList) -> MatchLine<'static> {
         MatchLine::new(entries.leak())
+    }
+
+    /// The worked example in the docs on `MatchList::next`.
+    #[test]
+    fn next_doc_example() {
+        let e = PostingEntry::new;
+        let m = MatchList::new(
+            2,
+            vec![
+                line(vec![e(1, false), e(3, false), e(5, false)]),
+                line(vec![e(3, false), e(5, true)]),
+                line(vec![e(5, false)]),
+            ],
+        );
+        assert_eq!(m.collect::<Vec<_>>(), vec![3]);
     }
 
     #[test]
