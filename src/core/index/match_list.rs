@@ -59,8 +59,8 @@ impl<'a> Cursor<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchLine<'a> {
     first: Cursor<'a>,
-    // TODO(#24): allocated again for every size bucket a query scans.
     /// The key's other values' lists; empty, and unallocated, for one list.
+    /// Taken from, and given back to, a [`CursorPool`].
     rest: Vec<Cursor<'a>>,
     /// The smallest entry under any cursor, or `None` at EOL. Cached because
     /// sorting the lines reads it on every comparison.
@@ -80,11 +80,19 @@ impl<'a> MatchLine<'a> {
     ///
     /// Panics if `lists` is empty.
     pub fn merged(lists: &[&'a [PostingEntry]]) -> Self {
+        Self::merged_from(lists, &mut CursorPool::default())
+    }
+
+    /// Like [`merged`](Self::merged), with the extra cursors' buffer taken
+    /// from `pool` rather than allocated.
+    pub(super) fn merged_from(
+        lists: &[&'a [PostingEntry]],
+        pool: &mut CursorPool<'a>,
+    ) -> Self {
         let (first, rest) = lists.split_first().expect("at least one list");
-        Self::with_cursors(
-            Cursor::new(first),
-            rest.iter().map(|l| Cursor::new(l)).collect(),
-        )
+        let mut cursors = pool.take();
+        cursors.extend(rest.iter().map(|l| Cursor::new(l)));
+        Self::with_cursors(Cursor::new(first), cursors)
     }
 
     fn with_cursors(first: Cursor<'a>, rest: Vec<Cursor<'a>>) -> Self {
@@ -160,6 +168,46 @@ impl PartialOrd for MatchLine<'_> {
         Some(self.cmp(other))
     }
 }
+/// Spare cursor buffers for merged lines. A query builds its lines again for
+/// every size bucket; recycling the last bucket's buffers means each
+/// multi-valued key's cursors are allocated once per query, not per bucket.
+#[derive(Debug, Default)]
+pub(super) struct CursorPool<'a> {
+    spare: Vec<Vec<Cursor<'a>>>,
+    /// The most buffers a bucket can hand back: one per key.
+    keys: usize,
+}
+
+impl<'a> CursorPool<'a> {
+    /// Allocates nothing until a merged line hands a buffer back, so
+    /// single-valued queries never pay for it.
+    pub(super) fn for_keys(keys: usize) -> Self {
+        Self {
+            spare: Vec::new(),
+            keys,
+        }
+    }
+
+    /// Empties `lines`, keeping their cursor buffers for reuse.
+    pub(super) fn recycle(&mut self, lines: &mut Vec<MatchLine<'a>>) {
+        for line in lines.drain(..) {
+            let mut rest = line.rest;
+            if rest.capacity() > 0 {
+                rest.clear();
+                // Sized once, so recycling never grows it.
+                if self.spare.capacity() == 0 {
+                    self.spare.reserve(self.keys);
+                }
+                self.spare.push(rest);
+            }
+        }
+    }
+
+    fn take(&mut self) -> Vec<Cursor<'a>> {
+        self.spare.pop().unwrap_or_default()
+    }
+}
+
 /// Matchlist is the fundamental data structure for the conjunction algorithm.
 /// It is an iterator over conjunction ids that match a given assignment.
 ///

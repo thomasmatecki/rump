@@ -105,3 +105,53 @@ fn query_allocates_a_fixed_handful() {
     });
     assert!(n <= 4, "{n} allocations");
 }
+
+/// Conjunctions of every size in `sizes`, with terms `ki ∈ {1, 2}`. Each
+/// size gets one conjunction per rotation of `k0 … k5`, so every bucket has
+/// lists for all six keys and both values of each.
+fn two_valued_index(
+    sizes: impl IntoIterator<Item = usize>,
+) -> ConjunctionIndex {
+    let mut index = ConjunctionIndex::new();
+    for size in sizes {
+        for start in 0..6 {
+            index.insert(Conjunction::new(
+                (start..start + size)
+                    .map(|i| {
+                        Term::is_in(
+                            &key(i % 6),
+                            vec![Value::Integer(1), Value::Integer(2)],
+                        )
+                    })
+                    .collect(),
+            ));
+        }
+    }
+    index
+}
+
+/// `k0 … k5` at values 1 and 2, so every key gets a merged line.
+fn two_valued_assignment() -> Assignment {
+    (0..6)
+        .flat_map(|i| [1, 2].map(|v| KeyValue::new(&key(i), Value::Integer(v))))
+        .collect()
+}
+
+/// A merged line's cursor buffer is reused across buckets too (#24), so a
+/// multi-valued query costs no more allocations for more buckets. Two
+/// buckets against six: from the second bucket on, the spare-buffer pool
+/// itself is one allocation.
+#[test]
+fn multi_valued_query_allocations_do_not_grow_with_bucket_count() {
+    let assignment = two_valued_assignment();
+    let two = two_valued_index([5, 6]);
+    let six = two_valued_index(1..=6);
+
+    let mut matched = 0;
+    let few = allocations(|| matched = two.match_iter(&assignment).count());
+    assert_eq!(matched, 12);
+    let many = allocations(|| matched = six.match_iter(&assignment).count());
+    assert_eq!(matched, 36);
+
+    assert_eq!(few, many, "2 buckets: {few} allocations, 6 buckets: {many}");
+}

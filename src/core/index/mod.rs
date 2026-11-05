@@ -11,7 +11,7 @@ use foldhash::HashMap;
 
 use crate::core::assignment::{Assignment, KeyValue};
 use crate::core::term::{Conjunction, Term};
-use match_list::{MatchLine, MatchList};
+use match_list::{CursorPool, MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
 
 /// An inverted index for conjunctions. This is used to quickly find candidate
@@ -158,23 +158,30 @@ impl ConjunctionIndex {
         size: usize,
     ) -> MatchList<'_> {
         let groups = KeyGroups::new(self, assignment);
-        let lines =
-            self.match_lines(&groups, size, &mut Vec::new(), Vec::new());
+        let lines = self.match_lines(
+            &groups,
+            size,
+            &mut Vec::new(),
+            &mut CursorPool::default(),
+            Vec::new(),
+        );
         MatchList::new(size, lines)
     }
 
     /// The lines for bucket `size`: one per key of `groups` with a posting
     /// list there, plus `zero` in bucket 0. Fills `lines` after clearing it,
     /// so a caller scanning several buckets reuses one allocation; `lists` is
-    /// scratch, reused the same way.
+    /// scratch, reused the same way, and merged lines take their cursor
+    /// buffers from `pool`.
     fn match_lines<'a>(
         &'a self,
         groups: &KeyGroups<'a>,
         size: usize,
         lists: &mut Vec<&'a [PostingEntry]>,
+        pool: &mut CursorPool<'a>,
         mut lines: Vec<MatchLine<'a>>,
     ) -> Vec<MatchLine<'a>> {
-        lines.clear();
+        pool.recycle(&mut lines);
         // One match line per distinct key, not per (key, value): `k` counts
         // keys, so several values of one key must not satisfy it alone.
         for group in groups.iter() {
@@ -189,7 +196,7 @@ impl ConjunctionIndex {
             match lists.as_slice() {
                 [] => {}
                 [entries] => lines.push(MatchLine::new(entries)),
-                _ => lines.push(MatchLine::merged(lists)),
+                _ => lines.push(MatchLine::merged_from(lists, pool)),
             }
         }
         if size == 0 && !self.zero.is_empty() {
@@ -213,13 +220,15 @@ impl ConjunctionIndex {
         assignment: &'a Assignment,
     ) -> impl Iterator<Item = ConjunctionId> + 'a {
         let groups = KeyGroups::new(self, assignment);
+        let keys = groups.len();
         Matches {
             index: self,
-            max_size: groups.len().min(self.max_size),
+            max_size: keys.min(self.max_size),
             next_size: 0,
-            lines_capacity: groups.len() + 1,
+            lines_capacity: keys + 1,
             groups,
             lists: Vec::new(),
+            pool: CursorPool::for_keys(keys),
             current: MatchList::new(0, Vec::new()),
         }
     }
@@ -235,6 +244,7 @@ struct Matches<'a> {
     /// At most one line per key, plus `zero`.
     lines_capacity: usize,
     lists: Vec<&'a [PostingEntry]>,
+    pool: CursorPool<'a>,
     current: MatchList<'a>,
 }
 
@@ -256,8 +266,8 @@ impl Iterator for Matches<'_> {
                 MatchList::new(0, Vec::new()),
             );
             let (mut lines, mut order) = done.into_buffers();
-            // Clear first: `reserve` counts from the current length.
-            lines.clear();
+            // Empty first: `reserve` counts from the current length.
+            self.pool.recycle(&mut lines);
             order.clear();
             lines.reserve(self.lines_capacity);
             order.reserve(self.lines_capacity);
@@ -265,6 +275,7 @@ impl Iterator for Matches<'_> {
                 &self.groups,
                 size,
                 &mut self.lists,
+                &mut self.pool,
                 lines,
             );
             self.current = MatchList::with_buffers(size, lines, order);
