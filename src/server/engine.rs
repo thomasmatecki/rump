@@ -15,6 +15,10 @@ pub struct Engine {
     documents: Vec<Document>,
     /// Addressed by conjunction id; the document each conjunction maps to.
     owners: Vec<usize>,
+    /// Built once: `new()` compiles the lexer's regexes, which costs more
+    /// than parsing a command (#21).
+    commands: commands::grammar::CommandParser,
+    exprs: expr::grammar::ExprParser,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,11 +43,14 @@ impl Engine {
             index: ConjunctionIndex::new(),
             documents: Vec::new(),
             owners: Vec::new(),
+            commands: commands::grammar::CommandParser::new(),
+            exprs: expr::grammar::ExprParser::new(),
         }
     }
 
     pub fn execute(&mut self, text: &str) -> Result<Response, Error> {
-        let command = commands::grammar::CommandParser::new()
+        let command = self
+            .commands
             .parse(text)
             .map_err(|e| Error::Command(e.to_string()))?;
         match command {
@@ -60,7 +67,8 @@ impl Engine {
         expr: &str,
         document: Document,
     ) -> Result<Response, Error> {
-        let parsed = expr::grammar::ExprParser::new()
+        let parsed = self
+            .exprs
             .parse(expr)
             .map_err(|e| Error::Expr(e.to_string()))?;
         let dnf = DisjunctiveNormalForm::try_from(parsed)
