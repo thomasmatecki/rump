@@ -37,6 +37,7 @@ impl<'a> Cursor<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchLine<'a> {
     first: Cursor<'a>,
+    // TODO(#24): allocated again for every size bucket a query scans.
     /// The key's other values' lists; empty, and unallocated, for one list.
     rest: Vec<Cursor<'a>>,
     /// The smallest entry under any cursor, or `None` at EOL. Cached because
