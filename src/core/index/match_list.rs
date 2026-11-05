@@ -23,6 +23,28 @@ impl<'a> Cursor<'a> {
         self.postings.get(self.pos)
     }
 
+    /// Moves to the first entry with an id of at least `conj_id`.
+    #[inline]
+    fn seek(&mut self, conj_id: ConjunctionId) {
+        // A few steps first: lines usually move together, so most skips are
+        // short, and galloping from the start measured 14-52% slower. Then
+        // gallop, and binary search the last span.
+        let behind = |e: &PostingEntry| e.conj_id() < conj_id;
+        for _ in 0..4 {
+            if !self.current().is_some_and(behind) {
+                return;
+            }
+            self.pos += 1;
+        }
+        let rest = &self.postings[self.pos..];
+        let mut hi = 1;
+        while hi < rest.len() && behind(&rest[hi]) {
+            hi *= 2;
+        }
+        let hi = hi.min(rest.len());
+        self.pos += hi / 2 + rest[hi / 2..hi].partition_point(behind);
+    }
+
     #[inline]
     fn step_past(&mut self, conj_id: ConjunctionId) {
         while self.current().is_some_and(|e| e.conj_id() == conj_id) {
@@ -94,6 +116,17 @@ impl<'a> MatchLine<'a> {
     #[inline]
     fn current(&self) -> Option<&PostingEntry> {
         self.head.as_ref()
+    }
+
+    /// Moves every list to its first entry with an id of at least `conj_id`.
+    #[inline]
+    fn skip_to(&mut self, conj_id: ConjunctionId) {
+        if self.head.is_some_and(|e| e.conj_id() < conj_id) {
+            for cursor in self.cursors_mut() {
+                cursor.seek(conj_id);
+            }
+            self.head = self.min_entry();
+        }
     }
 
     /// Moves every list past the current `conj_id`, so it is seen once.
@@ -271,19 +304,10 @@ impl<'a> MatchList<'a> {
     /// `conj_id >= conj_id`
     #[inline(always)]
     fn skip_to(&mut self, i: usize, conj_id: ConjunctionId) {
-        // TODO(#6): a galloping search here measured 14-52% *slower* on
-        // `benches/index.rs`: lines advance together, so nearly every skip
-        // moves 0-1 entries. Revisit only with data where skips are long.
         let slot = &mut self.order[i];
         let line = &mut self.v[slot.line];
 
-        while let Some(entry) = line.current() {
-            if entry.conj_id() < conj_id {
-                line.advance();
-            } else {
-                break;
-            }
-        }
+        line.skip_to(conj_id);
         slot.key = SortKey::of(line);
     }
 
@@ -423,6 +447,34 @@ mod tests {
     /// A line over `entries`, leaked so it outlives the test's `MatchList`.
     fn line(entries: PostingList) -> MatchLine<'static> {
         MatchLine::new(entries.leak())
+    }
+
+    /// Past the linear steps, `seek` gallops: check it lands where a linear
+    /// scan would, for every target and starting point, on a list long
+    /// enough to gallop through.
+    #[test]
+    fn cursor_seek_matches_linear_scan() {
+        let postings: PostingList = (0..300)
+            .map(|i| PostingEntry::new(i * 3, i % 5 == 0))
+            .collect();
+        for start in [0, 1, 7, 100] {
+            for target in 0..=905 {
+                let mut cursor = Cursor {
+                    pos: start,
+                    postings: &postings,
+                };
+                cursor.seek(target);
+                let linear = start
+                    + postings[start..]
+                        .iter()
+                        .take_while(|e| e.conj_id() < target)
+                        .count();
+                assert_eq!(
+                    cursor.pos, linear,
+                    "start {start}, target {target}"
+                );
+            }
+        }
     }
 
     /// The worked example in the docs on `MatchList::next`.
