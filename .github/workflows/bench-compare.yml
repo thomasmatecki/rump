@@ -2,6 +2,10 @@ name: Bench compare
 # Runs base, head, then base again on one runner, so the change is measured
 # against the same machine and the repeat shows its noise. Shared CI runners
 # differ by 10-25% between jobs, which swamps most changes.
+#
+# Each benchmark group runs as its own matrix job, in parallel. A job never
+# splits base and head across runners: every comparison, and its noise
+# column, comes from one machine. The `summary` job merges the groups' rows.
 on:
   workflow_dispatch:
     inputs:
@@ -13,21 +17,25 @@ on:
         description: Commit, branch or tag to measure
         required: true
         default: main
-      filter:
-        description: Criterion benchmark filter
-        required: false
-        default: match_iter
+      groups:
+        description: JSON list of criterion filters, one job each
+        required: true
+        default: '["match_iter/hot/", "match_iter/mixed/", "match_iter/skewed/"]'
 
 permissions:
   contents: read
 
 jobs:
   compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        filter: ${{ fromJSON(inputs.groups) }}
     runs-on: ubuntu-latest
     env:
       BASE: ${{ inputs.base }}
       HEAD: ${{ inputs.head }}
-      FILTER: ${{ inputs.filter }}
+      FILTER: ${{ matrix.filter }}
       # One target dir, so all three runs write baselines to one criterion/.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target-shared
     steps:
@@ -59,18 +67,48 @@ jobs:
 
       - name: Summarize
         run: |
-          python3 - <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 - <<'EOF'
           import json, os, pathlib
           root = pathlib.Path(os.environ["CARGO_TARGET_DIR"], "criterion")
           mean = lambda d, b: json.loads((d / b / "estimates.json").read_text())["mean"]["point_estimate"]
-          print(f"Base `{os.environ['BASE']}`, head `{os.environ['HEAD']}`, filter `{os.environ['FILTER']}`.\n")
-          print("| Benchmark | Base | Head | Change | Noise (base vs base) |")
-          print("|---|---:|---:|---:|---:|")
+          rows = []
           for d in sorted(p.parent.parent for p in root.glob("**/A1/estimates.json")):
               if not (d / "B").is_dir() or not (d / "A2").is_dir():
                   continue
               a1, b, a2 = mean(d, "A1"), mean(d, "B"), mean(d, "A2")
               a = (a1 + a2) / 2
               name = d.relative_to(root).as_posix()
-              print(f"| {name} | {a / 1e3:,.1f} µs | {b / 1e3:,.1f} µs | {100 * (b / a - 1):+.1f}% | {100 * abs(a2 / a1 - 1):.1f}% |")
+              rows.append(f"| {name} | {a / 1e3:,.1f} µs | {b / 1e3:,.1f} µs | {100 * (b / a - 1):+.1f}% | {100 * abs(a2 / a1 - 1):.1f}% |")
+          pathlib.Path("rows.md").write_text("".join(r + "\n" for r in rows))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"Filter `{os.environ['FILTER']}`.\n\n")
+              summary.write("| Benchmark | Base | Head | Change | Noise (base vs base) |\n|---|---:|---:|---:|---:|\n")
+              summary.writelines(r + "\n" for r in rows)
           EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rows-${{ strategy.job-index }}
+          path: rows.md
+
+  summary:
+    needs: compare
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ inputs.base }}
+      HEAD: ${{ inputs.head }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rows-*
+          path: rows
+      - name: Merge groups
+        run: |
+          {
+            echo "Base \`$BASE\`, head \`$HEAD\`. Each group ran on its own runner; compare within a row, not across groups."
+            echo
+            echo "| Benchmark | Base | Head | Change | Noise (base vs base) |"
+            echo "|---|---:|---:|---:|---:|"
+            cat rows/*/rows.md | sort -V
+          } | tee -a "$GITHUB_STEP_SUMMARY"
