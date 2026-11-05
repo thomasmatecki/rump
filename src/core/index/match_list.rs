@@ -25,7 +25,7 @@ impl<'a> Cursor<'a> {
 
     #[inline]
     fn step_past(&mut self, conj_id: ConjunctionId) {
-        while self.current().is_some_and(|e| e.conj_id == conj_id) {
+        while self.current().is_some_and(|e| e.conj_id() == conj_id) {
             self.pos += 1;
         }
     }
@@ -86,7 +86,7 @@ impl<'a> MatchLine<'a> {
             .chain(&self.rest)
             .filter_map(Cursor::current)
             .min()
-            .cloned()
+            .copied()
     }
 
     /// Returns the current entry at the cursor, or None if we've reached the
@@ -99,7 +99,7 @@ impl<'a> MatchLine<'a> {
     /// Moves every list past the current `conj_id`, so it is seen once.
     #[inline]
     fn advance(&mut self) -> Option<&PostingEntry> {
-        if let Some(conj_id) = self.head.as_ref().map(|e| e.conj_id) {
+        if let Some(conj_id) = self.head.map(PostingEntry::conj_id) {
             for cursor in self.cursors_mut() {
                 cursor.step_past(conj_id);
             }
@@ -150,30 +150,27 @@ pub struct MatchList<'a> {
     order: Vec<Slot>,
 }
 
-/// A line's current entry packed so that integer order is line order: by
-/// `conj_id`, negated before positive, exhausted lines last.
+/// A line's current entry, or [`PostingEntry::END`] once it is exhausted.
+/// Entries order as the lines do (by `conj_id`, negated before positive), and
+/// `END` after all of them, so sorting keys sorts lines. An entry is a single
+/// `u32`, so each compare is one integer compare.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(transparent)]
-pub(super) struct SortKey(u64);
+pub(super) struct SortKey(PostingEntry);
 
 impl SortKey {
-    /// Sorts after every entry.
-    const EXHAUSTED: Self = Self(u64::MAX);
+    const EXHAUSTED: Self = Self(PostingEntry::END);
 
     #[inline]
     fn of(line: &MatchLine<'_>) -> Self {
-        match line.current() {
-            // The id in the high bits; the low bit is 0 for negated, so a
-            // negation sorts first within its id.
-            Some(e) => Self(((e.conj_id as u64) << 1) | u64::from(!e.negated)),
-            None => Self::EXHAUSTED,
-        }
+        line.current().map_or(Self::EXHAUSTED, |&e| Self(e))
     }
 
-    /// Whether the entry is on `conj_id`, negated or not.
+    /// Whether the entry is on `conj_id`, negated or not. `END` is on no
+    /// real id.
     #[inline]
     fn is_on(self, conj_id: ConjunctionId) -> bool {
-        self.0 >> 1 == conj_id as u64
+        self.0.conj_id() == conj_id
     }
 
     #[inline]
@@ -281,7 +278,7 @@ impl<'a> MatchList<'a> {
         let line = &mut self.v[slot.line];
 
         while let Some(entry) = line.current() {
-            if entry.conj_id < conj_id {
+            if entry.conj_id() < conj_id {
                 line.advance();
             } else {
                 break;
@@ -385,14 +382,11 @@ impl Iterator for MatchList<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         // Lines are kept in order, so the candidate is the `k`-th smallest
         // entry. Running out of lines before `j` ends the bucket.
-        while let Some(conj_j) = self.line(self.j).map(|e| e.conj_id) {
-            let PostingEntry {
-                conj_id: conj_0,
-                negated: negated_0,
-            } = self.line(0)?;
-            if *conj_0 == conj_j {
+        while let Some(conj_j) = self.line(self.j).map(|e| e.conj_id()) {
+            let first = *self.line(0)?;
+            if first.conj_id() == conj_j {
                 // Lines `0..=j` are all on `conj_j`: `k` keys hit it.
-                if *negated_0 {
+                if first.is_negated() {
                     // Case 2: a negated entry sorts first, so one of the
                     // keys excludes `conj_j`. Move every line past it.
                     let m = self.step_off(conj_j);

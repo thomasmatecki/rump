@@ -87,6 +87,9 @@ impl ConjunctionIndex {
     ///
     /// Takes `&mut self`, so it can't run while a query result borrows the
     /// index: drop the result first.
+    ///
+    /// Panics once ids pass [`PostingEntry::MAX_CONJ_ID`] (about 2.1 billion
+    /// conjunctions), the most a packed entry can hold.
     pub fn insert(&mut self, conjunction: Conjunction) -> ConjunctionId {
         let id = self.conjunctions.len();
         let stored = if let Some(simplified) =
