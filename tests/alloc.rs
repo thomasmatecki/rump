@@ -7,6 +7,7 @@ use std::cell::Cell;
 use rump::core::assignment::{Assignment, KeyValue, Value};
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
+use rump::server::engine::{Engine, Response};
 
 /// Counts allocations per thread, so tests running in parallel don't see
 /// each other's.
@@ -159,4 +160,38 @@ fn multi_valued_query_allocations_do_not_grow_with_bucket_count() {
     assert_eq!(matched, 36);
 
     assert_eq!(few, many, "2 buckets: {few} allocations, 6 buckets: {many}");
+}
+
+/// An engine holding `n` documents, all matched by `MATCH {a=1}`.
+fn engine_matching_all(n: usize) -> Engine {
+    let mut engine = Engine::new();
+    for i in 0..n {
+        let insert =
+            format!("INSERT a IN {{1}} MATCHING {{id={i} name='doc{i}'}}");
+        engine.execute(&insert).expect("valid INSERT");
+    }
+    engine
+}
+
+/// Without a projection, a `MATCH` borrows the documents it returns (#26):
+/// 1000 matches cost only a few more allocations than 10, for the vectors
+/// that grow by doubling, not one or more per document.
+#[test]
+fn engine_match_does_not_allocate_per_document() {
+    let mut few_docs = engine_matching_all(10);
+    let mut many_docs = engine_matching_all(1000);
+
+    let run = |engine: &mut Engine, expected: usize| {
+        allocations(|| match engine.execute("MATCH {a=1}") {
+            Ok(Response::Documents(docs)) => assert_eq!(docs.len(), expected),
+            other => panic!("expected documents, got {other:?}"),
+        })
+    };
+    let few = run(&mut few_docs, 10);
+    let many = run(&mut many_docs, 1000);
+
+    assert!(
+        many - few < 16,
+        "10 matches: {few} allocations, 1000 matches: {many}"
+    );
 }

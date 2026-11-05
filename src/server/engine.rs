@@ -1,5 +1,6 @@
 //! Executes parsed commands against one in-memory index.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::core::assignment::{Assignment, Value};
@@ -15,18 +16,21 @@ pub struct Engine {
     documents: Vec<Document>,
     /// Addressed by conjunction id; the document each conjunction maps to.
     owners: Vec<usize>,
-    /// Built once: `new()` compiles the lexer's regexes, which costs more
-    /// than parsing a command (#21).
+    /// Built once rather than per command (#21).
     commands: commands::grammar::CommandParser,
     exprs: expr::grammar::ExprParser,
 }
 
+/// Borrows the engine, so drop it before the next
+/// [`execute`](Engine::execute).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Response {
+pub enum Response<'e> {
     /// How many conjunctions the expression expanded to.
     Inserted(usize),
-    /// In insertion order, each document at most once.
-    Documents(Vec<Document>),
+    /// In insertion order, each document at most once. Borrowed from the
+    /// engine unless a projection built it, so a `MATCH` copies no
+    /// documents.
+    Documents(Vec<Cow<'e, Document>>),
 }
 
 /// Parse errors carry the parser's tokens, which borrow the input, so they
@@ -48,7 +52,7 @@ impl Engine {
         }
     }
 
-    pub fn execute(&mut self, text: &str) -> Result<Response, Error> {
+    pub fn execute(&mut self, text: &str) -> Result<Response<'_>, Error> {
         let command = self
             .commands
             .parse_str(text)
@@ -66,7 +70,7 @@ impl Engine {
         &mut self,
         expr: &str,
         document: Document,
-    ) -> Result<Response, Error> {
+    ) -> Result<Response<'static>, Error> {
         let parsed = self
             .exprs
             .parse_str(expr)
@@ -89,7 +93,7 @@ impl Engine {
         &self,
         assignment: &Assignment,
         projection: Option<&[Projection]>,
-    ) -> Response {
+    ) -> Response<'_> {
         let mut doc_ids: Vec<_> = self
             .index
             .match_iter(assignment)
@@ -102,8 +106,8 @@ impl Engine {
             .into_iter()
             .map(|id| &self.documents[id])
             .map(|doc| match projection {
-                None => doc.clone(),
-                Some(fields) => project(doc, assignment, fields),
+                None => Cow::Borrowed(doc),
+                Some(fields) => Cow::Owned(project(doc, assignment, fields)),
             })
             .collect();
         Response::Documents(documents)
@@ -147,7 +151,7 @@ fn project(
 }
 
 /// The README's output format.
-impl fmt::Display for Response {
+impl fmt::Display for Response<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Response::Inserted(n) => write!(f, "<<inserted {n} conjunction(s)"),
