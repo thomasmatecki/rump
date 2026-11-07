@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794023357872,
+  "lastUpdate": 1794024971720,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Benchmark": [
@@ -1034,6 +1034,114 @@ window.BENCHMARK_DATA = {
             "value": 98.33,
             "unit": "% of baseline",
             "extra": "head 32.7 µs, baseline 33.2 µs, noise 1.8%, AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "6f0fc45e197856ee489e76a97b528c665fc862e4",
+          "message": "[readability] Name the borrowed assignment: Assignment<'a> = [KeyValueRef<'a>]\n\nEngine::match_ took &[KeyValueRef] while Assignment named an owned\nVec<KeyValue> that only benches and tests still used. Assignment now\nnames what a MATCH actually carries, the borrowed slice, and match_\ntakes &Assignment. The benches and tests build Vec<KeyValue> directly;\nmatch_iter still takes either.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-07T04:07:49Z",
+          "tree_id": "9a5ab4ca7a63d2be0842b0da7e260ba488ad5029",
+          "url": "https://github.com/thomasmatecki/rump/commit/6f0fc45e197856ee489e76a97b528c665fc862e4"
+        },
+        "date": 1794024971179,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 71.15,
+            "unit": "% of baseline",
+            "extra": "head 3,975.4 µs, baseline 5,587.2 µs, noise 0.4%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 66.17,
+            "unit": "% of baseline",
+            "extra": "head 3,810.4 µs, baseline 5,758.1 µs, noise 2.7%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 36.64,
+            "unit": "% of baseline",
+            "extra": "head 447.7 µs, baseline 1,222.0 µs, noise 0.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 32.52,
+            "unit": "% of baseline",
+            "extra": "head 3,889.0 µs, baseline 11,958.6 µs, noise 2.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 31.92,
+            "unit": "% of baseline",
+            "extra": "head 41,090.9 µs, baseline 128,737.7 µs, noise 4.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 103.54,
+            "unit": "% of baseline",
+            "extra": "head 9.4 µs, baseline 9.1 µs, noise 3.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 96.44,
+            "unit": "% of baseline",
+            "extra": "head 79.6 µs, baseline 82.5 µs, noise 21.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 102.23,
+            "unit": "% of baseline",
+            "extra": "head 1,355.3 µs, baseline 1,325.7 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 98.83,
+            "unit": "% of baseline",
+            "extra": "head 343.7 µs, baseline 347.8 µs, noise 1.8%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 99.35,
+            "unit": "% of baseline",
+            "extra": "head 3,337.9 µs, baseline 3,359.8 µs, noise 0.4%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 99.37,
+            "unit": "% of baseline",
+            "extra": "head 29,405.6 µs, baseline 29,591.8 µs, noise 0.2%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 97.49,
+            "unit": "% of baseline",
+            "extra": "head 0.6 µs, baseline 0.6 µs, noise 2.6%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 100.54,
+            "unit": "% of baseline",
+            "extra": "head 3.3 µs, baseline 3.3 µs, noise 0.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 99.88,
+            "unit": "% of baseline",
+            "extra": "head 32.8 µs, baseline 32.8 µs, noise 0.7%, AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
