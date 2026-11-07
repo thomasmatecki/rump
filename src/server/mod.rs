@@ -9,7 +9,7 @@ use std::io::{self, IsTerminal};
 
 use clap::Parser;
 
-use crate::server::engine::Engine;
+use crate::server::engine::DnfEngine;
 
 /// RUMP is a boolean expression database: a queryable map from boolean
 /// expressions to documents.
@@ -23,7 +23,7 @@ pub struct Args {
 
 /// One engine for the life of the process, whichever mode serves it.
 pub fn run(args: Args) -> io::Result<()> {
-    let mut engine = Engine::new();
+    let mut engine = DnfEngine::new();
 
     if args.console && io::stdin().is_terminal() {
         console::run_interactive(&mut engine)

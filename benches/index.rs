@@ -9,7 +9,8 @@
 //!   catch up to a short one.
 //!
 //! `engine` runs the same workload as command text, parsed and then run by
-//! `Engine::execute`, so parsing and normalization are measured too.
+//! `DnfEngine`'s `Engine::execute`, so parsing and normalization are
+//! measured too.
 //!
 //! Run with `cargo bench`. To compare two versions, build both in the same
 //! tree with `--save-baseline <name>`, and run the first one again at the end:
@@ -26,7 +27,7 @@ use rump::core::assignment::{Assignment, KeyValue, Value};
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
-use rump::server::engine::{Engine, Response};
+use rump::server::engine::{DnfEngine, Engine, Response};
 
 const KEYS: usize = 20;
 const VALUES: usize = 100;
@@ -249,7 +250,7 @@ fn match_text(a: &Assignment) -> String {
 
 /// Parses `text` and runs it, as the console does.
 fn execute<'e>(
-    engine: &'e mut Engine,
+    engine: &'e mut dyn Engine,
     parser: &CommandParser,
     text: &str,
 ) -> Response<'e> {
@@ -269,7 +270,7 @@ fn engine(c: &mut Criterion) {
     let matches: Vec<String> = assignments().iter().map(match_text).collect();
 
     let parser = CommandParser::new();
-    let mut engine = Engine::new();
+    let mut engine = DnfEngine::new();
     for text in &inserts {
         execute(&mut engine, &parser, text);
     }
@@ -289,7 +290,7 @@ fn engine(c: &mut Criterion) {
     group.throughput(Throughput::Elements(inserts.len() as u64));
     group.bench_function(BenchmarkId::new("insert", inserts.len()), |b| {
         b.iter_batched(
-            Engine::new,
+            DnfEngine::new,
             |mut engine| {
                 for text in inserts {
                     execute(&mut engine, &parser, text);

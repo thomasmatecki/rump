@@ -1,11 +1,11 @@
 //! Drives the server console as a user would, with the README's commands.
 
 use rump::server::console;
-use rump::server::engine::Engine;
+use rump::server::engine::DnfEngine;
 
 fn session(input: &str) -> String {
     let mut output = Vec::new();
-    console::run(&mut Engine::new(), input.as_bytes(), &mut output)
+    console::run(&mut DnfEngine::new(), input.as_bytes(), &mut output)
         .expect("console runs");
     String::from_utf8(output).expect("output is UTF-8")
 }

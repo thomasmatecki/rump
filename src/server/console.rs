@@ -32,7 +32,7 @@ const KEYWORDS: [&str; 7] =
 /// prints its error and the prompt continues. The engine is the caller's, so
 /// what was inserted outlives the session.
 pub fn run(
-    engine: &mut Engine,
+    engine: &mut dyn Engine,
     input: impl BufRead,
     mut output: impl Write,
 ) -> io::Result<()> {
@@ -51,7 +51,7 @@ pub fn run(
 
 /// Like [`run`], on the terminal through a line editor, against the
 /// caller's `engine`. Ctrl-C, or Ctrl-D on an empty line, exits.
-pub fn run_interactive(engine: &mut Engine) -> io::Result<()> {
+pub fn run_interactive(engine: &mut dyn Engine) -> io::Result<()> {
     let config = Config::builder()
         .auto_add_history(true)
         .history_ignore_space(true)
@@ -90,7 +90,7 @@ pub fn run_interactive(engine: &mut Engine) -> io::Result<()> {
 /// Parses `line` and runs it, printing the response or the error. Blank
 /// lines and `#` comments are skipped.
 fn execute(
-    engine: &mut Engine,
+    engine: &mut dyn Engine,
     parser: &CommandParser,
     line: &str,
     output: &mut impl Write,

@@ -1,28 +1,70 @@
-//! Executes parsed commands against one in-memory index.
+//! Executes parsed commands against an in-memory index. [`Engine`] is what
+//! an index implementation provides; [`Engine::execute`] runs commands the
+//! same way for all of them.
+//!
+//! - [`DnfEngine`]: normalizes each expression to DNF and indexes its
+//!   conjunctions.
+
+mod dnf;
 
 use std::fmt;
 
 use crate::core::assignment::KeyValueRef;
 use crate::core::commands::ast::Command;
 use crate::core::document::{Document, write_documents, write_inserted};
-use crate::core::expr::{self, normalize::DisjunctiveNormalForm};
-use crate::core::index::ConjunctionIndex;
+use crate::core::expr::ast::BooleanExpr;
+use crate::core::expr::grammar::ExprParser;
 use crate::core::wire;
 
-/// One `INSERT` stores one document but may add several conjunctions, all
-/// pointing back at it.
-pub struct Engine {
-    index: ConjunctionIndex,
-    documents: Vec<Document>,
-    /// Addressed by conjunction id; the document each conjunction maps to.
-    owners: Vec<usize>,
-    /// Built once rather than per `INSERT` (#21).
-    exprs: expr::grammar::ExprParser,
+pub use dnf::DnfEngine;
+
+/// Stores documents under boolean expressions and finds the ones an
+/// assignment satisfies. Implement [`insert`](Self::insert) and
+/// [`match_`](Self::match_); [`execute`](Self::execute) turns a parsed
+/// command into calls to them, so command handling doesn't depend on the
+/// engine.
+pub trait Engine {
+    /// Stores `document` under `expr`. Returns how many entries the
+    /// expression added to the index, which is engine-defined: for
+    /// [`DnfEngine`], its conjunctions. Fails if the engine can't index
+    /// `expr`.
+    fn insert(
+        &mut self,
+        expr: BooleanExpr,
+        document: Document,
+    ) -> Result<usize, InvalidExpression>;
+
+    /// Every stored document whose expression `assignment` satisfies, in
+    /// insertion order, each at most once. A key may repeat in
+    /// `assignment`: that is a multi-valued attribute.
+    fn match_(&self, assignment: &[KeyValueRef]) -> Vec<&Document>;
+
+    /// Runs a command the caller has parsed. An `INSERT`'s expression is
+    /// parsed here, so every engine gets the same [`BooleanExpr`]. Fails
+    /// only on an `INSERT` whose expression doesn't parse, or that the
+    /// engine rejects.
+    fn execute(
+        &mut self,
+        command: Command,
+    ) -> Result<Response<'_>, InvalidExpression> {
+        match command {
+            Command::Insert { expr, document } => {
+                let expr = ExprParser::new()
+                    .parse_str(expr)
+                    .map_err(|e| InvalidExpression(e.to_string()))?;
+                Ok(Response::Inserted(self.insert(expr, document)?))
+            }
+            Command::Match { assignment } => {
+                Ok(Response::Documents(self.match_(&assignment)))
+            }
+        }
+    }
 }
 
-/// Why an `INSERT`'s expression was rejected: it didn't parse, or it
-/// expands to too many conjunctions. Rendered to text, because parse errors
-/// carry tokens that borrow the command.
+/// Why an `INSERT`'s expression was rejected: it didn't parse, or the engine
+/// can't index it (for [`DnfEngine`], it expands to too many conjunctions).
+/// Rendered to text, because parse errors carry tokens that borrow the
+/// command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidExpression(pub String);
 
@@ -30,77 +72,12 @@ pub struct InvalidExpression(pub String);
 /// [`execute`](Engine::execute).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Response<'e> {
-    /// How many conjunctions the expression expanded to.
+    /// How many entries the expression added to the index; see
+    /// [`Engine::insert`].
     Inserted(usize),
     /// In insertion order, each document at most once. Borrowed from the
     /// engine, so a `MATCH` copies no documents.
     Documents(Vec<&'e Document>),
-}
-
-impl Engine {
-    pub fn new() -> Self {
-        Self {
-            index: ConjunctionIndex::new(),
-            documents: Vec::new(),
-            owners: Vec::new(),
-            exprs: expr::grammar::ExprParser::new(),
-        }
-    }
-
-    /// Runs a command the caller has parsed. Fails only on an `INSERT`
-    /// whose expression doesn't parse or normalize.
-    pub fn execute(
-        &mut self,
-        command: Command,
-    ) -> Result<Response<'_>, InvalidExpression> {
-        match command {
-            Command::Insert { expr, document } => self.insert(expr, document),
-            Command::Match { assignment } => Ok(self.match_(&assignment)),
-        }
-    }
-
-    fn insert(
-        &mut self,
-        expr: &str,
-        document: Document,
-    ) -> Result<Response<'static>, InvalidExpression> {
-        let parsed = self
-            .exprs
-            .parse_str(expr)
-            .map_err(|e| InvalidExpression(e.to_string()))?;
-        let dnf = DisjunctiveNormalForm::try_from(parsed)
-            .map_err(|e| InvalidExpression(e.to_string()))?;
-
-        let doc_id = self.documents.len();
-        self.documents.push(document);
-        let count = dnf.len();
-        for conjunction in dnf {
-            let conj_id = self.index.insert(conjunction);
-            debug_assert_eq!(conj_id, self.owners.len());
-            self.owners.push(doc_id);
-        }
-        Ok(Response::Inserted(count))
-    }
-
-    fn match_(&self, assignment: &[KeyValueRef]) -> Response<'_> {
-        let mut doc_ids: Vec<_> = self
-            .index
-            .match_iter(assignment)
-            .map(|conj_id| self.owners[conj_id])
-            .collect();
-        doc_ids.sort_unstable();
-        doc_ids.dedup();
-
-        let documents =
-            doc_ids.into_iter().map(|id| &self.documents[id]).collect();
-        Response::Documents(documents)
-    }
-}
-
-impl Default for Engine {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// The README's output format.
@@ -151,7 +128,7 @@ mod tests {
     #[test]
     fn wire_response_prints_like_the_console() {
         let parser = CommandParser::new();
-        let mut engine = Engine::new();
+        let mut engine = DnfEngine::new();
         let mut run = |text: &str| {
             let command = parser.parse_str(text).expect("parses");
             let (printed, sent): (String, wire::Response) =

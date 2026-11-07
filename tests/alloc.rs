@@ -8,7 +8,7 @@ use rump::core::assignment::{Assignment, KeyValue, Value};
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
-use rump::server::engine::{Engine, InvalidExpression, Response};
+use rump::server::engine::{DnfEngine, Engine, InvalidExpression, Response};
 
 /// Counts allocations per thread, so tests running in parallel don't see
 /// each other's.
@@ -166,7 +166,7 @@ fn multi_valued_query_allocations_do_not_grow_with_bucket_count() {
 /// Parses `text` and runs it, as the console does. Parsing is part of what
 /// the engine tests below count.
 fn execute<'e>(
-    engine: &'e mut Engine,
+    engine: &'e mut dyn Engine,
     text: &str,
 ) -> Result<Response<'e>, InvalidExpression> {
     let command = CommandParser::new().parse_str(text).expect("valid command");
@@ -174,8 +174,8 @@ fn execute<'e>(
 }
 
 /// An engine holding `n` documents, all matched by `MATCH {a=1}`.
-fn engine_matching_all(n: usize) -> Engine {
-    let mut engine = Engine::new();
+fn engine_matching_all(n: usize) -> DnfEngine {
+    let mut engine = DnfEngine::new();
     for i in 0..n {
         let insert =
             format!("INSERT a IN {{1}} MATCHING {{id={i} name='doc{i}'}}");
@@ -192,7 +192,7 @@ fn engine_match_does_not_allocate_per_document() {
     let mut few_docs = engine_matching_all(10);
     let mut many_docs = engine_matching_all(1000);
 
-    let run = |engine: &mut Engine, expected: usize| {
+    let run = |engine: &mut DnfEngine, expected: usize| {
         allocations(|| match execute(engine, "MATCH {a=1}") {
             Ok(Response::Documents(docs)) => assert_eq!(docs.len(), expected),
             other => panic!("expected documents, got {other:?}"),
