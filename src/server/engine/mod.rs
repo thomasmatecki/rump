@@ -9,7 +9,7 @@ mod dnf;
 
 use std::fmt;
 
-use crate::core::assignment::KeyValueRef;
+use crate::core::assignment::Assignment;
 use crate::core::commands::ast::Command;
 use crate::core::document::{Document, write_documents, write_inserted};
 use crate::core::expr::ast::BooleanExpr;
@@ -37,7 +37,7 @@ pub trait Engine {
     /// Every stored document whose expression `assignment` satisfies, in
     /// insertion order, each at most once. A key may repeat in
     /// `assignment`: that is a multi-valued attribute.
-    fn match_(&self, assignment: &[KeyValueRef]) -> Vec<&Document>;
+    fn match_(&self, assignment: &Assignment<'_>) -> Vec<&Document>;
 
     /// Runs a command the caller has parsed. An `INSERT`'s expression is
     /// parsed here, so every engine gets the same [`BooleanExpr`]. Fails

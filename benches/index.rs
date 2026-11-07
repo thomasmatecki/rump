@@ -23,7 +23,7 @@ use criterion::{
     BatchSize, BenchmarkId, Criterion, Throughput, criterion_group,
     criterion_main,
 };
-use rump::core::assignment::{Assignment, KeyValue, Value};
+use rump::core::assignment::{KeyValue, Value};
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
@@ -107,7 +107,7 @@ fn conjunctions(n: usize) -> Vec<Conjunction> {
 }
 
 /// 8 keys each, two of them with 2–3 values.
-fn assignments() -> Vec<Assignment> {
+fn assignments() -> Vec<Vec<KeyValue>> {
     let mut rng = Rng(0x5eed_0002);
     (0..ASSIGNMENTS)
         .map(|_| {
@@ -127,7 +127,7 @@ fn assignments() -> Vec<Assignment> {
 }
 
 /// Every key at its most common values, so every line is a long list.
-fn hot_assignment() -> Assignment {
+fn hot_assignment() -> Vec<KeyValue> {
     (0..8)
         .flat_map(|k| {
             let key = format!("k{k}");
@@ -139,7 +139,7 @@ fn hot_assignment() -> Assignment {
 /// One key at its most common value, one at its rarest. In bucket 2 the
 /// long list keeps skipping ahead to the short one, which is where seeking
 /// beats stepping.
-fn skewed_assignment() -> Assignment {
+fn skewed_assignment() -> Vec<KeyValue> {
     vec![
         KeyValue::new("k0", Value::Integer(0)),
         KeyValue::new("k1", Value::Integer(VALUES as i64 - 1)),
@@ -240,7 +240,7 @@ fn insert_text(i: usize, c: &Conjunction) -> String {
 }
 
 /// `MATCH {k3=1 k3=5 k7=2}`.
-fn match_text(a: &Assignment) -> String {
+fn match_text(a: &[KeyValue]) -> String {
     let fields: Vec<String> = a
         .iter()
         .map(|kv| format!("{}={}", kv.key(), kv.value()))
@@ -267,7 +267,8 @@ fn engine(c: &mut Criterion) {
         .enumerate()
         .map(|(i, c)| insert_text(i, c))
         .collect();
-    let matches: Vec<String> = assignments().iter().map(match_text).collect();
+    let matches: Vec<String> =
+        assignments().iter().map(|a| match_text(a)).collect();
 
     let parser = CommandParser::new();
     let mut engine = DnfEngine::new();

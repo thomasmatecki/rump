@@ -2,7 +2,7 @@
 //! indexes its conjunctions, after "Indexing Boolean Expressions" (VLDB
 //! 2009). See [`ConjunctionIndex`].
 
-use crate::core::assignment::KeyValueRef;
+use crate::core::assignment::Assignment;
 use crate::core::document::Document;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
@@ -57,7 +57,7 @@ impl Engine for DnfEngine {
         Ok(count)
     }
 
-    fn match_(&self, assignment: &[KeyValueRef]) -> Vec<&Document> {
+    fn match_(&self, assignment: &Assignment<'_>) -> Vec<&Document> {
         let mut doc_ids: Vec<_> = self
             .index
             .match_iter(assignment)

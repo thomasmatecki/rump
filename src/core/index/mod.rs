@@ -203,10 +203,10 @@ impl ConjunctionIndex {
     /// Scans only buckets `0..=min(distinct keys, largest size)`. A
     /// conjunction that needs more keys than the assignment has can't match.
     ///
-    /// Takes owned or borrowed key-values, e.g. an
-    /// [`Assignment`](crate::core::assignment::Assignment) or a parsed
-    /// `MATCH`'s [`KeyValueRef`](crate::core::assignment::KeyValueRef)s. The
-    /// result borrows only the index, not the assignment.
+    /// Takes owned or borrowed key-values, e.g. a parsed `MATCH`'s
+    /// [`Assignment`](crate::core::assignment::Assignment) or a
+    /// `Vec<KeyValue>`. The result borrows only the index, not the
+    /// assignment.
     pub fn match_iter(&self, assignment: &[impl AsKeyValue]) -> MatchIter<'_> {
         let groups = KeyGroups::new(self, assignment);
         let keys = groups.len();

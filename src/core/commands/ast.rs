@@ -10,6 +10,7 @@ pub enum Command<'a> {
     /// `expr` is unparsed source text; the server parses it.
     Insert { expr: &'a str, document: Document },
     /// `MATCH <assignment>`: every document whose expression `assignment`
-    /// satisfies. A key may repeat: that is a multi-valued attribute.
+    /// satisfies. A key may repeat: that is a multi-valued attribute. Read
+    /// it as an [`Assignment`](crate::core::assignment::Assignment).
     Match { assignment: Vec<KeyValueRef<'a>> },
 }
