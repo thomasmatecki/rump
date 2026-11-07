@@ -5,7 +5,7 @@ use lalrpop_util::ParseError;
 
 use crate::core::lexer::Tok;
 use crate::core::assignment::{KeyValueRef, Value, ValueRef};
-use crate::core::commands::ast::{Command, Projection};
+use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::document::Document;
 
@@ -21,9 +21,6 @@ extern {
         "MATCHING" => Tok::Matching,
         "MATCH" => Tok::Match,
         ";" => Tok::Semi,
-        "|" => Tok::Pipe,
-        "&" => Tok::Amp,
-        "$" => Tok::Dollar,
         "-" => Tok::Minus,
         "AND" => Tok::And,
         "OR" => Tok::Or,
@@ -56,9 +53,9 @@ pub Command: Command<'input> = {
 Insert: Command<'input> = "INSERT" <expr:ExprSource> "MATCHING" <document:Document> =>
     Command::Insert { expr, document };
 
-/// ::= "MATCH" Assignment ("|" ProjectionList)?
-Match: Command<'input> = "MATCH" <assignment:Assignment> <projection:("|" <ProjectionList>)?> =>
-    Command::Match { assignment, projection };
+/// ::= "MATCH" Assignment
+Match: Command<'input> = "MATCH" <assignment:Assignment> =>
+    Command::Match { assignment };
 
 /// ::= ExprToken+, kept as the exact source text.
 ///
@@ -98,23 +95,6 @@ FieldValue: KeyValueRef<'input> = <key:Field> "=" <value:Value> =>
 
 OwnedField: (String, Value) = <key:Field> "=" <value:Value> =>
     (key.to_string(), value.to_owned());
-
-/// ::= "{" (ProjectionItem ("," ProjectionItem)* ","?)? "}"
-ProjectionList: Vec<Projection<'input>> = "{" <Comma<ProjectionItem>> "}";
-
-/// ::= "&" Field | "$" Field
-ProjectionItem: Projection<'input> = {
-    "&" <Field> => Projection::Document(<>),
-    "$" <Field> => Projection::Assignment(<>),
-};
-
-/// ::= (T ("," T)* ","?)?
-Comma<T>: Vec<T> = {
-    <mut v:(<T> ",")*> <e:T?> => match e {
-        None => v,
-        Some(e) => { v.push(e); v }
-    }
-};
 
 // The lexical rules below mirror the expression grammar's. They are repeated
 // rather than shared so the client and server grammars stay independent.

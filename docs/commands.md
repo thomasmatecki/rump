@@ -8,7 +8,7 @@ tests).
 
 ```rust,ignore
 let command = grammar::CommandParser::new()
-    .parse("MATCH {city='NYC' age=25} | {&id, $age};")?;
+    .parse("MATCH {city='NYC' age=25};")?;
 ```
 
 This grammar is meant for the client. It parses a whole command but only
@@ -20,11 +20,11 @@ source text. The server parses that text with the
 
 There are two commands. `INSERT` stores a **document** under a boolean
 expression. `MATCH` takes an **assignment** and returns every stored document
-whose expression it satisfies, optionally narrowed by a **projection**.
+whose expression it satisfies.
 
 ```text
 INSERT city IN {'NYC', 'ATL'} AND age = 25 MATCHING {id=8}
-MATCH {city='NYC' age=25} | {&id, $age};
+MATCH {city='NYC' age=25};
 ```
 
 A command may end with `;`. Each parse reads exactly one command.
@@ -40,7 +40,7 @@ command     ::= ( insert | match ) [ ";" ] ;
 
 insert      ::= "INSERT" expr_source "MATCHING" document ;
 
-match       ::= "MATCH" assignment [ "|" projection ] ;
+match       ::= "MATCH" assignment ;
 
 expr_source ::= expr_token { expr_token } ;
 
@@ -56,11 +56,6 @@ assignment  ::= "{" fields "}" ;
 fields      ::= { field_value [ "," ] } ;
 
 field_value ::= field "=" value ;
-
-projection  ::= "{" [ item { "," item } [ "," ] ] "}" ;
-
-item        ::= "&" field
-              | "$" field ;
 
 value       ::= int | str ;
 
@@ -100,7 +95,6 @@ flowchart LR
 ```mermaid
 flowchart LR
     s(( )) --> kw(["MATCH"]) --> a[assignment] --> e(( ))
-    a --> bar(["|"]) --> p[projection] --> e
 ```
 
 ### expr_source
@@ -166,30 +160,6 @@ flowchart LR
     s(( )) --> f[field] --> eq(["="]) --> v[value] --> e(( ))
 ```
 
-### projection
-
-Empty projections (`{}`) and a trailing comma (`{&id, $age,}`) are both
-accepted.
-
-```mermaid
-flowchart LR
-    s(( )) --> o(["{"])
-    o --> c(["}"]) --> e(( ))
-    o --> i[item]
-    i --> c
-    i --> comma([","])
-    comma --> i
-    comma --> c
-```
-
-### item
-
-```mermaid
-flowchart LR
-    s(( )) --> amp(["&"]) --> f[field] --> e(( ))
-    s --> dol(["$"]) --> f
-```
-
 ### value
 
 ```mermaid
@@ -237,8 +207,7 @@ The parser produces a `Command`:
 | Syntax                         | Result                                                          |
 |--------------------------------|-----------------------------------------------------------------|
 | `INSERT x MATCHING {k=v, …}`   | `Command::Insert { expr: "x", document }`                       |
-| `MATCH {k=v …}`                | `Command::Match { assignment, projection: None }`               |
-| `MATCH {k=v …} \| {i, …}`      | `Command::Match { assignment, projection: Some(vec![i, …]) }`   |
+| `MATCH {k=v …}`                | `Command::Match { assignment }`                                 |
 
 The parts map as follows:
 
@@ -247,8 +216,6 @@ The parts map as follows:
 | `expr_source` | its exact source text, from the first token to the last           |
 | `document`    | `Document`, fields in the order written                           |
 | `assignment`  | `Vec<KeyValue>`, fields in the order written                      |
-| `&f`          | `Projection::Document("f")`: taken from the matched document      |
-| `$f`          | `Projection::Assignment("f")`: echoed from the `MATCH` assignment |
 | `int`         | `Value::Integer`                                                  |
 | `str`         | `Value::String`, without the quotes                               |
 
@@ -263,8 +230,8 @@ A repeated key means different things in the two field lists:
 
 - **Keywords are uppercase and reserved.** `INSERT`, `MATCH`, `MATCHING`,
   `AND`, `OR`, `NOT`, and `IN` are all tokens of this grammar, so none of them
-  can be a field name in a document, assignment, or projection. `INSERT`,
-  `MATCH`, and `MATCHING` also can't appear inside an `INSERT` expression.
+  can be a field name in a document or assignment. `INSERT`, `MATCH`, and
+  `MATCHING` also can't appear inside an `INSERT` expression.
 - **The expression is lexed, not parsed.** Any run of `expr_token`s is
   accepted, so `INSERT city='NYC' and age>=3 MATCHING {id=3}` gets through the
   client and is rejected by the server (lowercase `and`, and ordering

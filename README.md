@@ -22,20 +22,12 @@ default>> MATCH {city='NYC' age=25};
     {id=3}
     {id=8}
 ]
-# You can "pipe" these documents if you want your answer in a specific shape. 
-default>> MATCH {city='NYC' age=25} | {&id, $age};
-<<[
-    {id=3, age=25}
-    {id=8, age=25}
-]
-# ...perhaps more interestingly, you can pipe this answer to another MATCH statement.
-default>> MATCH {city='NYC' age=25} | {&id, $age} | MATCH {$};
 ```
 
 So,
  * A _boolean expression_ is associated with a _document_ in the index.
  * The input to the `MATCH` command is called an _assignment_.
- * The output is set of documents, and that can be piped back. Think of this as converting a document back into an assignment.
+ * The output is set of documents.
 
 That's the gist.
 
