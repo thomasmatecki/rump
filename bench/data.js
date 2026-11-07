@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794022840658,
+  "lastUpdate": 1794023357872,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Benchmark": [
@@ -926,6 +926,114 @@ window.BENCHMARK_DATA = {
             "value": 93.79,
             "unit": "% of baseline",
             "extra": "head 26.8 µs, baseline 28.6 µs, noise 0.2%, Intel(R) Xeon(R) 6975P-C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "73515545cb1ed6b79640c6d896a071e93dad5b0b",
+          "message": "Add OWNERSHIP.md: copyright, licensing, contributions and the name\n\nStates who owns rump (code, docs and wiki), summarizes the BSL terms and\nthe commercial license, lists third-party crates and their licenses, and\nsays outside contributions aren't accepted for now, so the owner stays\nfree to license rump commercially. \"rump\" and its logo are claimed as\ntrademarks: forks must rename, and other uses need permission.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-07T03:41:15Z",
+          "tree_id": "b38ccbe546dc30ec3127de7405e7a4eaa3b5b71d",
+          "url": "https://github.com/thomasmatecki/rump/commit/73515545cb1ed6b79640c6d896a071e93dad5b0b"
+        },
+        "date": 1794023356984,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 71.52,
+            "unit": "% of baseline",
+            "extra": "head 3,947.9 µs, baseline 5,519.9 µs, noise 0.7%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 70.19,
+            "unit": "% of baseline",
+            "extra": "head 3,851.9 µs, baseline 5,487.5 µs, noise 0.5%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 37.01,
+            "unit": "% of baseline",
+            "extra": "head 451.7 µs, baseline 1,220.5 µs, noise 0.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 33.17,
+            "unit": "% of baseline",
+            "extra": "head 3,854.8 µs, baseline 11,622.4 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 31.94,
+            "unit": "% of baseline",
+            "extra": "head 38,330.3 µs, baseline 120,018.5 µs, noise 1.5%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 105.3,
+            "unit": "% of baseline",
+            "extra": "head 9.5 µs, baseline 9.0 µs, noise 1.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 105.81,
+            "unit": "% of baseline",
+            "extra": "head 95.4 µs, baseline 90.1 µs, noise 7.5%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 100.31,
+            "unit": "% of baseline",
+            "extra": "head 1,336.5 µs, baseline 1,332.4 µs, noise 1.8%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 105.44,
+            "unit": "% of baseline",
+            "extra": "head 363.3 µs, baseline 344.5 µs, noise 4.7%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 101.8,
+            "unit": "% of baseline",
+            "extra": "head 3,408.0 µs, baseline 3,347.9 µs, noise 0.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 101.69,
+            "unit": "% of baseline",
+            "extra": "head 29,801.7 µs, baseline 29,305.6 µs, noise 0.2%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 97.76,
+            "unit": "% of baseline",
+            "extra": "head 0.6 µs, baseline 0.6 µs, noise 0.2%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 100.01,
+            "unit": "% of baseline",
+            "extra": "head 3.3 µs, baseline 3.3 µs, noise 1.5%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 98.33,
+            "unit": "% of baseline",
+            "extra": "head 32.7 µs, baseline 33.2 µs, noise 1.8%, AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
