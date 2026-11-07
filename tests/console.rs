@@ -16,7 +16,8 @@ fn insert_then_match() {
         "INSERT city='NYC' AND age=25 MATCHING {id=3}\n\
          INSERT city IN {'NYC', 'ATL'} AND (age=25 OR age=26) MATCHING {id=8}\n\
          INSERT city='ATL' MATCHING {id=9}\n\
-         MATCH {city='NYC' age=25};\n",
+         MATCH {city='NYC' age=25};\n\
+         MATCH {city='NYC' age=25} | {&id, $age};\n",
     );
     assert_eq!(
         output,
@@ -24,6 +25,7 @@ fn insert_then_match() {
          default> <<inserted 2 conjunction(s)\n\
          default> <<inserted 1 conjunction(s)\n\
          default> <<[\n    {id=3}\n    {id=8}\n]\n\
+         default> <<[\n    {id=3, age=25}\n    {id=8, age=25}\n]\n\
          default> \n"
     );
 }

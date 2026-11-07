@@ -1,9 +1,10 @@
 //! Executes parsed commands against one in-memory index.
 
+use std::borrow::Cow;
 use std::fmt;
 
-use crate::core::assignment::KeyValueRef;
-use crate::core::commands::ast::Command;
+use crate::core::assignment::{KeyValueRef, Value};
+use crate::core::commands::ast::{Command, Projection};
 use crate::core::document::{Document, write_documents, write_inserted};
 use crate::core::expr::{self, normalize::DisjunctiveNormalForm};
 use crate::core::index::ConjunctionIndex;
@@ -33,8 +34,9 @@ pub enum Response<'e> {
     /// How many conjunctions the expression expanded to.
     Inserted(usize),
     /// In insertion order, each document at most once. Borrowed from the
-    /// engine, so a `MATCH` copies no documents.
-    Documents(Vec<&'e Document>),
+    /// engine unless a projection built it, so a `MATCH` copies no
+    /// documents.
+    Documents(Vec<Cow<'e, Document>>),
 }
 
 impl Engine {
@@ -55,7 +57,10 @@ impl Engine {
     ) -> Result<Response<'_>, InvalidExpression> {
         match command {
             Command::Insert { expr, document } => self.insert(expr, document),
-            Command::Match { assignment } => Ok(self.match_(&assignment)),
+            Command::Match {
+                assignment,
+                projection,
+            } => Ok(self.match_(&assignment, projection.as_deref())),
         }
     }
 
@@ -82,7 +87,11 @@ impl Engine {
         Ok(Response::Inserted(count))
     }
 
-    fn match_(&self, assignment: &[KeyValueRef]) -> Response<'_> {
+    fn match_(
+        &self,
+        assignment: &[KeyValueRef],
+        projection: Option<&[Projection]>,
+    ) -> Response<'_> {
         let mut doc_ids: Vec<_> = self
             .index
             .match_iter(assignment)
@@ -91,8 +100,14 @@ impl Engine {
         doc_ids.sort_unstable();
         doc_ids.dedup();
 
-        let documents =
-            doc_ids.into_iter().map(|id| &self.documents[id]).collect();
+        let documents = doc_ids
+            .into_iter()
+            .map(|id| &self.documents[id])
+            .map(|doc| match projection {
+                None => Cow::Borrowed(doc),
+                Some(fields) => Cow::Owned(project(doc, assignment, fields)),
+            })
+            .collect();
         Response::Documents(documents)
     }
 }
@@ -101,6 +116,36 @@ impl Default for Engine {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// A field missing from its source is left out. `$field` takes the first
+/// value when the assignment repeats the key. The grammar lets a projection
+/// name a field twice; the first wins rather than failing a query that
+/// already matched.
+fn project(
+    doc: &Document,
+    assignment: &[KeyValueRef],
+    projection: &[Projection],
+) -> Document {
+    let mut fields: Vec<(String, Value)> = Vec::new();
+    for p in projection {
+        let (key, value) = match *p {
+            Projection::Document(key) => (key, doc.get(key).cloned()),
+            Projection::Assignment(key) => (
+                key,
+                assignment
+                    .iter()
+                    .find(|kv| kv.key == key)
+                    .map(|kv| kv.value.to_owned()),
+            ),
+        };
+        if let Some(value) = value
+            && !fields.iter().any(|(k, _)| k == key)
+        {
+            fields.push((key.to_string(), value));
+        }
+    }
+    Document::new(fields).expect("keys are deduplicated above")
 }
 
 /// The README's output format.
@@ -169,6 +214,7 @@ mod tests {
         run("INSERT city IN {'NYC', 'ATL'} MATCHING {id=8}");
         run("INSERT city= MATCHING {id=9}");
         run("MATCH {city='NYC' age=25}");
+        run("MATCH {city='NYC' age=25} | {&name, $age}");
         run("MATCH {city='LA'}");
     }
 }
