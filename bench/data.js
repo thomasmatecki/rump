@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794022038316,
+  "lastUpdate": 1794022840658,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Benchmark": [
@@ -818,6 +818,114 @@ window.BENCHMARK_DATA = {
             "value": 109.61,
             "unit": "% of baseline",
             "extra": "head 25.0 µs, baseline 22.8 µs, noise 3.4%, AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "6573a4d83cf67f21271fe1dc19ed0ad1923ee1eb",
+          "message": "Remove MATCH projections (| {&field, $field}) for now\n\nProjections aren't needed yet, so drop them rather than carry them: the\ngrammar's \"|\" ProjectionList, ast::Projection and Command::Match's\nprojection field, Engine's project(), and wire::Projection. With no\nprojection building documents, Response::Documents borrows plainly\n(Vec<&Document>) instead of holding Cows.\n\nThe README and docs/commands.md no longer describe piping. The lexer\nstill knows the |, & and $ tokens; the grammar no longer accepts them.\n\nThe feature is kept on the match-projections branch, as a revert of\nthis commit, to revisit later.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-07T03:29:21Z",
+          "tree_id": "81eb01f9b3425927e7dd5de3167639dcb68e5d10",
+          "url": "https://github.com/thomasmatecki/rump/commit/6573a4d83cf67f21271fe1dc19ed0ad1923ee1eb"
+        },
+        "date": 1794022840250,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 71.09,
+            "unit": "% of baseline",
+            "extra": "head 3,624.0 µs, baseline 5,097.5 µs, noise 0.9%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 64.12,
+            "unit": "% of baseline",
+            "extra": "head 3,870.2 µs, baseline 6,036.0 µs, noise 1.3%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "insert/1000",
+            "value": 34.38,
+            "unit": "% of baseline",
+            "extra": "head 390.6 µs, baseline 1,136.1 µs, noise 0.0%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "insert/10000",
+            "value": 30.57,
+            "unit": "% of baseline",
+            "extra": "head 3,312.6 µs, baseline 10,835.1 µs, noise 0.2%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "insert/100000",
+            "value": 32.62,
+            "unit": "% of baseline",
+            "extra": "head 37,205.6 µs, baseline 114,051.1 µs, noise 0.1%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 106.73,
+            "unit": "% of baseline",
+            "extra": "head 8.9 µs, baseline 8.4 µs, noise 0.2%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 98.85,
+            "unit": "% of baseline",
+            "extra": "head 116.9 µs, baseline 118.2 µs, noise 0.2%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 100.74,
+            "unit": "% of baseline",
+            "extra": "head 1,378.1 µs, baseline 1,368.0 µs, noise 0.3%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 100.54,
+            "unit": "% of baseline",
+            "extra": "head 411.9 µs, baseline 409.7 µs, noise 0.1%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 100.24,
+            "unit": "% of baseline",
+            "extra": "head 3,454.1 µs, baseline 3,446.0 µs, noise 0.6%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 100.73,
+            "unit": "% of baseline",
+            "extra": "head 30,283.8 µs, baseline 30,064.0 µs, noise 0.1%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 94.61,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.5 µs, noise 1.2%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 92.85,
+            "unit": "% of baseline",
+            "extra": "head 2.7 µs, baseline 2.9 µs, noise 0.6%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 93.79,
+            "unit": "% of baseline",
+            "extra": "head 26.8 µs, baseline 28.6 µs, noise 0.2%, Intel(R) Xeon(R) 6975P-C"
           }
         ]
       }
