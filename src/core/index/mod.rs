@@ -207,10 +207,10 @@ impl ConjunctionIndex {
     /// [`Assignment`](crate::core::assignment::Assignment) or a parsed
     /// `MATCH`'s [`KeyValueRef`](crate::core::assignment::KeyValueRef)s. The
     /// result borrows only the index, not the assignment.
-    pub fn match_iter(&self, assignment: &[impl AsKeyValue]) -> Matches<'_> {
+    pub fn match_iter(&self, assignment: &[impl AsKeyValue]) -> MatchIter<'_> {
         let groups = KeyGroups::new(self, assignment);
         let keys = groups.len();
-        Matches {
+        MatchIter {
             index: self,
             max_size: keys.min(self.max_size),
             next_size: 0,
@@ -225,7 +225,7 @@ impl ConjunctionIndex {
 
 /// What [`ConjunctionIndex::match_iter`] returns: scans the buckets in
 /// order, one [`MatchList`] at a time, refilling the same buffers for each.
-pub struct Matches<'a> {
+pub struct MatchIter<'a> {
     index: &'a ConjunctionIndex,
     groups: KeyGroups<'a>,
     next_size: usize,
@@ -237,7 +237,7 @@ pub struct Matches<'a> {
     current: MatchList<'a>,
 }
 
-impl Iterator for Matches<'_> {
+impl Iterator for MatchIter<'_> {
     type Item = ConjunctionId;
 
     fn next(&mut self) -> Option<ConjunctionId> {

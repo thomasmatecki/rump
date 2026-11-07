@@ -261,7 +261,7 @@ impl SortKey {
 }
 
 /// One entry of [`MatchList`]'s order: a line's key and its index in `v`.
-/// `pub(super)` because `Matches` hands the buffer between buckets.
+/// `pub(super)` because `MatchIter` hands the buffer between buckets.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Slot {
     key: SortKey,
