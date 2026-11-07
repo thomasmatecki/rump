@@ -47,16 +47,21 @@ pub struct Field {
     pub value: Value,
 }
 
+/// See [`ast::Projection`].
+#[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub enum Projection {
+    Document(String),
+    Assignment(String),
+}
+
 /// See [`ast::Command`].
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// The expression stays text: the server parses and normalizes it.
-    Insert {
-        expr: String,
-        document: Vec<Field>,
-    },
+    Insert { expr: String, document: Vec<Field> },
     Match {
         assignment: Vec<Field>,
+        projection: Option<Vec<Projection>>,
     },
 }
 
@@ -98,6 +103,17 @@ impl From<&Document> for Vec<Field> {
     }
 }
 
+impl From<&ast::Projection<'_>> for Projection {
+    fn from(projection: &ast::Projection<'_>) -> Self {
+        match *projection {
+            ast::Projection::Document(key) => Projection::Document(key.into()),
+            ast::Projection::Assignment(key) => {
+                Projection::Assignment(key.into())
+            }
+        }
+    }
+}
+
 /// What the client sends for a command it parsed.
 impl From<&ast::Command<'_>> for Command {
     fn from(command: &ast::Command<'_>) -> Self {
@@ -106,11 +122,17 @@ impl From<&ast::Command<'_>> for Command {
                 expr: expr.to_string(),
                 document: document.into(),
             },
-            ast::Command::Match { assignment } => Command::Match {
+            ast::Command::Match {
+                assignment,
+                projection,
+            } => Command::Match {
                 assignment: assignment
                     .iter()
                     .map(|kv| Field::new(kv.key, kv.value))
                     .collect(),
+                projection: projection
+                    .as_ref()
+                    .map(|ps| ps.iter().map(Projection::from).collect()),
             },
         }
     }
@@ -133,10 +155,23 @@ impl ArchivedField {
     }
 }
 
-/// What the server runs: borrows every key and value from the received
-/// bytes. Only an `INSERT`'s document is copied, since the engine stores it.
-/// Fails if that document repeats a key, which the client's parser would
-/// have rejected; the bytes aren't trusted to come from it.
+impl<'a> From<&'a ArchivedProjection> for ast::Projection<'a> {
+    fn from(projection: &'a ArchivedProjection) -> Self {
+        match projection {
+            ArchivedProjection::Document(key) => {
+                ast::Projection::Document(key.as_str())
+            }
+            ArchivedProjection::Assignment(key) => {
+                ast::Projection::Assignment(key.as_str())
+            }
+        }
+    }
+}
+
+/// What the server runs: borrows every key, value and projection from the
+/// received bytes. Only an `INSERT`'s document is copied, since the engine
+/// stores it. Fails if that document repeats a key, which the client's
+/// parser would have rejected; the bytes aren't trusted to come from it.
 impl<'a> TryFrom<&'a ArchivedCommand> for ast::Command<'a> {
     type Error = CommandError;
 
@@ -153,7 +188,10 @@ impl<'a> TryFrom<&'a ArchivedCommand> for ast::Command<'a> {
                         .map_err(CommandError::DuplicateField)?,
                 }
             }
-            ArchivedCommand::Match { assignment } => ast::Command::Match {
+            ArchivedCommand::Match {
+                assignment,
+                projection,
+            } => ast::Command::Match {
                 assignment: assignment
                     .iter()
                     .map(|f| {
@@ -161,6 +199,9 @@ impl<'a> TryFrom<&'a ArchivedCommand> for ast::Command<'a> {
                         KeyValueRef { key, value }
                     })
                     .collect(),
+                projection: projection
+                    .as_ref()
+                    .map(|ps| ps.iter().map(ast::Projection::from).collect()),
             },
         })
     }
@@ -221,6 +262,11 @@ mod tests {
         round_trip("MATCH {city='NYC' age=25 tag='a' tag='b'}");
         round_trip("MATCH {age=9223372036854775807}");
         round_trip("MATCH {}");
+    }
+
+    #[test]
+    fn match_with_projection_round_trips() {
+        round_trip("MATCH {city='NYC' age=25} | {&id, $age}");
     }
 
     /// The parser rejects a repeated document key, but the server doesn't

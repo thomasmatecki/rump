@@ -4,7 +4,7 @@
 use lalrpop_util::ParseError;
 
 use crate::core::assignment::{KeyValueRef, Value, ValueRef};
-use crate::core::commands::ast::Command;
+use crate::core::commands::ast::{Command, Projection};
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
 use crate::core::document::Document;
@@ -92,6 +92,23 @@ fn parse_match_command_with_space_separated_fields() {
         c.unwrap(),
         Command::Match {
             assignment: vec![kv("city", "NYC"), kv("age", 25)],
+            projection: None,
+        }
+    );
+}
+
+#[test]
+fn parse_match_command_with_projection() {
+    let c = grammar::CommandParser::new()
+        .parse_str("MATCH {city='NYC', age=25} | {&id, $age};");
+    assert_eq!(
+        c.unwrap(),
+        Command::Match {
+            assignment: vec![kv("city", "NYC"), kv("age", 25)],
+            projection: Some(vec![
+                Projection::Document("id"),
+                Projection::Assignment("age"),
+            ]),
         }
     );
 }
@@ -104,6 +121,7 @@ fn parse_match_allows_repeated_keys() {
         c.unwrap(),
         Command::Match {
             assignment: vec![kv("tag", "a"), kv("tag", "b")],
+            projection: None,
         }
     );
 }
