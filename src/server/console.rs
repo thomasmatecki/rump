@@ -26,10 +26,14 @@ const HISTORY_FILE: &str = ".rump_history";
 const KEYWORDS: [&str; 7] =
     ["INSERT", "MATCHING", "MATCH", "AND", "OR", "NOT", "IN"];
 
-/// Runs until end of input. A failed command prints its error and the
-/// prompt continues.
-pub fn run(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-    let mut engine = Engine::new();
+/// Runs commands against `engine` until end of input. A failed command
+/// prints its error and the prompt continues. The engine is the caller's, so
+/// what was inserted outlives the session.
+pub fn run(
+    engine: &mut Engine,
+    input: impl BufRead,
+    mut output: impl Write,
+) -> io::Result<()> {
     let mut lines = input.lines();
     loop {
         write!(output, "{PROMPT}")?;
@@ -38,13 +42,13 @@ pub fn run(input: impl BufRead, mut output: impl Write) -> io::Result<()> {
             writeln!(output)?;
             return Ok(());
         };
-        execute(&mut engine, &line, &mut output)?;
+        execute(engine, &line, &mut output)?;
     }
 }
 
-/// Like [`run`], on the terminal through a line editor. Ctrl-C, or Ctrl-D on
-/// an empty line, exits.
-pub fn run_interactive() -> io::Result<()> {
+/// Like [`run`], on the terminal through a line editor, against the
+/// caller's `engine`. Ctrl-C, or Ctrl-D on an empty line, exits.
+pub fn run_interactive(engine: &mut Engine) -> io::Result<()> {
     let config = Config::builder()
         .auto_add_history(true)
         .history_ignore_space(true)
@@ -61,11 +65,10 @@ pub fn run_interactive() -> io::Result<()> {
         let _ = editor.load_history(path);
     }
 
-    let mut engine = Engine::new();
     let mut output = io::stdout().lock();
     loop {
         match editor.readline(PROMPT) {
-            Ok(line) => execute(&mut engine, &line, &mut output)?,
+            Ok(line) => execute(engine, &line, &mut output)?,
             Err(ReadlineError::Interrupted | ReadlineError::Eof) => break,
             Err(e) => return Err(io::Error::other(e)),
         }
