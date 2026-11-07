@@ -5,9 +5,10 @@ use std::fmt;
 
 use crate::core::assignment::{KeyValueRef, Value};
 use crate::core::commands::ast::{Command, Projection};
-use crate::core::document::Document;
+use crate::core::document::{Document, write_documents, write_inserted};
 use crate::core::expr::{self, normalize::DisjunctiveNormalForm};
 use crate::core::index::ConjunctionIndex;
+use crate::core::wire;
 
 /// One `INSERT` stores one document but may add several conjunctions, all
 /// pointing back at it.
@@ -151,15 +152,27 @@ fn project(
 impl fmt::Display for Response<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Response::Inserted(n) => write!(f, "<<inserted {n} conjunction(s)"),
-            Response::Documents(docs) => {
-                writeln!(f, "<<[")?;
-                for doc in docs {
-                    writeln!(f, "    {doc}")?;
-                }
-                write!(f, "]")
-            }
+            Response::Inserted(n) => write_inserted(f, n),
+            Response::Documents(docs) => write_documents(f, docs),
         }
+    }
+}
+
+/// What the server sends back for a result; see [`wire`].
+impl From<&Response<'_>> for wire::Response {
+    fn from(response: &Response<'_>) -> Self {
+        match response {
+            Response::Inserted(n) => wire::Response::Inserted(*n as u64),
+            Response::Documents(docs) => wire::Response::Documents(
+                docs.iter().map(|doc| (&**doc).into()).collect(),
+            ),
+        }
+    }
+}
+
+impl From<&InvalidExpression> for wire::Response {
+    fn from(error: &InvalidExpression) -> Self {
+        wire::Response::Error(error.to_string())
     }
 }
 
@@ -170,3 +183,38 @@ impl fmt::Display for InvalidExpression {
 }
 
 impl std::error::Error for InvalidExpression {}
+
+#[cfg(test)]
+mod tests {
+    use rkyv::rancor;
+
+    use super::*;
+    use crate::core::commands::grammar::CommandParser;
+
+    /// A reply sent over the network prints exactly as the console prints
+    /// the same result.
+    #[test]
+    fn wire_response_prints_like_the_console() {
+        let parser = CommandParser::new();
+        let mut engine = Engine::new();
+        let mut run = |text: &str| {
+            let command = parser.parse_str(text).expect("parses");
+            let (printed, sent): (String, wire::Response) =
+                match engine.execute(command) {
+                    Ok(response) => (response.to_string(), (&response).into()),
+                    Err(e) => (format!("error: {e}"), (&e).into()),
+                };
+            let bytes = rkyv::to_bytes::<rancor::Error>(&sent).unwrap();
+            let received =
+                rkyv::access::<wire::ArchivedResponse, rancor::Error>(&bytes)
+                    .unwrap();
+            assert_eq!(received.to_string(), printed, "{text}");
+        };
+        run("INSERT city='NYC' AND age=25 MATCHING {id=3, name='a'}");
+        run("INSERT city IN {'NYC', 'ATL'} MATCHING {id=8}");
+        run("INSERT city= MATCHING {id=9}");
+        run("MATCH {city='NYC' age=25}");
+        run("MATCH {city='NYC' age=25} | {&name, $age}");
+        run("MATCH {city='LA'}");
+    }
+}

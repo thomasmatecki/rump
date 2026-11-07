@@ -221,3 +221,34 @@ fn engine_match_does_not_copy_strings_from_the_command() {
     let strings = run("MATCH {a=1 b='x' c='y' d='z' e='w' f='v' g='u' h='t'}");
     assert_eq!(ints, strings, "integers: {ints}, strings: {strings}");
 }
+
+/// What the server does with a received `MATCH` (#18): validate the bytes
+/// and borrow a `Command` from them. String values cost no more allocations
+/// than integers, so nothing is copied out of the frame (#15).
+#[test]
+fn decoding_an_archived_match_does_not_copy_strings() {
+    use rkyv::rancor;
+    use rump::core::commands::ast::Command;
+    use rump::core::wire;
+
+    let archive = |text: &str| {
+        let parsed = CommandParser::new().parse_str(text).expect("parses");
+        rkyv::to_bytes::<rancor::Error>(&wire::Command::from(&parsed))
+            .expect("serializes")
+    };
+    let decode = |bytes: &[u8]| {
+        allocations(|| {
+            let archived =
+                rkyv::access::<wire::ArchivedCommand, rancor::Error>(bytes)
+                    .expect("valid");
+            let command = Command::try_from(archived).expect("valid command");
+            assert!(matches!(command, Command::Match { .. }));
+        })
+    };
+    let ints = decode(&archive("MATCH {a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8}"));
+    let strings = decode(&archive(
+        "MATCH {a=1 b='x' c='y' d='z' e='w' f='v' g='u' h='t'}",
+    ));
+    assert_eq!(ints, strings, "integers: {ints}, strings: {strings}");
+    assert!(ints <= 1, "only the key-value Vec: {ints} allocations");
+}
