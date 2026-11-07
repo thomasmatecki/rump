@@ -6,7 +6,18 @@ use std::ops::{Index, IndexMut};
 use super::posting::PostingList;
 use super::posting::{ConjunctionId, PostingEntry};
 
-/// A position in one posting list, borrowed from the index.
+/// A position in one posting list, borrowed from the index. Moving it only
+/// changes `pos`; the list itself is never copied or modified.
+///
+/// ```text
+/// postings: [ 1 ][ 3 ][¬4 ][ 8 ][ 9 ][12 ]     (¬ = negated entry)
+///                      ↑
+///                     pos = 2, current() = ¬4
+///
+/// step_past(4):  pos → 3, current() = 8
+/// seek(10):      pos → 5, current() = 12      (first id ≥ 10)
+/// seek(13):      pos → 6, current() = None    (past the end: exhausted)
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Cursor<'a> {
     pos: usize,
@@ -53,17 +64,64 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// A cursor over the posting lists of one key. Lines order by the entry under
-/// the cursor, with exhausted lines last, so sorting a `Vec<MatchLine>` brings
-/// the smallest live `conj_id` to the front.
+/// One key of the assignment, read as a single sorted stream of entries: the
+/// merge of the posting lists of every value the assignment gives that key.
+/// [`MatchList`] needs exactly one line per key, because `k` counts keys,
+/// not values. Lines compare by their head, exhausted lines last.
+///
+/// A key with one value, e.g. `{city='NYC'}`, is one cursor and nothing else:
+///
+/// ```text
+/// first   (city,NYC)  [ 2 ][ 5 ][ 9 ]
+///                       ↑
+/// rest    []                              no allocation
+/// head    2
+/// ```
+///
+/// A key with several values, e.g. `{tag='a' tag='b'}`, gets a cursor per
+/// value, and `head` is the smallest entry under any of them:
+///
+/// ```text
+/// first   (tag,a)  [ 1 ][ 4 ][ 7 ][ 9 ]
+///                    ↑
+/// rest[0] (tag,b)  [ 2 ][¬4 ][ 8 ]
+///                    ↑
+/// head    min(1, 2) = 1
+/// ```
+///
+/// As the line advances, it yields each id once, whichever lists have it:
+///
+/// ```text
+///                 first    rest[0]   head
+/// start           1        2         1
+/// advance()       4        2         2     only `first` was on 1
+/// advance()       4        ¬4        ¬4    ¬4 sorts before 4: the negation wins
+/// advance()       7        8         7     both step past 4: 4 is seen once
+/// skip_to(9)      9        (end)     9     every cursor seeks; (tag,b) runs out
+/// advance()       (end)    (end)     None  exhausted
+/// ```
+///
+/// Why the three fields:
+///
+/// - `first` and `rest` split the cursors so the common case costs nothing.
+///   Most keys have one value, and a cursor stored inline in `first` with an
+///   empty `rest` needs no heap allocation, where a `Vec` of all the cursors
+///   would allocate for every line of every query. Only a multi-valued key
+///   fills `rest`, and even then it reuses a buffer from a `CursorPool`.
+/// - `head` caches the minimum over the cursors. [`MatchList`] reads a line's
+///   current entry many times per step (to find the candidate, to compare
+///   lines, to refresh its sort key) but moves it far less often, so the
+///   minimum is recomputed only when the line moves. For a one-value line
+///   it's simply `first`'s entry; the cache matters for merged lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchLine<'a> {
+    /// The first value's list. Inline, so a one-value key allocates nothing.
     first: Cursor<'a>,
     /// The key's other values' lists; empty, and unallocated, for one list.
     /// Taken from, and given back to, a [`CursorPool`].
     rest: Vec<Cursor<'a>>,
-    /// The smallest entry under any cursor, or `None` at EOL. Cached because
-    /// sorting the lines reads it on every comparison.
+    /// The smallest entry under any cursor, or `None` once every cursor is
+    /// exhausted. Recomputed whenever the line moves.
     head: Option<PostingEntry>,
 }
 
@@ -523,6 +581,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The worked example in the docs on `MatchLine`: `tag='a'` and
+    /// `tag='b'` merged into one line.
+    #[test]
+    fn match_line_doc_example() {
+        let e = PostingEntry::new;
+        let a = vec![e(1, false), e(4, false), e(7, false), e(9, false)];
+        let b = vec![e(2, false), e(4, true), e(8, false)];
+        let mut m = MatchLine::merged(&[&a, &b]);
+        let head = |m: &MatchLine| m.current().copied();
+
+        assert_eq!(head(&m), Some(e(1, false)));
+        m.advance();
+        assert_eq!(head(&m), Some(e(2, false)));
+        m.advance();
+        assert_eq!(head(&m), Some(e(4, true)), "the negation wins");
+        m.advance();
+        assert_eq!(head(&m), Some(e(7, false)), "4 is seen once");
+        m.skip_to(9);
+        assert_eq!(head(&m), Some(e(9, false)));
+        m.advance();
+        assert_eq!(head(&m), None);
     }
 
     /// The worked example in the docs on `MatchList::next`.
