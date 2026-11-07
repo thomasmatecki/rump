@@ -8,7 +8,7 @@
 //! - `skewed` pairs a common value with a rare one, so one long list must
 //!   catch up to a short one.
 //!
-//! `engine` runs the same workload as command text through
+//! `engine` runs the same workload as command text, parsed and then run by
 //! `Engine::execute`, so parsing and normalization are measured too.
 //!
 //! Run with `cargo bench`. To compare two versions, build both in the same
@@ -23,9 +23,10 @@ use criterion::{
     criterion_main,
 };
 use rump::core::assignment::{Assignment, KeyValue, Value};
+use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
-use rump::server::engine::Engine;
+use rump::server::engine::{Engine, Response};
 
 const KEYS: usize = 20;
 const VALUES: usize = 100;
@@ -246,8 +247,18 @@ fn match_text(a: &Assignment) -> String {
     format!("MATCH {{{}}}", fields.join(" "))
 }
 
-/// Text through `Engine::execute`, at one index size: what a client's
-/// request costs end to end, short of the network.
+/// Parses `text` and runs it, as the console does.
+fn execute<'e>(
+    engine: &'e mut Engine,
+    parser: &CommandParser,
+    text: &str,
+) -> Response<'e> {
+    let command = parser.parse_str(text).expect("valid command");
+    engine.execute(command).expect("command runs")
+}
+
+/// Text through the parser and `Engine::execute`, at one index size: what a
+/// client's request costs end to end, short of the network.
 fn engine(c: &mut Criterion) {
     const N: usize = 10_000;
     let inserts: Vec<String> = conjunctions(N)
@@ -257,9 +268,10 @@ fn engine(c: &mut Criterion) {
         .collect();
     let matches: Vec<String> = assignments().iter().map(match_text).collect();
 
+    let parser = CommandParser::new();
     let mut engine = Engine::new();
     for text in &inserts {
-        engine.execute(text).expect("valid INSERT");
+        execute(&mut engine, &parser, text);
     }
 
     let mut group = c.benchmark_group("engine");
@@ -267,9 +279,7 @@ fn engine(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("match", N), |b| {
         b.iter(|| {
             for text in &matches {
-                black_box(
-                    engine.execute(black_box(text)).expect("valid MATCH"),
-                );
+                black_box(execute(&mut engine, &parser, black_box(text)));
             }
         })
     });
@@ -282,7 +292,7 @@ fn engine(c: &mut Criterion) {
             Engine::new,
             |mut engine| {
                 for text in inserts {
-                    engine.execute(text).expect("valid INSERT");
+                    execute(&mut engine, &parser, text);
                 }
                 engine
             },

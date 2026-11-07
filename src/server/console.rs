@@ -16,6 +16,8 @@ use rustyline::hint::HistoryHinter;
 use rustyline::validate::{ValidationContext, ValidationResult, Validator};
 use rustyline::{Config, Context, Editor, Helper, Hinter};
 
+use crate::core::commands::grammar::CommandParser;
+
 use super::engine::Engine;
 
 const PROMPT: &str = "default> ";
@@ -35,6 +37,7 @@ pub fn run(
     mut output: impl Write,
 ) -> io::Result<()> {
     let mut lines = input.lines();
+    let parser = CommandParser::new();
     loop {
         write!(output, "{PROMPT}")?;
         output.flush()?;
@@ -42,7 +45,7 @@ pub fn run(
             writeln!(output)?;
             return Ok(());
         };
-        execute(engine, &line, &mut output)?;
+        execute(engine, &parser, &line, &mut output)?;
     }
 }
 
@@ -55,6 +58,7 @@ pub fn run_interactive(engine: &mut Engine) -> io::Result<()> {
         .history_ignore_dups(true)
         .map_err(io::Error::other)?
         .build();
+
     let mut editor: Editor<ConsoleHelper, _> =
         Editor::with_config(config).map_err(io::Error::other)?;
     editor.set_helper(Some(ConsoleHelper::default()));
@@ -66,9 +70,10 @@ pub fn run_interactive(engine: &mut Engine) -> io::Result<()> {
     }
 
     let mut output = io::stdout().lock();
+    let parser = CommandParser::new();
     loop {
         match editor.readline(PROMPT) {
-            Ok(line) => execute(engine, &line, &mut output)?,
+            Ok(line) => execute(engine, &parser, &line, &mut output)?,
             Err(ReadlineError::Interrupted | ReadlineError::Eof) => break,
             Err(e) => return Err(io::Error::other(e)),
         }
@@ -82,9 +87,11 @@ pub fn run_interactive(engine: &mut Engine) -> io::Result<()> {
     Ok(())
 }
 
-/// Blank lines and `#` comments are skipped.
+/// Parses `line` and runs it, printing the response or the error. Blank
+/// lines and `#` comments are skipped.
 fn execute(
     engine: &mut Engine,
+    parser: &CommandParser,
     line: &str,
     output: &mut impl Write,
 ) -> io::Result<()> {
@@ -92,7 +99,13 @@ fn execute(
     if line.is_empty() || line.starts_with('#') {
         return Ok(());
     }
-    match engine.execute(line) {
+    let command = match parser.parse_str(line) {
+        Ok(command) => command,
+        Err(error) => {
+            return writeln!(output, "error: invalid command: {error}");
+        }
+    };
+    match engine.execute(command) {
         Ok(response) => writeln!(output, "{response}"),
         Err(error) => writeln!(output, "error: {error}"),
     }

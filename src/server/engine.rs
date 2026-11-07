@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use crate::core::assignment::{KeyValueRef, Value};
-use crate::core::commands::{self, ast::Command, ast::Projection};
+use crate::core::commands::ast::{Command, Projection};
 use crate::core::document::Document;
 use crate::core::expr::{self, normalize::DisjunctiveNormalForm};
 use crate::core::index::ConjunctionIndex;
@@ -16,10 +16,15 @@ pub struct Engine {
     documents: Vec<Document>,
     /// Addressed by conjunction id; the document each conjunction maps to.
     owners: Vec<usize>,
-    /// Built once rather than per command (#21).
-    commands: commands::grammar::CommandParser,
+    /// Built once rather than per `INSERT` (#21).
     exprs: expr::grammar::ExprParser,
 }
+
+/// Why an `INSERT`'s expression was rejected: it didn't parse, or it
+/// expands to too many conjunctions. Rendered to text, because parse errors
+/// carry tokens that borrow the command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidExpression(pub String);
 
 /// Borrows the engine, so drop it before the next
 /// [`execute`](Engine::execute).
@@ -33,30 +38,22 @@ pub enum Response<'e> {
     Documents(Vec<Cow<'e, Document>>),
 }
 
-/// Parse errors carry the parser's tokens, which borrow the input, so they
-/// are rendered to text here.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Error {
-    Command(String),
-    Expr(String),
-}
-
 impl Engine {
     pub fn new() -> Self {
         Self {
             index: ConjunctionIndex::new(),
             documents: Vec::new(),
             owners: Vec::new(),
-            commands: commands::grammar::CommandParser::new(),
             exprs: expr::grammar::ExprParser::new(),
         }
     }
 
-    pub fn execute(&mut self, text: &str) -> Result<Response<'_>, Error> {
-        let command = self
-            .commands
-            .parse_str(text)
-            .map_err(|e| Error::Command(e.to_string()))?;
+    /// Runs a command the caller has parsed. Fails only on an `INSERT`
+    /// whose expression doesn't parse or normalize.
+    pub fn execute(
+        &mut self,
+        command: Command,
+    ) -> Result<Response<'_>, InvalidExpression> {
         match command {
             Command::Insert { expr, document } => self.insert(expr, document),
             Command::Match {
@@ -70,13 +67,13 @@ impl Engine {
         &mut self,
         expr: &str,
         document: Document,
-    ) -> Result<Response<'static>, Error> {
+    ) -> Result<Response<'static>, InvalidExpression> {
         let parsed = self
             .exprs
             .parse_str(expr)
-            .map_err(|e| Error::Expr(e.to_string()))?;
+            .map_err(|e| InvalidExpression(e.to_string()))?;
         let dnf = DisjunctiveNormalForm::try_from(parsed)
-            .map_err(|e| Error::Expr(e.to_string()))?;
+            .map_err(|e| InvalidExpression(e.to_string()))?;
 
         let doc_id = self.documents.len();
         self.documents.push(document);
@@ -166,13 +163,10 @@ impl fmt::Display for Response<'_> {
     }
 }
 
-impl fmt::Display for Error {
+impl fmt::Display for InvalidExpression {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Command(e) => write!(f, "invalid command: {e}"),
-            Error::Expr(e) => write!(f, "invalid expression: {e}"),
-        }
+        write!(f, "invalid expression: {}", self.0)
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for InvalidExpression {}

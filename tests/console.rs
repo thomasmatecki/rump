@@ -43,3 +43,14 @@ fn errors_do_not_end_the_session() {
     );
     assert_eq!(prompts[2], "<<[\n]\n", "{output}");
 }
+
+/// Blank lines and `#` comments print only the prompt, and the session goes
+/// on past them.
+#[test]
+fn blank_lines_and_comments_are_skipped() {
+    let output = session("\n# a comment\n   \nMATCH {a=1}\n");
+    assert_eq!(
+        output,
+        "default> default> default> default> <<[\n]\ndefault> \n"
+    );
+}
