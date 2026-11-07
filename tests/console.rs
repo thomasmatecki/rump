@@ -1,10 +1,12 @@
 //! Drives the server console as a user would, with the README's commands.
 
 use rump::server::console;
+use rump::server::engine::Engine;
 
 fn session(input: &str) -> String {
     let mut output = Vec::new();
-    console::run(input.as_bytes(), &mut output).expect("console runs");
+    console::run(&mut Engine::new(), input.as_bytes(), &mut output)
+        .expect("console runs");
     String::from_utf8(output).expect("output is UTF-8")
 }
 
@@ -40,4 +42,15 @@ fn errors_do_not_end_the_session() {
         "{output}"
     );
     assert_eq!(prompts[2], "<<[\n]\n", "{output}");
+}
+
+/// Blank lines and `#` comments print only the prompt, and the session goes
+/// on past them.
+#[test]
+fn blank_lines_and_comments_are_skipped() {
+    let output = session("\n# a comment\n   \nMATCH {a=1}\n");
+    assert_eq!(
+        output,
+        "default> default> default> default> <<[\n]\ndefault> \n"
+    );
 }

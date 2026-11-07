@@ -5,9 +5,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use rump::core::assignment::{Assignment, KeyValue, Value};
+use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
-use rump::server::engine::{Engine, Response};
+use rump::server::engine::{Engine, InvalidExpression, Response};
 
 /// Counts allocations per thread, so tests running in parallel don't see
 /// each other's.
@@ -162,13 +163,23 @@ fn multi_valued_query_allocations_do_not_grow_with_bucket_count() {
     assert_eq!(few, many, "2 buckets: {few} allocations, 6 buckets: {many}");
 }
 
+/// Parses `text` and runs it, as the console does. Parsing is part of what
+/// the engine tests below count.
+fn execute<'e>(
+    engine: &'e mut Engine,
+    text: &str,
+) -> Result<Response<'e>, InvalidExpression> {
+    let command = CommandParser::new().parse_str(text).expect("valid command");
+    engine.execute(command)
+}
+
 /// An engine holding `n` documents, all matched by `MATCH {a=1}`.
 fn engine_matching_all(n: usize) -> Engine {
     let mut engine = Engine::new();
     for i in 0..n {
         let insert =
             format!("INSERT a IN {{1}} MATCHING {{id={i} name='doc{i}'}}");
-        engine.execute(&insert).expect("valid INSERT");
+        execute(&mut engine, &insert).expect("valid INSERT");
     }
     engine
 }
@@ -182,7 +193,7 @@ fn engine_match_does_not_allocate_per_document() {
     let mut many_docs = engine_matching_all(1000);
 
     let run = |engine: &mut Engine, expected: usize| {
-        allocations(|| match engine.execute("MATCH {a=1}") {
+        allocations(|| match execute(engine, "MATCH {a=1}") {
             Ok(Response::Documents(docs)) => assert_eq!(docs.len(), expected),
             other => panic!("expected documents, got {other:?}"),
         })
@@ -203,10 +214,41 @@ fn engine_match_does_not_copy_strings_from_the_command() {
     let mut engine = engine_matching_all(1);
     let mut run = |text: &str| {
         allocations(|| {
-            engine.execute(text).expect("valid MATCH");
+            execute(&mut engine, text).expect("valid MATCH");
         })
     };
     let ints = run("MATCH {a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8}");
     let strings = run("MATCH {a=1 b='x' c='y' d='z' e='w' f='v' g='u' h='t'}");
     assert_eq!(ints, strings, "integers: {ints}, strings: {strings}");
+}
+
+/// What the server does with a received `MATCH` (#18): validate the bytes
+/// and borrow a `Command` from them. String values cost no more allocations
+/// than integers, so nothing is copied out of the frame (#15).
+#[test]
+fn decoding_an_archived_match_does_not_copy_strings() {
+    use rkyv::rancor;
+    use rump::core::commands::ast::Command;
+    use rump::core::wire;
+
+    let archive = |text: &str| {
+        let parsed = CommandParser::new().parse_str(text).expect("parses");
+        rkyv::to_bytes::<rancor::Error>(&wire::Command::from(&parsed))
+            .expect("serializes")
+    };
+    let decode = |bytes: &[u8]| {
+        allocations(|| {
+            let archived =
+                rkyv::access::<wire::ArchivedCommand, rancor::Error>(bytes)
+                    .expect("valid");
+            let command = Command::try_from(archived).expect("valid command");
+            assert!(matches!(command, Command::Match { .. }));
+        })
+    };
+    let ints = decode(&archive("MATCH {a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8}"));
+    let strings = decode(&archive(
+        "MATCH {a=1 b='x' c='y' d='z' e='w' f='v' g='u' h='t'}",
+    ));
+    assert_eq!(ints, strings, "integers: {ints}, strings: {strings}");
+    assert!(ints <= 1, "only the key-value Vec: {ints} allocations");
 }

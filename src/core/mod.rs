@@ -7,3 +7,4 @@ pub mod expr;
 pub mod index;
 pub mod lexer;
 pub mod term;
+pub mod wire;

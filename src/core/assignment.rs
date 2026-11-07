@@ -62,9 +62,16 @@ impl ValueRef<'_> {
 /// Renders in query syntax: strings single-quoted.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.as_ref().fmt(f)
+    }
+}
+
+/// Like [`Value`]'s.
+impl fmt::Display for ValueRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Value::String(s) => write!(f, "'{s}'"),
-            Value::Integer(i) => write!(f, "{i}"),
+            ValueRef::String(s) => write!(f, "'{s}'"),
+            ValueRef::Integer(i) => write!(f, "{i}"),
         }
     }
 }
