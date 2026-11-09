@@ -18,7 +18,7 @@ use super::posting::{ConjunctionId, PostingEntry};
 /// seek(10):      pos → 5, current() = 12      (first id ≥ 10)
 /// seek(13):      pos → 6, current() = None    (past the end: exhausted)
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 struct Cursor<'a> {
     pos: usize,
     postings: &'a [PostingEntry],
@@ -67,7 +67,8 @@ impl<'a> Cursor<'a> {
 /// One key of the assignment, read as a single sorted stream of entries: the
 /// merge of the posting lists of every value the assignment gives that key.
 /// [`MatchList`] needs exactly one line per key, because `k` counts keys,
-/// not values. Lines compare by their head, exhausted lines last.
+/// not values. It orders lines by their head through a `SortKey`, a packed
+/// copy of it, exhausted lines last.
 ///
 /// A key with one value, e.g. `{city='NYC'}`, is one cursor and nothing else:
 ///
@@ -113,7 +114,7 @@ impl<'a> Cursor<'a> {
 ///   lines, to refresh its sort key) but moves it far less often, so the
 ///   minimum is recomputed only when the line moves. For a one-value line
 ///   it's simply `first`'s entry; the cache matters for merged lines.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct MatchLine<'a> {
     /// The first value's list. Inline, so a one-value key allocates nothing.
     first: Cursor<'a>,
@@ -208,24 +209,6 @@ impl<'a> MatchLine<'a> {
     }
 }
 
-impl Ord for MatchLine<'_> {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        let entry_a = self.current();
-        let entry_b = other.current();
-
-        let entry_a_is_none = entry_a.is_none();
-        let entry_b_is_none = entry_b.is_none();
-        entry_a_is_none
-            .cmp(&entry_b_is_none)
-            .then(entry_a.cmp(&entry_b))
-    }
-}
-
-impl PartialOrd for MatchLine<'_> {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
 /// Spare cursor buffers for merged lines. A query builds its lines again for
 /// every size bucket; recycling the last bucket's buffers means each
 /// multi-valued key's cursors are allocated once per query, not per bucket.
@@ -782,17 +765,23 @@ mod tests {
     }
 
     proptest! {
-        /// `SortKey` order is the lines' own order.
+        /// `SortKey` orders lines by their current entry (negated before
+        /// positive on one id), exhausted lines last.
         #[test]
-        fn sort_key_of_matches_line_order(
+        fn sort_key_orders_by_entry_then_exhausted(
             a in prop::option::of((0usize..50, any::<bool>())),
             b in prop::option::of((0usize..50, any::<bool>())),
         ) {
-            let line_of = |e: Option<(usize, bool)>| {
-                line(e.map(|(id, n)| PostingEntry::new(id, n)).into_iter().collect())
+            let entry = |e: Option<(usize, bool)>| {
+                e.map(|(id, n)| PostingEntry::new(id, n))
             };
-            let (a, b) = (line_of(a), line_of(b));
-            prop_assert_eq!(SortKey::of(&a).cmp(&SortKey::of(&b)), a.cmp(&b));
+            let (ea, eb) = (entry(a), entry(b));
+            let (la, lb) = (line(ea.into_iter().collect()), line(eb.into_iter().collect()));
+            let expected = |e: Option<PostingEntry>| (e.is_none(), e);
+            prop_assert_eq!(
+                SortKey::of(&la).cmp(&SortKey::of(&lb)),
+                expected(ea).cmp(&expected(eb))
+            );
         }
 
         /// `next` yields, in order, each id on at least `k` lines (at least
