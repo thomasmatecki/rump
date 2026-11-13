@@ -327,7 +327,7 @@ impl<'a> MatchList<'a> {
         // match list will return a conjunction id if and only if it is present
         // in at least k of the match lines and the operations is not negated.
         // k=0 also needs one line: bucket 0 comes with an always-satisfied
-        // line from `ConjunctionIndex::match_lists_for`.
+        // line from `ConjunctionIndex::match_lines`.
         let j = k.saturating_sub(1);
         order.clear();
         order.extend(v.iter().enumerate().map(|(line, l)| Slot {

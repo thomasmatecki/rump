@@ -47,7 +47,7 @@ use posting::{ConjunctionId, PostingEntry, PostingList};
 /// - A key-value's lists are a `Vec` indexed by size, grown on insert to the
 ///   largest size it's posted at; sizes it skips hold empty lists.
 /// - Size-0 conjunctions are also listed positively in `zero` (`[(c4, ∈)]`
-///   here); see [`match_lists_for`](Self::match_lists_for).
+///   here); see the `zero` field.
 pub struct ConjunctionIndex {
     /// Each key-value's posting lists, indexed by conjunction size. A query
     /// looks each of its key-values up once, then reaches every size bucket
@@ -131,14 +131,10 @@ impl ConjunctionIndex {
         }
     }
 
-    /// Builds a [`MatchList`] over the size-`size` bucket for `assignment`.
-    ///
-    /// Bucket 0 always gets the `zero` line, which every assignment satisfies.
-    /// It counts as the one line a size-0 conjunction needs, and the
-    /// assignment's lines can only knock conjunctions out of it with negated
-    /// entries.
-    ///
-    /// The result borrows the index's posting lists rather than copying them.
+    /// Builds a [`MatchList`] over the size-`size` bucket for `assignment`,
+    /// borrowing the index's posting lists. Test-only, to check one bucket:
+    /// queries scan every bucket through [`match_iter`](Self::match_iter).
+    #[cfg(test)]
     pub fn match_lists_for(
         &self,
         assignment: &[impl AsKeyValue],
@@ -156,10 +152,14 @@ impl ConjunctionIndex {
     }
 
     /// The lines for bucket `size`: one per key of `groups` with a posting
-    /// list there, plus `zero` in bucket 0. Fills `lines` after clearing it,
-    /// so a caller scanning several buckets reuses one allocation; `lists` is
-    /// scratch, reused the same way, and merged lines take their cursor
-    /// buffers from `pool`.
+    /// list there, plus `zero` in bucket 0. Every assignment satisfies `zero`:
+    /// it counts as the one line a size-0 conjunction needs, and the
+    /// assignment's lines can only knock conjunctions out of it with negated
+    /// entries.
+    ///
+    /// Fills `lines` after clearing it, so a caller scanning several buckets
+    /// reuses one allocation; `lists` is scratch, reused the same way, and
+    /// merged lines take their cursor buffers from `pool`.
     fn match_lines<'a>(
         &'a self,
         groups: &KeyGroups<'a>,
