@@ -27,7 +27,7 @@ default>> MATCH {city='NYC' age=25};
 So,
  * A _boolean expression_ is associated with a _document_ in the index.
  * The input to the `MATCH` command is called an _assignment_.
- * The output is set of documents.
+ * The output is a set of documents.
 
 That's the gist.
 
