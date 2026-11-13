@@ -131,28 +131,6 @@ impl ConjunctionIndex {
         }
     }
 
-    /// Builds a [`MatchList`] over the size-`size` bucket for `assignment`,
-    /// borrowing the index's posting lists. Test-only, to check one bucket:
-    /// queries scan every bucket through [`match_iter`](Self::match_iter).
-    #[cfg(test)]
-    pub fn match_lists_for(
-        &self,
-        assignment: &[impl AsKeyValue],
-        size: usize,
-    ) -> MatchList<'_> {
-        let mut iter = MatchIter::new(self, assignment);
-        iter.start_bucket(size);
-        iter.current
-    }
-
-    /// Test-only: how many (key-value, size) posting lists the index holds,
-    /// empty ones included. Used to assert that queries do not mutate the
-    /// index. See #3.
-    #[cfg(test)]
-    pub fn posting_list_count(&self) -> usize {
-        self.index.values().map(Vec::len).sum()
-    }
-
     /// Scans only buckets `0..=min(distinct keys, largest size)`. A
     /// conjunction that needs more keys than the assignment has can't match.
     ///
@@ -358,6 +336,27 @@ mod tests {
     use test_case::test_case;
 
     use lazy_static::lazy_static;
+
+    impl ConjunctionIndex {
+        /// A [`MatchList`] over the size-`size` bucket for `assignment`, to
+        /// check one bucket; queries scan every bucket through `match_iter`.
+        fn match_lists_for(
+            &self,
+            assignment: &[impl AsKeyValue],
+            size: usize,
+        ) -> MatchList<'_> {
+            let mut iter = MatchIter::new(self, assignment);
+            iter.start_bucket(size);
+            iter.current
+        }
+
+        /// How many (key-value, size) posting lists the index holds, empty
+        /// ones included. Used to assert that queries do not mutate the
+        /// index. See #3.
+        fn posting_list_count(&self) -> usize {
+            self.index.values().map(Vec::len).sum()
+        }
+    }
 
     /// The simplified conjunction of `terms`, which must be satisfiable.
     fn conj(terms: Vec<Term>) -> Conjunction {

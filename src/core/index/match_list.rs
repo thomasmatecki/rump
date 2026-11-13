@@ -1,9 +1,5 @@
 //! Query-time k-way merge over posting lists.
 
-use std::ops::{Index, IndexMut};
-
-#[cfg(test)]
-use super::posting::PostingList;
 use super::posting::{ConjunctionId, PostingEntry};
 
 /// A position in one posting list, borrowed from the index. Moving it only
@@ -135,15 +131,10 @@ impl<'a> MatchLine<'a> {
     /// line, so the key counts once toward `k` however many values the
     /// assignment has for it. The lists are merged as the line advances, not
     /// copied. Entries are deduplicated by `conj_id`; a negated entry wins,
-    /// since `key ∉ {..}` fails if any assigned value is excluded.
+    /// since `key ∉ {..}` fails if any assigned value is excluded. The extra
+    /// cursors' buffer comes from `pool`.
     ///
     /// Panics if `lists` is empty.
-    pub fn merged(lists: &[&'a [PostingEntry]]) -> Self {
-        Self::merged_from(lists, &mut CursorPool::default())
-    }
-
-    /// Like [`merged`](Self::merged), with the extra cursors' buffer taken
-    /// from `pool` rather than allocated.
     pub(super) fn merged_from(
         lists: &[&'a [PostingEntry]],
         pool: &mut CursorPool<'a>,
@@ -426,24 +417,12 @@ impl<'a> MatchList<'a> {
         (self.v, self.order)
     }
 
-    /// Number of match lines, not number of matches.
+    /// Number of match lines, not number of matches. Test-only, and here
+    /// rather than in a `tests` module because `index`'s tests use it and
+    /// only this module can read `v`.
+    #[cfg(test)]
     pub fn size(&self) -> usize {
         self.v.len()
-    }
-}
-
-/// By position in the lines given to [`MatchList::new`], not sorted order.
-impl<'a> Index<usize> for MatchList<'a> {
-    type Output = MatchLine<'a>;
-
-    fn index(&self, index: usize) -> &Self::Output {
-        &self.v[index]
-    }
-}
-
-impl IndexMut<usize> for MatchList<'_> {
-    fn index_mut(&mut self, index: usize) -> &mut Self::Output {
-        &mut self.v[index]
     }
 }
 
@@ -532,6 +511,14 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::core::index::posting::PostingList;
+
+    impl<'a> MatchLine<'a> {
+        /// [`merged_from`](Self::merged_from) with a throwaway pool.
+        fn merged(lists: &[&'a [PostingEntry]]) -> Self {
+            Self::merged_from(lists, &mut CursorPool::default())
+        }
+    }
 
     /// A line over `entries`, leaked so it outlives the test's `MatchList`.
     fn line(entries: PostingList) -> MatchLine<'static> {

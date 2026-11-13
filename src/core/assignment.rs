@@ -202,7 +202,7 @@ impl Hash for KeyValue {
 
 /// The attributes a `MATCH` tests stored expressions against, borrowed from
 /// the command. A key may repeat to express a multi-valued attribute; see
-/// [`MatchLine::merged`](crate::core::index::match_list::MatchLine::merged).
+/// [`MatchLine`](crate::core::index::match_list::MatchLine).
 pub type Assignment<'a> = [KeyValueRef<'a>];
 
 #[cfg(test)]
