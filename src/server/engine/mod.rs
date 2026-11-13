@@ -35,8 +35,8 @@ pub trait Engine {
     ) -> Result<usize, InvalidExpression>;
 
     /// Every stored document whose expression `assignment` satisfies, in
-    /// insertion order, each at most once. A key may repeat in
-    /// `assignment`: that is a multi-valued attribute.
+    /// insertion order, each at most once. An attribute may repeat in
+    /// `assignment`, giving it several values.
     fn match_(&self, assignment: &Assignment<'_>) -> Vec<&Document>;
 
     /// Runs a command the caller has parsed. An `INSERT`'s expression is

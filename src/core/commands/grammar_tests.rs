@@ -98,7 +98,7 @@ fn parse_match_command_with_space_separated_fields() {
 
 #[test]
 fn parse_match_allows_repeated_keys() {
-    // A repeated key is a multi-valued attribute.
+    // A repeated attribute has several values.
     let c = grammar::CommandParser::new().parse_str("MATCH {tag='a' tag='b'}");
     assert_eq!(
         c.unwrap(),

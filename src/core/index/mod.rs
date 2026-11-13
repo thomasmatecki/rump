@@ -131,8 +131,9 @@ impl ConjunctionIndex {
         }
     }
 
-    /// Scans only buckets `0..=min(distinct keys, largest size)`. A
-    /// conjunction that needs more keys than the assignment has can't match.
+    /// Scans only buckets `0..=min(distinct attributes, largest size)`. A
+    /// conjunction that needs more attributes than the assignment has can't
+    /// match.
     ///
     /// Takes owned or borrowed key-values, e.g. a parsed `MATCH`'s
     /// [`Assignment`](crate::core::assignment::Assignment) or a
@@ -150,7 +151,7 @@ pub struct MatchIter<'a> {
     groups: KeyGroups<'a>,
     next_size: usize,
     max_size: usize,
-    /// At most one line per key, plus `zero`.
+    /// At most one line per attribute, plus `zero`.
     lines_capacity: usize,
     lists: Vec<&'a [PostingEntry]>,
     pool: CursorPool<'a>,
@@ -192,17 +193,18 @@ impl<'a> MatchIter<'a> {
         self.current = MatchList::with_buffers(size, lines, order);
     }
 
-    /// Pushes the lines for bucket `size`: one per key with a posting list
-    /// there, plus `zero` in bucket 0. Every assignment satisfies `zero`: it
-    /// counts as the one line a size-0 conjunction needs, and the
+    /// Pushes the lines for bucket `size`: one per attribute with a posting
+    /// list there, plus `zero` in bucket 0. Every assignment satisfies
+    /// `zero`: it counts as the one line a size-0 conjunction needs, and the
     /// assignment's lines can only knock conjunctions out of it with negated
     /// entries.
     ///
     /// `lists` is scratch, reused across buckets, and merged lines take
     /// their cursor buffers from `pool`.
     fn push_lines(&mut self, size: usize, lines: &mut Vec<MatchLine<'a>>) {
-        // One match line per distinct key, not per (key, value): `k` counts
-        // keys, so several values of one key must not satisfy it alone.
+        // One match line per attribute, not per (key, value): `k` counts
+        // attributes, so several values of one attribute must not satisfy it
+        // alone.
         for group in self.groups.iter() {
             self.lists.clear();
             self.lists.extend(
@@ -250,14 +252,14 @@ impl Default for ConjunctionIndex {
 }
 
 /// The key-value pairs of an assignment that an index contains, in groups
-/// by key.
+/// by attribute.
 ///
 /// Each pair has its posting lists, one list for each conjunction size. The
 /// index has no postings for the other pairs of the assignment, so they are
 /// not in a group.
 ///
-/// The pairs are in key order. Thus, the values of one key are next to each
-/// other, and [`iter`](Self::iter) finds each group with one scan.
+/// The pairs are in key order. Thus, the values of one attribute are next to
+/// each other, and [`iter`](Self::iter) finds each group with one scan.
 ///
 /// [`new`](Self::new) makes the groups one time for each query. It does all
 /// the hash lookups of the query.
@@ -290,17 +292,17 @@ impl<'a> KeyGroups<'a> {
                     by_size,
                 }),
         );
-        // Stable, so a key's values keep their order.
+        // Stable, so an attribute's values keep their order.
         kvs.sort_by_key(|p| p.key);
         Self(kvs)
     }
 
-    /// One slice per distinct key.
+    /// One slice per attribute.
     fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a>]> {
         self.0.chunk_by(|a, b| a.key == b.key)
     }
 
-    /// Number of distinct keys.
+    /// Number of distinct attributes.
     fn len(&self) -> usize {
         self.iter().count()
     }
@@ -574,7 +576,7 @@ mod tests {
     }
 
     /// A multi-valued assignment hits `tag ∈ {a, b}` through two values of
-    /// one key; the conjunction is still yielded only once.
+    /// one attribute; the conjunction is still yielded only once.
     #[test]
     fn conjunction_index_match_iter_multivalued_assignment_yields_one_match() {
         let mut inverted_index = ConjunctionIndex::new();
@@ -597,7 +599,7 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// Two values of one key must not stand in for a second required key:
+    /// Two values of one attribute must not stand in for a second one:
     /// `tag ∈ {a, b} ∧ color ∈ {red}` needs `color`, which is absent.
     #[test]
     fn conjunction_index_match_iter_multivalued_key_counts_once_toward_k() {
@@ -670,7 +672,7 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// With the negated key absent from the assignment, `state ∉ {CA, NY}` is
+    /// With the negated attribute absent from the assignment, `state ∉ {CA, NY}` is
     /// vacuously satisfied.
     #[test]
     fn conjunction_index_match_iter_all_negative_conjunction_key_absent() {
@@ -772,7 +774,7 @@ mod tests {
     // paired with a `TODO(#N)` comment at the site that needs fixing.
 
     /// TODO(#20): `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by `{tag=a, tag=b}`,
-    /// but its size is 2 and key `tag` makes only one match line.
+    /// but its size is 2 and attribute `tag` makes only one match line.
     #[test]
     #[ignore = "#20"]
     fn conjunction_index_match_iter_incomparable_positive_terms_on_one_key() {

@@ -129,7 +129,7 @@ flowchart LR
 
 ### assignment
 
-Same shape as `document`; only the meaning of a repeated key differs (see
+Same shape as `document`; only the meaning of a repeated field differs (see
 [Semantics](#semantics)).
 
 ```mermaid
@@ -240,7 +240,7 @@ A repeated key means different things in the two field lists:
 - **Errors inside the expression** come from the server's parser, so their
   positions are relative to the expression text, not the command.
 - **Values** are only integers and strings. Sets such as `{1, 2}` can't be a
-  document or assignment value; repeat the key in an assignment instead.
+  document or assignment value; repeat the attribute in an assignment instead.
 - **Integers** are non-negative decimal `i64` values. A literal that overflows
   `i64` is a parse error (`CommandError::IntegerOverflow`). `-` is only a
   token inside an expression.

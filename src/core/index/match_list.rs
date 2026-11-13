@@ -60,24 +60,26 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// One key of the assignment, read as a single sorted stream of entries: the
-/// merge of the posting lists of every value the assignment gives that key.
-/// [`MatchList`] needs exactly one line per key, because `k` counts keys,
-/// not values.
+/// One attribute of the assignment, read as a single sorted stream of
+/// entries: the merge of the posting lists of every value the assignment
+/// gives that attribute. [`MatchList`] needs exactly one line per attribute,
+/// because `k` counts attributes, not values.
 ///
 /// A line doesn't remember its current entry. Each move returns the new
 /// one, and [`MatchList`] keeps it in the line's `SortKey`, so the entry is
 /// cached in one place.
 ///
-/// A key with one value, e.g. `{city='NYC'}`, is one cursor and nothing else:
+/// An attribute with one value, e.g. `{city='NYC'}`, is one cursor and
+/// nothing else:
 ///
 /// ```text
 /// Single  (city,NYC)  [ 2 ][ 5 ][ 9 ]       current 2
 ///                       ↑
 /// ```
 ///
-/// A key with several values, e.g. `{tag='a' tag='b'}`, gets a cursor per
-/// value, and its current entry is the smallest under any of them:
+/// An attribute with several values, e.g. `{tag='a' tag='b'}`, gets a
+/// cursor per value, and its current entry is the smallest under any of
+/// them:
 ///
 /// ```text
 /// Merged  (tag,a)  [ 1 ][ 4 ][ 7 ][ 9 ]
@@ -98,16 +100,17 @@ impl<'a> Cursor<'a> {
 /// advance_past(9)     (end)    (end)    None  exhausted
 /// ```
 ///
-/// Why two variants: most keys have one value, and `Single` holds its
-/// cursor inline, so it allocates nothing and each move is one cursor
-/// operation, with no minimum to take. Only a multi-valued key is `Merged`,
-/// and its buffer comes from a `CursorPool`.
+/// Why two variants: a one-value attribute needs no merging, so `Single`
+/// holds its cursor inline: it allocates nothing, and each move is one
+/// cursor operation with no minimum to take. `Merged` pays for the merge only
+/// where an attribute has several values, and its buffer comes from a
+/// `CursorPool`.
 #[derive(Debug)]
 pub(super) enum MatchLine<'a> {
-    /// One value for the key: its list's cursor.
+    /// One value for the attribute: its list's cursor.
     Single(Cursor<'a>),
-    /// Several values for the key: one cursor per value's list. Taken from,
-    /// and given back to, a [`CursorPool`].
+    /// Several values for the attribute: one cursor per value's list. Taken
+    /// from, and given back to, a [`CursorPool`].
     Merged(Vec<Cursor<'a>>),
 }
 
@@ -116,12 +119,12 @@ impl<'a> MatchLine<'a> {
         Self::Single(Cursor::new(postings))
     }
 
-    /// Merges the posting lists of several values of the *same* key into one
-    /// line, so the key counts once toward `k` however many values the
-    /// assignment has for it. The lists are merged as the line advances, not
-    /// copied. Entries are deduplicated by `conj_id`; a negated entry wins,
-    /// since `key ∉ {..}` fails if any assigned value is excluded. The
-    /// cursors' buffer comes from `pool`.
+    /// Merges the posting lists of several values of the *same* attribute
+    /// into one line, so the attribute counts once toward `k` however many
+    /// values the assignment has for it. The lists are merged as the line
+    /// advances, not copied. Entries are deduplicated by `conj_id`; a negated
+    /// entry wins, since `key ∉ {..}` fails if any assigned value is
+    /// excluded. The cursors' buffer comes from `pool`.
     pub(super) fn merged_from(
         lists: &[&'a [PostingEntry]],
         pool: &mut CursorPool<'a>,
@@ -173,11 +176,12 @@ impl<'a> MatchLine<'a> {
 
 /// Spare cursor buffers for merged lines. A query builds its lines again for
 /// every size bucket; recycling the last bucket's buffers means each
-/// multi-valued key's cursors are allocated once per query, not per bucket.
+/// multi-valued attribute's cursors are allocated once per query, not per
+/// bucket.
 #[derive(Debug, Default)]
 pub(super) struct CursorPool<'a> {
     spare: Vec<Vec<Cursor<'a>>>,
-    /// The most buffers a bucket can hand back: one per key.
+    /// The most buffers a bucket can hand back: one per attribute.
     keys: usize,
 }
 
@@ -410,7 +414,8 @@ impl Iterator for MatchList<'_> {
     /// ascending id order, or `None` once no more can.
     ///
     /// A `conj_id` matches when it sits on at least `k` lines (one line per
-    /// assignment key, so `k` distinct keys hit it) and on no negated entry.
+    /// assignment attribute, so `k` distinct attributes hit it) and on no
+    /// negated entry.
     ///
     /// # How it works
     ///
@@ -453,10 +458,10 @@ impl Iterator for MatchList<'_> {
         while let Some(conj_j) = self.line(self.j).map(|e| e.conj_id()) {
             let first = self.line(0)?;
             if first.conj_id() == conj_j {
-                // Lines `0..=j` are all on `conj_j`: `k` keys hit it.
+                // Lines `0..=j` are all on `conj_j`: `k` attributes hit it.
                 if first.is_negated() {
                     // Case 2: a negated entry sorts first, so one of the
-                    // keys excludes `conj_j`. Move every line past it.
+                    // attributes excludes `conj_j`. Move every line past it.
                     let m = self.step_off(conj_j);
                     self.resettle(m);
                 } else {

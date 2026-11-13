@@ -470,7 +470,7 @@ mod tests {
 
     const KEYS: [&str; 3] = ["a", "b", "c"];
 
-    /// Multi-valued: each key maps to zero or more values.
+    /// Multi-valued: each attribute maps to zero or more values.
     type Assignment = HashMap<&'static str, Vec<i64>>;
 
     fn arb_term() -> impl Strategy<Value = Term> {

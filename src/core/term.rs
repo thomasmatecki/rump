@@ -85,7 +85,8 @@ impl Conjunction {
     /// - `k ∈ A ∧ k ∈ B` with `A ⊆ B` → `k ∈ A`
     ///
     /// Other `∈` terms on one key are deliberately *not* intersected: with
-    /// multi-valued keys, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by `{a, b}`.
+    /// multi-valued attributes, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by
+    /// `{a, b}`.
     pub fn simplify<'a>(
         terms: impl IntoIterator<Item = &'a Term>,
     ) -> Option<Conjunction> {
@@ -112,8 +113,8 @@ impl Conjunction {
     }
 
     // TODO(#20): two `∈` terms on one key that `simplify` can't merge count
-    // twice here, but the query side makes one match line per key, so the
-    // conjunction never matches.
+    // twice here, but the query side makes one match line per attribute, so
+    // the conjunction never matches.
     /// Number of positive terms. This is the `k` bucket the conjunction is
     /// filed under. Negated terms don't count because they can only
     /// disqualify a match. An all-negative conjunction has size 0.

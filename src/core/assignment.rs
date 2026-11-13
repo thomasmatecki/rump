@@ -201,8 +201,8 @@ impl Hash for KeyValue {
 }
 
 /// The attributes a `MATCH` tests stored expressions against, borrowed from
-/// the command. A key may repeat to express a multi-valued attribute: the
-/// index merges a key's values into one match line, so the key counts once.
+/// the command. An attribute may repeat with several values; the index
+/// merges them into one match line, so the attribute counts once.
 pub type Assignment<'a> = [KeyValueRef<'a>];
 
 #[cfg(test)]

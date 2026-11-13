@@ -79,8 +79,8 @@ ExprToken: () = {
 Document: Document = "{" <fields:Fields<OwnedField>> "}" =>? Document::new(fields)
     .map_err(|key| ParseError::User { error: CommandError::DuplicateField(key) });
 
-/// ::= "{" Fields "}". Unlike a document, a key may repeat: that is a
-/// multi-valued attribute. Borrowed from the input, since a `MATCH` only
+/// ::= "{" Fields "}". Unlike a document's fields, an attribute may repeat,
+/// giving it several values. Borrowed from the input, since a `MATCH` only
 /// looks its values up.
 Assignment: Vec<KeyValueRef<'input>> = "{" <Fields<FieldValue>> "}";
 
