@@ -176,7 +176,7 @@ impl ConjunctionIndex {
             lists.extend(
                 group
                     .iter()
-                    .filter_map(|(_, by_size)| by_size.get(size))
+                    .filter_map(|p| p.by_size.get(size))
                     .filter(|list| !list.is_empty())
                     .map(Vec::as_slice),
             );
@@ -278,11 +278,26 @@ impl Default for ConjunctionIndex {
     }
 }
 
-/// An assignment's key-values that the index has postings for, each resolved
-/// to its lists by size, and sorted by key so each key's values sit next to
-/// each other. Built once per query: these are the query's only hash lookups,
-/// and grouping is then a scan.
-struct KeyGroups<'a>(Vec<(&'a str, &'a [PostingList])>);
+/// The key-value pairs of an assignment that an index contains, in groups
+/// by key.
+///
+/// Each pair has its posting lists, one list for each conjunction size. The
+/// index has no postings for the other pairs of the assignment, so they are
+/// not in a group.
+///
+/// The pairs are in key order. Thus, the values of one key are next to each
+/// other, and [`iter`](Self::iter) finds each group with one scan.
+///
+/// [`new`](Self::new) makes the groups one time for each query. It does all
+/// the hash lookups of the query.
+struct KeyGroups<'a>(Vec<KeyPostings<'a>>);
+
+/// One key-value of the assignment that the index contains: its key, and
+/// its posting lists by conjunction size.
+struct KeyPostings<'a> {
+    key: &'a str,
+    by_size: &'a [PostingList],
+}
 
 impl<'a> KeyGroups<'a> {
     /// The keys are borrowed from the index's copy, so the groups live as
@@ -299,16 +314,19 @@ impl<'a> KeyGroups<'a> {
                 .filter_map(|kv| {
                     index.index.get_key_value(kv as &dyn AsKeyValue)
                 })
-                .map(|(kv, by_size)| (kv.key(), &by_size[..])),
+                .map(|(kv, by_size)| KeyPostings {
+                    key: kv.key(),
+                    by_size,
+                }),
         );
         // Stable, so a key's values keep their order.
-        kvs.sort_by(|a, b| a.0.cmp(b.0));
+        kvs.sort_by_key(|p| p.key);
         Self(kvs)
     }
 
     /// One slice per distinct key.
-    fn iter(&self) -> impl Iterator<Item = &[(&'a str, &'a [PostingList])]> {
-        self.0.chunk_by(|a, b| a.0 == b.0)
+    fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a>]> {
+        self.0.chunk_by(|a, b| a.key == b.key)
     }
 
     /// Number of distinct keys.
