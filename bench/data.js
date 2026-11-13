@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794575388280,
+  "lastUpdate": 1794585461854,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -864,6 +864,114 @@ window.BENCHMARK_DATA = {
             "value": 110.65,
             "unit": "% of baseline",
             "extra": "head 46.5 µs, baseline 42.0 µs, noise 0.0%, AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "a2329c1a9d34195dffd824c9efdb4f9136dfad6e",
+          "message": "[readability] Call the assignment's keys attributes; drop the one-value assumption\n\nDocs about a MATCH assignment now say attribute where they said key;\nthe stored expressions' terms and the index's (key, value) lists keep\nkey. MatchLine's docs no longer claim most attributes have one value:\nSingle is the no-merge case, Merged pays only where an attribute has\nseveral.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-13T14:52:08Z",
+          "tree_id": "6c57dd2f3ab432b6776eb462b2cf23163d1f69a9",
+          "url": "https://github.com/thomasmatecki/rump/commit/a2329c1a9d34195dffd824c9efdb4f9136dfad6e"
+        },
+        "date": 1794585458791,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 73.36,
+            "unit": "% of baseline",
+            "extra": "head 3,176.4 µs, baseline 4,330.0 µs, noise 0.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 58.91,
+            "unit": "% of baseline",
+            "extra": "head 3,108.4 µs, baseline 5,276.9 µs, noise 6.2%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 35.03,
+            "unit": "% of baseline",
+            "extra": "head 331.8 µs, baseline 947.1 µs, noise 2.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 32.19,
+            "unit": "% of baseline",
+            "extra": "head 2,817.4 µs, baseline 8,752.4 µs, noise 4.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 31.52,
+            "unit": "% of baseline",
+            "extra": "head 28,959.6 µs, baseline 91,875.0 µs, noise 3.6%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 90.21,
+            "unit": "% of baseline",
+            "extra": "head 5.9 µs, baseline 6.6 µs, noise 1.7%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 86.11,
+            "unit": "% of baseline",
+            "extra": "head 46.5 µs, baseline 54.0 µs, noise 2.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 92.61,
+            "unit": "% of baseline",
+            "extra": "head 1,063.6 µs, baseline 1,148.5 µs, noise 0.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 94.93,
+            "unit": "% of baseline",
+            "extra": "head 299.0 µs, baseline 314.9 µs, noise 4.6%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 90.82,
+            "unit": "% of baseline",
+            "extra": "head 2,734.1 µs, baseline 3,010.4 µs, noise 2.0%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 88.98,
+            "unit": "% of baseline",
+            "extra": "head 23,710.4 µs, baseline 26,645.8 µs, noise 1.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 95.42,
+            "unit": "% of baseline",
+            "extra": "head 0.4 µs, baseline 0.4 µs, noise 0.6%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 84.95,
+            "unit": "% of baseline",
+            "extra": "head 1.9 µs, baseline 2.3 µs, noise 2.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 81.03,
+            "unit": "% of baseline",
+            "extra": "head 18.9 µs, baseline 23.4 µs, noise 1.8%, AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
