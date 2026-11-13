@@ -147,14 +147,33 @@ impl ConjunctionIndex {
 /// What [`ConjunctionIndex::match_iter`] returns: scans the buckets in
 /// order, one [`MatchList`] at a time, refilling the same buffers for each.
 pub struct MatchIter<'a> {
+    /// The index being queried. Borrowed for the whole query, so it can't
+    /// change until the iterator is dropped. Read for its `zero` list.
     index: &'a ConjunctionIndex,
+    /// The assignment's attributes that the index knows, each with its
+    /// posting lists by size. Built once in `new`, by the query's only hash
+    /// lookups; every bucket reads it again.
     groups: KeyGroups<'a>,
+    /// The bucket `next` starts once `current` runs out.
     next_size: usize,
+    /// The last bucket to scan: the smaller of the number of attributes and
+    /// the largest size in the index. A conjunction needing more attributes
+    /// than the assignment has can't match.
     max_size: usize,
-    /// At most one line per attribute, plus `zero`.
+    /// At most one line per attribute, plus `zero`. Each bucket reserves
+    /// this much for its lines and order, so only the first bucket
+    /// allocates them.
     lines_capacity: usize,
+    /// Scratch for `push_lines`: one attribute's non-empty lists in the
+    /// bucket being built. Reused for every attribute and bucket.
     lists: Vec<&'a [PostingEntry]>,
+    /// Spare cursor buffers for `Merged` lines, handed back between
+    /// buckets so each attribute with several values allocates its buffer
+    /// once per query.
     pool: CursorPool<'a>,
+    /// The bucket being scanned. Starts as an empty bucket that yields
+    /// nothing, so the first `next` starts bucket 0; each later bucket
+    /// reuses its buffers.
     current: MatchList<'a>,
 }
 
