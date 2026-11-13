@@ -15,7 +15,7 @@ use super::posting::{ConjunctionId, PostingEntry};
 /// seek(13):      pos → 6, current() = None    (past the end: exhausted)
 /// ```
 #[derive(Debug)]
-struct Cursor<'a> {
+pub(super) struct Cursor<'a> {
     pos: usize,
     postings: &'a [PostingEntry],
 }
@@ -63,138 +63,109 @@ impl<'a> Cursor<'a> {
 /// One key of the assignment, read as a single sorted stream of entries: the
 /// merge of the posting lists of every value the assignment gives that key.
 /// [`MatchList`] needs exactly one line per key, because `k` counts keys,
-/// not values. It orders lines by their head through a `SortKey`, a packed
-/// copy of it, exhausted lines last.
+/// not values.
+///
+/// A line doesn't remember its current entry. Each move returns the new
+/// one, and [`MatchList`] keeps it in the line's `SortKey`, so the entry is
+/// cached in one place.
 ///
 /// A key with one value, e.g. `{city='NYC'}`, is one cursor and nothing else:
 ///
 /// ```text
-/// first   (city,NYC)  [ 2 ][ 5 ][ 9 ]
+/// Single  (city,NYC)  [ 2 ][ 5 ][ 9 ]       current 2
 ///                       ↑
-/// rest    []                              no allocation
-/// head    2
 /// ```
 ///
 /// A key with several values, e.g. `{tag='a' tag='b'}`, gets a cursor per
-/// value, and `head` is the smallest entry under any of them:
+/// value, and its current entry is the smallest under any of them:
 ///
 /// ```text
-/// first   (tag,a)  [ 1 ][ 4 ][ 7 ][ 9 ]
+/// Merged  (tag,a)  [ 1 ][ 4 ][ 7 ][ 9 ]
 ///                    ↑
-/// rest[0] (tag,b)  [ 2 ][¬4 ][ 8 ]
+///         (tag,b)  [ 2 ][¬4 ][ 8 ]          current min(1, 2) = 1
 ///                    ↑
-/// head    min(1, 2) = 1
 /// ```
 ///
 /// As the line advances, it yields each id once, whichever lists have it:
 ///
 /// ```text
-///                 first    rest[0]   head
-/// start           1        2         1
-/// advance()       4        2         2     only `first` was on 1
-/// advance()       4        ¬4        ¬4    ¬4 sorts before 4: the negation wins
-/// advance()       7        8         7     both step past 4: 4 is seen once
-/// skip_to(9)      9        (end)     9     every cursor seeks; (tag,b) runs out
-/// advance()       (end)    (end)     None  exhausted
+///                     (tag,a)  (tag,b)  returns
+/// start               1        2        1
+/// advance_past(1)     4        2        2     only (tag,a) was on 1
+/// advance_past(2)     4        ¬4       ¬4    ¬4 sorts before 4: the negation wins
+/// advance_past(4)     7        8        7     both step past 4: 4 is seen once
+/// skip_to(9)          9        (end)    9     every cursor seeks; (tag,b) runs out
+/// advance_past(9)     (end)    (end)    None  exhausted
 /// ```
 ///
-/// Why the three fields:
-///
-/// - `first` and `rest` split the cursors so the common case costs nothing.
-///   Most keys have one value, and a cursor stored inline in `first` with an
-///   empty `rest` needs no heap allocation, where a `Vec` of all the cursors
-///   would allocate for every line of every query. Only a multi-valued key
-///   fills `rest`, and even then it reuses a buffer from a `CursorPool`.
-/// - `head` caches the minimum over the cursors. [`MatchList`] reads a line's
-///   current entry many times per step (to find the candidate, to compare
-///   lines, to refresh its sort key) but moves it far less often, so the
-///   minimum is recomputed only when the line moves. For a one-value line
-///   it's simply `first`'s entry; the cache matters for merged lines.
+/// Why two variants: most keys have one value, and `Single` holds its
+/// cursor inline, so it allocates nothing and each move is one cursor
+/// operation, with no minimum to take. Only a multi-valued key is `Merged`,
+/// and its buffer comes from a `CursorPool`.
 #[derive(Debug)]
-pub struct MatchLine<'a> {
-    /// The first value's list. Inline, so a one-value key allocates nothing.
-    first: Cursor<'a>,
-    /// The key's other values' lists; empty, and unallocated, for one list.
-    /// Taken from, and given back to, a [`CursorPool`].
-    rest: Vec<Cursor<'a>>,
-    /// The smallest entry under any cursor, or `None` once every cursor is
-    /// exhausted. Recomputed whenever the line moves.
-    head: Option<PostingEntry>,
+pub(super) enum MatchLine<'a> {
+    /// One value for the key: its list's cursor.
+    Single(Cursor<'a>),
+    /// Several values for the key: one cursor per value's list. Taken from,
+    /// and given back to, a [`CursorPool`].
+    Merged(Vec<Cursor<'a>>),
 }
 
 impl<'a> MatchLine<'a> {
-    pub fn new(postings: &'a [PostingEntry]) -> Self {
-        Self::with_cursors(Cursor::new(postings), Vec::new())
+    pub(super) fn new(postings: &'a [PostingEntry]) -> Self {
+        Self::Single(Cursor::new(postings))
     }
 
     /// Merges the posting lists of several values of the *same* key into one
     /// line, so the key counts once toward `k` however many values the
     /// assignment has for it. The lists are merged as the line advances, not
     /// copied. Entries are deduplicated by `conj_id`; a negated entry wins,
-    /// since `key ∉ {..}` fails if any assigned value is excluded. The extra
+    /// since `key ∉ {..}` fails if any assigned value is excluded. The
     /// cursors' buffer comes from `pool`.
-    ///
-    /// Panics if `lists` is empty.
     pub(super) fn merged_from(
         lists: &[&'a [PostingEntry]],
         pool: &mut CursorPool<'a>,
     ) -> Self {
-        let (first, rest) = lists.split_first().expect("at least one list");
         let mut cursors = pool.take();
-        cursors.extend(rest.iter().map(|l| Cursor::new(l)));
-        Self::with_cursors(Cursor::new(first), cursors)
+        cursors.extend(lists.iter().map(|l| Cursor::new(l)));
+        Self::Merged(cursors)
     }
 
-    fn with_cursors(first: Cursor<'a>, rest: Vec<Cursor<'a>>) -> Self {
-        let mut line = Self {
-            first,
-            rest,
-            head: None,
-        };
-        line.head = line.min_entry();
-        line
-    }
-
-    fn cursors_mut(&mut self) -> impl Iterator<Item = &mut Cursor<'a>> {
-        std::iter::once(&mut self.first).chain(self.rest.iter_mut())
-    }
-
-    /// Negated entries sort first within a `conj_id`, so the minimum is the
+    /// The smallest entry under any cursor, or `None` once every cursor is
+    /// exhausted. Negated entries sort first within a `conj_id`, so it is the
     /// negation whenever any list has one.
-    fn min_entry(&self) -> Option<PostingEntry> {
-        std::iter::once(&self.first)
-            .chain(&self.rest)
-            .filter_map(Cursor::current)
-            .min()
-            .copied()
-    }
-
-    /// Returns the current entry at the cursor, or None if we've reached the
-    /// end of the postings (EOL).
     #[inline]
-    fn current(&self) -> Option<&PostingEntry> {
-        self.head.as_ref()
-    }
-
-    /// Moves every list to its first entry with an id of at least `conj_id`.
-    #[inline]
-    fn skip_to(&mut self, conj_id: ConjunctionId) {
-        if self.head.is_some_and(|e| e.conj_id() < conj_id) {
-            for cursor in self.cursors_mut() {
-                cursor.seek(conj_id);
+    fn current(&self) -> Option<PostingEntry> {
+        match self {
+            Self::Single(cursor) => cursor.current().copied(),
+            Self::Merged(cursors) => {
+                cursors.iter().filter_map(Cursor::current).min().copied()
             }
-            self.head = self.min_entry();
         }
     }
 
-    /// Moves every list past the current `conj_id`, so it is seen once.
+    /// Moves every list to its first entry with an id of at least `conj_id`,
+    /// and returns the new current entry.
     #[inline]
-    fn advance(&mut self) -> Option<&PostingEntry> {
-        if let Some(conj_id) = self.head.map(PostingEntry::conj_id) {
-            for cursor in self.cursors_mut() {
-                cursor.step_past(conj_id);
+    fn skip_to(&mut self, conj_id: ConjunctionId) -> Option<PostingEntry> {
+        match self {
+            Self::Single(cursor) => cursor.seek(conj_id),
+            Self::Merged(cursors) => {
+                cursors.iter_mut().for_each(|c| c.seek(conj_id));
             }
-            self.head = self.min_entry();
+        }
+        self.current()
+    }
+
+    /// Moves every list past `conj_id`, so it is seen once, and returns the
+    /// new current entry.
+    #[inline]
+    fn advance_past(&mut self, conj_id: ConjunctionId) -> Option<PostingEntry> {
+        match self {
+            Self::Single(cursor) => cursor.step_past(conj_id),
+            Self::Merged(cursors) => {
+                cursors.iter_mut().for_each(|c| c.step_past(conj_id));
+            }
         }
         self.current()
     }
@@ -223,14 +194,13 @@ impl<'a> CursorPool<'a> {
     /// Empties `lines`, keeping their cursor buffers for reuse.
     pub(super) fn recycle(&mut self, lines: &mut Vec<MatchLine<'a>>) {
         for line in lines.drain(..) {
-            let mut rest = line.rest;
-            if rest.capacity() > 0 {
-                rest.clear();
+            if let MatchLine::Merged(mut cursors) = line {
+                cursors.clear();
                 // Sized once, so recycling never grows it.
                 if self.spare.capacity() == 0 {
                     self.spare.reserve(self.keys);
                 }
-                self.spare.push(rest);
+                self.spare.push(cursors);
             }
         }
     }
@@ -274,9 +244,16 @@ pub(super) struct SortKey(PostingEntry);
 impl SortKey {
     const EXHAUSTED: Self = Self(PostingEntry::END);
 
+    /// The key for a line whose current entry is `entry`.
     #[inline]
-    fn of(line: &MatchLine<'_>) -> Self {
-        line.current().map_or(Self::EXHAUSTED, |&e| Self(e))
+    fn from(entry: Option<PostingEntry>) -> Self {
+        entry.map_or(Self::EXHAUSTED, Self)
+    }
+
+    /// The entry, or `None` for an exhausted line.
+    #[inline]
+    fn entry(self) -> Option<PostingEntry> {
+        (!self.is_exhausted()).then_some(self.0)
     }
 
     /// Whether the entry is on `conj_id`, negated or not. `END` is on no
@@ -302,7 +279,7 @@ pub(super) struct Slot {
 
 impl<'a> MatchList<'a> {
     /// `k` is the size of the bucket being scanned, not a result count.
-    pub fn new(k: usize, v: Vec<MatchLine<'a>>) -> Self {
+    pub(super) fn new(k: usize, v: Vec<MatchLine<'a>>) -> Self {
         Self::with_buffers(k, v, Vec::new())
     }
 
@@ -322,7 +299,7 @@ impl<'a> MatchList<'a> {
         let j = k.saturating_sub(1);
         order.clear();
         order.extend(v.iter().enumerate().map(|(line, l)| Slot {
-            key: SortKey::of(l),
+            key: SortKey::from(l.current()),
             line,
         }));
         order.sort_unstable_by_key(|s| s.key);
@@ -331,10 +308,10 @@ impl<'a> MatchList<'a> {
         m
     }
 
-    /// The `i`-th smallest line's current entry.
+    /// The `i`-th smallest line's current entry, read from its key.
     #[inline]
-    fn line(&self, i: usize) -> Option<&PostingEntry> {
-        self.order.get(i).and_then(|s| self.v[s.line].current())
+    fn line(&self, i: usize) -> Option<PostingEntry> {
+        self.order.get(i).and_then(|s| s.key.entry())
     }
 
     // TODO(#23): with 50+ lines, a heap or loser tree behind the first
@@ -385,10 +362,11 @@ impl<'a> MatchList<'a> {
     #[inline(always)]
     fn skip_to(&mut self, i: usize, conj_id: ConjunctionId) {
         let slot = &mut self.order[i];
-        let line = &mut self.v[slot.line];
-
-        line.skip_to(conj_id);
-        slot.key = SortKey::of(line);
+        // Already there: leave the line, and a merged one's minimum, alone.
+        if slot.key.0.conj_id() >= conj_id {
+            return;
+        }
+        slot.key = SortKey::from(self.v[slot.line].skip_to(conj_id));
     }
 
     /// Advances every line parked on `conj_id`, so no line yields it again,
@@ -403,9 +381,7 @@ impl<'a> MatchList<'a> {
             if !slot.key.is_on(conj_id) {
                 break;
             }
-            let line = &mut self.v[slot.line];
-            line.advance();
-            slot.key = SortKey::of(line);
+            slot.key = SortKey::from(self.v[slot.line].advance_past(conj_id));
             m += 1;
         }
         m
@@ -475,7 +451,7 @@ impl Iterator for MatchList<'_> {
         // Lines are kept in order, so the candidate is the `k`-th smallest
         // entry. Running out of lines before `j` ends the bucket.
         while let Some(conj_j) = self.line(self.j).map(|e| e.conj_id()) {
-            let first = *self.line(0)?;
+            let first = self.line(0)?;
             if first.conj_id() == conj_j {
                 // Lines `0..=j` are all on `conj_j`: `k` keys hit it.
                 if first.is_negated() {
@@ -561,19 +537,13 @@ mod tests {
         let a = vec![e(1, false), e(4, false), e(7, false), e(9, false)];
         let b = vec![e(2, false), e(4, true), e(8, false)];
         let mut m = MatchLine::merged(&[&a, &b]);
-        let head = |m: &MatchLine| m.current().copied();
 
-        assert_eq!(head(&m), Some(e(1, false)));
-        m.advance();
-        assert_eq!(head(&m), Some(e(2, false)));
-        m.advance();
-        assert_eq!(head(&m), Some(e(4, true)), "the negation wins");
-        m.advance();
-        assert_eq!(head(&m), Some(e(7, false)), "4 is seen once");
-        m.skip_to(9);
-        assert_eq!(head(&m), Some(e(9, false)));
-        m.advance();
-        assert_eq!(head(&m), None);
+        assert_eq!(m.current(), Some(e(1, false)));
+        assert_eq!(m.advance_past(1), Some(e(2, false)));
+        assert_eq!(m.advance_past(2), Some(e(4, true)), "the negation wins");
+        assert_eq!(m.advance_past(4), Some(e(7, false)), "4 is seen once");
+        assert_eq!(m.skip_to(9), Some(e(9, false)));
+        assert_eq!(m.advance_past(9), None);
     }
 
     /// The worked example in the docs on `MatchList::next`.
@@ -766,7 +736,7 @@ mod tests {
             let (la, lb) = (line(ea.into_iter().collect()), line(eb.into_iter().collect()));
             let expected = |e: Option<PostingEntry>| (e.is_none(), e);
             prop_assert_eq!(
-                SortKey::of(&la).cmp(&SortKey::of(&lb)),
+                SortKey::from(la.current()).cmp(&SortKey::from(lb.current())),
                 expected(ea).cmp(&expected(eb))
             );
         }
