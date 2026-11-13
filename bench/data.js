@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794024971720,
+  "lastUpdate": 1794575207702,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -648,6 +648,114 @@ window.BENCHMARK_DATA = {
             "value": 99.88,
             "unit": "% of baseline",
             "extra": "head 32.8 µs, baseline 32.8 µs, noise 0.7%, AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "154fea05864da2c0244d14e1b32e69daa2df6f5b",
+          "message": "[readability] Move test-only helpers into the test modules\n\nmatch_lists_for, posting_list_count and MatchLine::merged become impl\nblocks in their modules' tests. MatchList::size stays on the type, gated\nto tests, since index's tests use it and only match_list can read its\nlines. MatchList's Index and IndexMut impls had no users and are gone.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-13T11:33:15Z",
+          "tree_id": "375c27203f95f8ce2390c9291c33ece1f63ed91a",
+          "url": "https://github.com/thomasmatecki/rump/commit/154fea05864da2c0244d14e1b32e69daa2df6f5b"
+        },
+        "date": 1794575207068,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 72.18,
+            "unit": "% of baseline",
+            "extra": "head 4,600.0 µs, baseline 6,373.3 µs, noise 0.6%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 63.68,
+            "unit": "% of baseline",
+            "extra": "head 4,876.7 µs, baseline 7,658.6 µs, noise 0.3%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "insert/1000",
+            "value": 36.05,
+            "unit": "% of baseline",
+            "extra": "head 506.1 µs, baseline 1,403.9 µs, noise 0.9%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "insert/10000",
+            "value": 30.99,
+            "unit": "% of baseline",
+            "extra": "head 4,138.7 µs, baseline 13,353.9 µs, noise 0.3%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "insert/100000",
+            "value": 32.28,
+            "unit": "% of baseline",
+            "extra": "head 45,389.8 µs, baseline 140,611.9 µs, noise 1.5%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 99.31,
+            "unit": "% of baseline",
+            "extra": "head 10.1 µs, baseline 10.2 µs, noise 4.3%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 96.24,
+            "unit": "% of baseline",
+            "extra": "head 148.9 µs, baseline 154.7 µs, noise 4.1%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 99.62,
+            "unit": "% of baseline",
+            "extra": "head 1,710.2 µs, baseline 1,716.7 µs, noise 3.3%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 97.35,
+            "unit": "% of baseline",
+            "extra": "head 504.3 µs, baseline 518.0 µs, noise 0.5%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 100.88,
+            "unit": "% of baseline",
+            "extra": "head 4,316.5 µs, baseline 4,278.7 µs, noise 0.1%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 101.19,
+            "unit": "% of baseline",
+            "extra": "head 38,398.7 µs, baseline 37,946.9 µs, noise 2.5%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 98.22,
+            "unit": "% of baseline",
+            "extra": "head 0.6 µs, baseline 0.6 µs, noise 2.7%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 101.92,
+            "unit": "% of baseline",
+            "extra": "head 3.5 µs, baseline 3.4 µs, noise 3.8%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 98.48,
+            "unit": "% of baseline",
+            "extra": "head 33.0 µs, baseline 33.5 µs, noise 3.1%, INTEL(R) XEON(R) PLATINUM 8573C"
           }
         ]
       }
