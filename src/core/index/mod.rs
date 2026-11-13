@@ -208,18 +208,7 @@ impl ConjunctionIndex {
     /// `Vec<KeyValue>`. The result borrows only the index, not the
     /// assignment.
     pub fn match_iter(&self, assignment: &[impl AsKeyValue]) -> MatchIter<'_> {
-        let groups = KeyGroups::new(self, assignment);
-        let keys = groups.len();
-        MatchIter {
-            index: self,
-            max_size: keys.min(self.max_size),
-            next_size: 0,
-            lines_capacity: keys + 1,
-            groups,
-            lists: Vec::new(),
-            pool: CursorPool::for_keys(keys),
-            current: MatchList::new(0, Vec::new()),
-        }
+        MatchIter::new(self, assignment)
     }
 }
 
@@ -235,6 +224,27 @@ pub struct MatchIter<'a> {
     lists: Vec<&'a [PostingEntry]>,
     pool: CursorPool<'a>,
     current: MatchList<'a>,
+}
+
+impl<'a> MatchIter<'a> {
+    /// Does the query's hash lookups; the buckets are scanned lazily.
+    fn new(
+        index: &'a ConjunctionIndex,
+        assignment: &[impl AsKeyValue],
+    ) -> Self {
+        let groups = KeyGroups::new(index, assignment);
+        let keys = groups.len();
+        Self {
+            index,
+            max_size: keys.min(index.max_size),
+            next_size: 0,
+            lines_capacity: keys + 1,
+            groups,
+            lists: Vec::new(),
+            pool: CursorPool::for_keys(keys),
+            current: MatchList::new(0, Vec::new()),
+        }
+    }
 }
 
 impl Iterator for MatchIter<'_> {
