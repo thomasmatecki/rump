@@ -202,19 +202,22 @@ flowchart LR
 
 ## Semantics
 
-The parser produces a `BooleanExpr`: a tree of `ExprNode`s, and the sorted
-attributes the expression names.
+The parser produces a `BooleanExpr`: its tree as a flat list of ops in
+post-order (each op after its operands), and the sorted attributes it names.
+The rules append ops as they reduce, so building the tree allocates one
+vector however many operators it has.
 
-| Syntax         | Node                                     |
+| Syntax         | Ops appended                             |
 |----------------|------------------------------------------|
-| `a OR b`       | `ExprNode::Or(vec![a, b])`               |
-| `a AND b`      | `ExprNode::And(vec![a, b])`              |
-| `NOT a`        | `ExprNode::Not(Box::new(a))`             |
-| `( a )`        | `a` (parentheses only group)             |
-| clause         | `ExprNode::Term(..)`                     |
+| `a OR b`       | `a`'s, `b`'s, then `Or(2)`               |
+| `a AND b`      | `a`'s, `b`'s, then `And(2)`              |
+| `NOT a`        | `a`'s, then `Not`                        |
+| `( a )`        | `a`'s (parentheses only group)           |
+| clause         | `Term(..)`                               |
 
-Chains like `a OR b OR c` come out as one n-ary node, `Or[a, b, c]`, so tree
-depth grows only with parentheses and `NOT`.
+Chains like `a OR b OR c` come out as one n-ary op, `Or(3)`, so tree depth
+grows only with parentheses and `NOT`. `NOT (a AND b) OR c` is
+`[Term(a), Term(b), And(2), Not, Term(c), Or(2)]`.
 
 The grammar builds every clause directly as a `Term` with `In` or `NotIn`
 semantics, with the field on the left:

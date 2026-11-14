@@ -1,10 +1,8 @@
 //! BooleanExpr → DNF, the shape the index ingests.
 
-use std::rc::Rc;
-
-use crate::core::expr::ast::{BooleanExpr, ExprNode};
+use crate::core::expr::ast::{BooleanExpr, Op};
 use crate::core::expr::error::ExprError;
-use crate::core::term::{Conjunction, Term};
+use crate::core::term::Conjunction;
 
 /// DNF is exponential in the worst case (`AND` of n two-way `OR`s yields 2ⁿ
 /// conjunctions), so one query could otherwise exhaust CPU and memory. The
@@ -50,11 +48,21 @@ impl TryFrom<BooleanExpr> for DisjunctiveNormalForm {
     type Error = ExprError;
 
     fn try_from(expr: BooleanExpr) -> Result<Self, ExprError> {
-        let mut conjunctions: Vec<Conjunction> =
-            expand(expr.into_root(), false)?
-                .into_iter()
-                .filter_map(simplify)
-                .collect();
+        let mut ops = expr.into_ops();
+        let mut expander = Expander {
+            next: ops.len(),
+            ops: &mut ops,
+        };
+        let expansion = expander.expand(false)?;
+        debug_assert_eq!(expander.next, 0, "one tree");
+        let mut conjunctions: Vec<Conjunction> = expansion
+            .into_iter()
+            .filter_map(|ids| {
+                Conjunction::simplify(
+                    ids.iter().map(|&i| ops[i as usize].term()),
+                )
+            })
+            .collect();
         // Sorting brings duplicates together without copying any.
         conjunctions.sort_unstable();
         conjunctions.dedup();
@@ -62,50 +70,73 @@ impl TryFrom<BooleanExpr> for DisjunctiveNormalForm {
     }
 }
 
-/// Raw DNF: an OR of ANDs. Terms are shared because expanding an `AND`
-/// copies each left conjunction once per right one.
-type Expansion = Vec<Vec<Rc<Term>>>;
+/// Raw DNF: an OR of ANDs of the indices of the expression's `Op::Term`s.
+/// Indices, because expanding an `AND` copies each left conjunction once
+/// per right one.
+type Expansion = Vec<Vec<u32>>;
 
-/// Expands `expr`, or its negation when `negate` is set, into DNF. Negation
-/// is pushed down in the same pass (De Morgan swaps `And` and `Or`), so no
-/// intermediate negation-normal tree is built.
-fn expand(expr: ExprNode, negate: bool) -> Result<Expansion, ExprError> {
-    match (expr, negate) {
-        (ExprNode::Term(t), false) => Ok(vec![vec![Rc::new(t)]]),
-        (ExprNode::Term(t), true) => Ok(vec![vec![Rc::new(t.negate())]]),
-        (ExprNode::Not(e), negate) => expand(*e, !negate),
-        (ExprNode::Or(es), false) | (ExprNode::And(es), true) => {
+/// Walks a [`BooleanExpr`]'s post-order `ops` from the end, which visits
+/// the tree top-down: each operator, then its operands' subtrees, right to
+/// left.
+struct Expander<'a> {
+    /// Its terms are negated in place as `expand` reaches them.
+    ops: &'a mut [Op],
+    /// One past the next op to read.
+    next: usize,
+}
+
+impl Expander<'_> {
+    /// Expands the subtree ending at `next`, or its negation when `negate`
+    /// is set, into DNF, and moves `next` before it. Negation is pushed
+    /// down in the same pass (De Morgan swaps `And` and `Or`), so no
+    /// intermediate negation-normal tree is built.
+    fn expand(&mut self, negate: bool) -> Result<Expansion, ExprError> {
+        self.next -= 1;
+        let at = self.next;
+        let (n, conjunction) = match &mut self.ops[at] {
+            Op::Term(term) => {
+                // Each leaf is reached once, since a subtree is expanded
+                // once and its result copied, so it can be negated in
+                // place.
+                if negate {
+                    term.negated = !term.negated;
+                }
+                return Ok(vec![vec![at as u32]]);
+            }
+            Op::Not => return self.expand(!negate),
+            &mut Op::And(n) => (n, !negate),
+            &mut Op::Or(n) => (n, negate),
+        };
+        if !conjunction {
             let mut out = Vec::new();
-            for e in es {
-                out.extend(expand(e, negate)?);
+            for _ in 0..n {
+                out.extend(self.expand(negate)?);
                 check_limit(out.len())?;
             }
-            Ok(out)
+            return Ok(out);
         }
-        (ExprNode::And(es), false) | (ExprNode::Or(es), true) => {
-            // Starts from `true`, so an empty `And` stays vacuously true.
-            let mut acc: Expansion = vec![vec![]];
-            for e in es {
-                let rhs = expand(e, negate)?;
-                // The common case, e.g. one term in an `AND` chain: append in
-                // place instead of rebuilding `acc`, which would be
-                // quadratic in the chain length.
-                if let [only] = rhs.as_slice() {
-                    acc.iter_mut().for_each(|l| l.extend(only.iter().cloned()));
-                    continue;
-                }
-                check_limit(acc.len().saturating_mul(rhs.len()))?;
-                acc = acc
-                    .iter()
-                    .flat_map(|l| {
-                        rhs.iter().map(move |r| {
-                            l.iter().chain(r.iter()).cloned().collect()
-                        })
-                    })
-                    .collect();
+        // Starts from `true`, so an empty `And` stays vacuously true.
+        let mut acc: Expansion = vec![vec![]];
+        for _ in 0..n {
+            let rhs = self.expand(negate)?;
+            // The common case, e.g. one term in an `AND` chain: append in
+            // place instead of rebuilding `acc`, which would be quadratic in
+            // the chain length.
+            if let [only] = rhs.as_slice() {
+                acc.iter_mut().for_each(|l| l.extend_from_slice(only));
+                continue;
             }
-            Ok(acc)
+            check_limit(acc.len().saturating_mul(rhs.len()))?;
+            acc = acc
+                .iter()
+                .flat_map(|l| {
+                    rhs.iter().map(move |r| {
+                        l.iter().chain(r.iter()).copied().collect()
+                    })
+                })
+                .collect();
         }
+        Ok(acc)
     }
 }
 
@@ -119,11 +150,6 @@ fn check_limit(n: usize) -> Result<(), ExprError> {
     }
 }
 
-/// See [`Conjunction::simplify`].
-fn simplify(terms: Vec<Rc<Term>>) -> Option<Conjunction> {
-    Conjunction::simplify(terms.iter().map(|t| &**t))
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -134,6 +160,17 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::core::expr::ast::Tree;
+    use crate::core::term::Term;
+
+    impl Term {
+        /// Flips `∈`/`∉`, as normalization does to a leaf under an odd
+        /// number of `NOT`s.
+        fn negate(mut self) -> Self {
+            self.negated = !self.negated;
+            self
+        }
+    }
     use crate::core::assignment::Value;
 
     macro_rules! term {
@@ -147,19 +184,19 @@ mod tests {
 
     macro_rules! and {
         ($($e:expr),+ $(,)?) => {
-            ExprNode::And(vec![$($e.into()),+])
+            Tree::And(vec![$($e.into()),+])
         };
     }
 
     macro_rules! or {
         ($($e:expr),+ $(,)?) => {
-            ExprNode::Or(vec![$($e.into()),+])
+            Tree::Or(vec![$($e.into()),+])
         };
     }
 
     macro_rules! not {
         ($e:expr) => {
-            ExprNode::Not(Box::new($e.into()))
+            Tree::Not(Box::new($e.into()))
         };
     }
 
@@ -174,9 +211,9 @@ mod tests {
 
     /// Order-insensitive view of a DNF: terms sorted within each conjunction,
     /// conjunctions sorted.
-    fn dnf(expr: ExprNode) -> Vec<Vec<Term>> {
+    fn dnf(tree: Tree) -> Vec<Vec<Term>> {
         let d =
-            DisjunctiveNormalForm::try_from(BooleanExpr::new(expr)).unwrap();
+            DisjunctiveNormalForm::try_from(BooleanExpr::from(tree)).unwrap();
         canonical(d.0.iter().map(|c| c.terms().to_vec()).collect())
     }
 
@@ -363,18 +400,18 @@ mod tests {
 
     #[test]
     fn dnf_from_empty_and_is_vacuously_true() {
-        assert_eq!(dnf(ExprNode::And(vec![])), vec![vec![]]);
+        assert_eq!(dnf(Tree::And(vec![])), vec![vec![]]);
     }
 
     #[test]
     fn dnf_from_empty_or_is_vacuously_false() {
-        assert_eq!(dnf(ExprNode::Or(vec![])), Vec::<Vec<Term>>::new());
+        assert_eq!(dnf(Tree::Or(vec![])), Vec::<Vec<Term>>::new());
     }
 
     #[test]
     fn dnf_over_the_limit_is_an_error() {
         // 2^14 > MAX_CONJUNCTIONS
-        let expr = ExprNode::And(
+        let expr = Tree::And(
             (0..14)
                 .map(|i| {
                     let key = format!("k{i}");
@@ -383,7 +420,7 @@ mod tests {
                 .collect(),
         );
         assert_eq!(
-            DisjunctiveNormalForm::try_from(BooleanExpr::new(expr))
+            DisjunctiveNormalForm::try_from(BooleanExpr::from(expr))
                 .unwrap_err(),
             ExprError::TooManyConjunctions {
                 limit: MAX_CONJUNCTIONS
@@ -491,17 +528,17 @@ mod tests {
             })
     }
 
-    fn arb_expr() -> impl Strategy<Value = ExprNode> {
-        arb_term().prop_map(ExprNode::Term).prop_recursive(
+    fn arb_expr() -> impl Strategy<Value = Tree> {
+        arb_term().prop_map(Tree::Term).prop_recursive(
             5,  // depth
             64, // total nodes
             3,  // children per node
             |inner| {
                 prop_oneof![
-                    inner.clone().prop_map(|e| ExprNode::Not(Box::new(e))),
+                    inner.clone().prop_map(|e| Tree::Not(Box::new(e))),
                     prop::collection::vec(inner.clone(), 0..=3)
-                        .prop_map(ExprNode::And),
-                    prop::collection::vec(inner, 0..=3).prop_map(ExprNode::Or),
+                        .prop_map(Tree::And),
+                    prop::collection::vec(inner, 0..=3).prop_map(Tree::Or),
                 ]
             },
         )
@@ -520,13 +557,29 @@ mod tests {
         hit != t.negated
     }
 
-    fn eval(e: &ExprNode, a: &Assignment) -> bool {
-        match e {
-            ExprNode::Term(t) => eval_term(t, a),
-            ExprNode::Not(e) => !eval(e, a),
-            ExprNode::And(es) => es.iter().all(|e| eval(e, a)),
-            ExprNode::Or(es) => es.iter().any(|e| eval(e, a)),
+    /// Evaluates `expr` directly, as a stack machine over its post-order
+    /// ops, to check normalization against.
+    fn eval(expr: &BooleanExpr, a: &Assignment) -> bool {
+        let mut stack: Vec<bool> = Vec::new();
+        for op in expr.ops() {
+            let value = match *op {
+                Op::Term(ref term) => eval_term(term, a),
+                Op::Not => !stack.pop().unwrap(),
+                Op::And(n) | Op::Or(n) => {
+                    let operands = stack.split_off(stack.len() - n as usize);
+                    if let Op::And(_) = op {
+                        operands.into_iter().all(|v| v)
+                    } else {
+                        operands.into_iter().any(|v| v)
+                    }
+                }
+            };
+            stack.push(value);
         }
+        let [value] = stack[..] else {
+            panic!("one tree, got {stack:?}");
+        };
+        value
     }
 
     proptest! {
@@ -534,10 +587,11 @@ mod tests {
         /// expression on every assignment.
         #[test]
         fn dnf_is_equivalent_to_expr(
-            expr in arb_expr(),
+            tree in arb_expr(),
             assignments in prop::collection::vec(arb_assignment(), 32),
         ) {
-            let d = DisjunctiveNormalForm::try_from(BooleanExpr::new(expr.clone())).unwrap();
+            let expr = BooleanExpr::from(tree);
+            let d = DisjunctiveNormalForm::try_from(expr.clone()).unwrap();
             for a in &assignments {
                 let dnf_holds = d
                     .0

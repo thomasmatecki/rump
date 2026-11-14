@@ -38,16 +38,6 @@ impl Term {
     pub fn not_in(key: impl Into<String>, values: Vec<Value>) -> Self {
         Self::new(key, true, values)
     }
-
-    /// Flips `∈`/`∉`. This is how normalization pushes `NOT` into the leaves, so
-    /// `ExprNode` never needs a negated leaf of its own.
-    /// Takes `self`: normalization owns the term, so it flips it in place.
-    pub fn negate(self) -> Self {
-        Self {
-            negated: !self.negated,
-            ..self
-        }
-    }
 }
 
 /// e.g. `age ∉ {3, 4}`.
