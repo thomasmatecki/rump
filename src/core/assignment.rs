@@ -30,6 +30,22 @@ impl Value {
             Value::Integer(i) => ValueRef::Integer(*i),
         }
     }
+
+    pub fn attribute_type(&self) -> AttributeType {
+        match self {
+            Value::Integer(_) => AttributeType::Integer,
+            Value::String(_) => AttributeType::String,
+        }
+    }
+}
+
+/// The type of an attribute's values. In an expression each attribute has
+/// exactly one: the parser rejects an attribute compared with no values, or
+/// with values of both types.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum AttributeType {
+    Integer,
+    String,
 }
 
 impl Hash for Value {

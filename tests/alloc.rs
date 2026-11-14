@@ -7,6 +7,7 @@ use std::sync::RwLock;
 
 use rump::core::assignment::{KeyValue, Value};
 use rump::core::commands::grammar::CommandParser;
+use rump::core::expr::grammar::ExprParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
 use rump::server::engine::{DnfEngine, InvalidExpression, Response};
@@ -235,4 +236,24 @@ fn engine_match_does_not_copy_strings_from_the_command() {
     let ints = run("MATCH {a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8}");
     let strings = run("MATCH {a=1 b='x' c='y' d='z' e='w' f='v' g='u' h='t'}");
     assert_eq!(ints, strings, "integers: {ints}, strings: {strings}");
+}
+
+/// An expression's tree is one vector of ops, so operators cost no
+/// allocation of their own. Sixty-four `NOT`s cost only the vectors that
+/// grow by doubling, the ops and the parser's stacks, not one or more per
+/// operator.
+#[test]
+fn parsing_an_expression_does_not_allocate_per_operator() {
+    let parser = ExprParser::new();
+    let parse = |text: &str| {
+        allocations(|| {
+            parser.parse_str(text).expect("valid expression");
+        })
+    };
+    let plain = parse("a=1");
+    let negated = parse(&format!("{}a=1", "NOT ".repeat(64)));
+    assert!(
+        negated - plain < 32,
+        "no NOT: {plain} allocations, 64: {negated}"
+    );
 }

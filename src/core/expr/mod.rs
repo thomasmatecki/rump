@@ -9,6 +9,8 @@ pub mod ast;
 pub mod error;
 pub mod normalize;
 
+use std::cell::RefCell;
+
 use lalrpop_util::{ParseError, lalrpop_mod};
 
 use crate::core::expr::error::ExprError;
@@ -29,12 +31,15 @@ lalrpop_mod!(
 pub type Error<'i> = ParseError<usize, Tok<'i>, ExprError>;
 
 /// `parse_str` on each of the grammar's parsers: lexes `input` with the
-/// expression keywords and parses it.
+/// expression keywords and parses it. Each parse gets an empty
+/// [`BooleanExpr`](ast::BooleanExpr) to build, which allocates nothing
+/// until a rule appends to it; only `Expr`'s rules do.
 macro_rules! parse_str {
     ($($parser:ident -> $output:ty),* $(,)?) => {$(
         impl grammar::$parser {
             pub fn parse_str<'i>(&self, input: &'i str) -> Result<$output, Error<'i>> {
-                self.parse(input, Lexer::new(input, EXPR_KEYWORDS))
+                let expr = RefCell::default();
+                self.parse(input, &expr, Lexer::new(input, EXPR_KEYWORDS))
             }
         }
     )*};

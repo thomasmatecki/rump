@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::str::FromStr;
 use std::vec::Vec;
 
@@ -9,7 +10,10 @@ use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::error::ExprError;
 use crate::core::term::Term;
 
-grammar<'input>(input: &'input str);
+// `expr` is the expression being built. The rules below append to it in
+// post-order as they reduce, rather than returning nodes, so the tree
+// takes no allocation per operator (see `BooleanExpr`).
+grammar<'input, 'e>(input: &'input str, expr: &'e RefCell<BooleanExpr>);
 
 // Tokens come from `core::lexer`, not lalrpop's built-in lexer.
 extern {
@@ -38,34 +42,50 @@ extern {
     }
 }
 
-/// ::= Expr "OR" AndExpr | AndExpr
-pub Expr: BooleanExpr = {
-    <l:Expr> "OR" <r:AndExpr> => match l {
-        BooleanExpr::Or(mut es) => { es.push(r); BooleanExpr::Or(es) }
-        l => BooleanExpr::Or(vec![l, r]),
-    },
-    AndExpr,
+/// ::= Disjuncts
+///
+/// Fails if an attribute is compared with no values, or with values of both
+/// types.
+pub Expr: BooleanExpr = <n:Disjuncts> =>? {
+    let mut expr = expr.borrow_mut();
+    expr.close_or(n);
+    expr.finish().map_err(|error| ParseError::User { error })
 };
 
-/// ::= AndExpr "AND" UnaryExpr | UnaryExpr
-AndExpr: BooleanExpr = {
-    <l:AndExpr> "AND" <r:UnaryExpr> => match l {
-        BooleanExpr::And(mut es) => { es.push(r); BooleanExpr::And(es) }
-        l => BooleanExpr::And(vec![l, r]),
+/// ::= Disjuncts "OR" Conjuncts | Conjuncts
+///
+/// Counts the operands of an `OR` chain. Each is closed here, and the chain
+/// where it ends, at `)` or the end of the expression, so `a OR b OR c` is
+/// one `Or(3)`.
+Disjuncts: u32 = {
+    <n:Disjuncts> "OR" <m:Conjuncts> => {
+        expr.borrow_mut().close_and(m);
+        n + 1
     },
-    UnaryExpr,
+    <m:Conjuncts> => {
+        expr.borrow_mut().close_and(m);
+        1
+    },
+};
+
+/// ::= Conjuncts "AND" UnaryExpr | UnaryExpr
+///
+/// Counts the operands of an `AND` chain, which `Disjuncts` closes.
+Conjuncts: u32 = {
+    <n:Conjuncts> "AND" UnaryExpr => n + 1,
+    UnaryExpr => 1,
 };
 
 /// ::= "NOT" UnaryExpr | Primary
-UnaryExpr: BooleanExpr = {
-    "NOT" <e:UnaryExpr> => BooleanExpr::Not(Box::new(e)),
+UnaryExpr: () = {
+    "NOT" UnaryExpr => expr.borrow_mut().push_not(),
     Primary,
 };
 
-/// ::= "(" Expr ")" | Clause
-Primary: BooleanExpr = {
-    "(" <Expr> ")",
-    Clause => BooleanExpr::Term(<>),
+/// ::= "(" Disjuncts ")" | Clause
+Primary: () = {
+    "(" <n:Disjuncts> ")" => expr.borrow_mut().close_or(n),
+    Clause => expr.borrow_mut().push_term(<>),
 };
 
 // TODO(#4): the README advertises ordering comparisons (`age>=3`,

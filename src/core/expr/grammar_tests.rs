@@ -2,8 +2,8 @@
 
 use lalrpop_util::ParseError;
 
-use crate::core::assignment::Value;
-use crate::core::expr::ast::BooleanExpr;
+use crate::core::assignment::{AttributeType, Value};
+use crate::core::expr::ast::{Attributes, Tree};
 use crate::core::expr::error::ExprError;
 use crate::core::expr::grammar;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
@@ -143,7 +143,7 @@ fn parse_not_field_equal_value_clause() {
 
     assert_eq!(
         s.unwrap(),
-        BooleanExpr::Not(Box::new(BooleanExpr::Term(Term::is_in(
+        Tree::Not(Box::new(Tree::Term(Term::is_in(
             "age",
             vec![Value::Integer(3)],
         ))))
@@ -159,15 +159,15 @@ fn parse_not_field_not_equal_value_clause() {
 
     assert_eq!(
         s.unwrap(),
-        BooleanExpr::Not(Box::new(BooleanExpr::Term(Term::not_in(
+        Tree::Not(Box::new(Tree::Term(Term::not_in(
             "age",
             vec![Value::Integer(3)],
         ))))
     );
 }
 
-fn term(key: &str, v: i64) -> BooleanExpr {
-    BooleanExpr::Term(Term::is_in(key, vec![Value::Integer(v)]))
+fn term(key: &str, v: i64) -> Tree {
+    Tree::Term(Term::is_in(key, vec![Value::Integer(v)]))
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn parse_and_of_clauses() {
     let s = grammar::ExprParser::new().parse_str("age=1 AND weight=2");
     assert_eq!(
         s.unwrap(),
-        BooleanExpr::And(vec![term("age", 1), term("weight", 2),])
+        Tree::And(vec![term("age", 1), term("weight", 2),])
     );
 }
 
@@ -184,7 +184,7 @@ fn parse_or_of_clauses() {
     let s = grammar::ExprParser::new().parse_str("age=1 OR weight=2");
     assert_eq!(
         s.unwrap(),
-        BooleanExpr::Or(vec![term("age", 1), term("weight", 2),])
+        Tree::Or(vec![term("age", 1), term("weight", 2),])
     );
 }
 
@@ -195,9 +195,9 @@ fn parse_and_binds_tighter_than_or() {
         grammar::ExprParser::new().parse_str("age=1 OR weight=2 AND height=3");
     assert_eq!(
         s.unwrap(),
-        BooleanExpr::Or(vec![
+        Tree::Or(vec![
             term("age", 1),
-            BooleanExpr::And(vec![term("weight", 2), term("height", 3),]),
+            Tree::And(vec![term("weight", 2), term("height", 3),]),
         ])
     );
 }
@@ -207,13 +207,13 @@ fn parse_chains_into_one_nary_node() {
     let s = grammar::ExprParser::new().parse_str("age=1 OR age=2 OR age=3");
     assert_eq!(
         s.unwrap(),
-        BooleanExpr::Or(vec![term("age", 1), term("age", 2), term("age", 3)])
+        Tree::Or(vec![term("age", 1), term("age", 2), term("age", 3)])
     );
 
     let s = grammar::ExprParser::new().parse_str("age=1 AND age=2 AND age=3");
     assert_eq!(
         s.unwrap(),
-        BooleanExpr::And(vec![term("age", 1), term("age", 2), term("age", 3)])
+        Tree::And(vec![term("age", 1), term("age", 2), term("age", 3)])
     );
 }
 
@@ -224,8 +224,8 @@ fn parse_parens_override_precedence() {
         .parse_str("(age=1 OR weight=2) AND height=3");
     assert_eq!(
         s.unwrap(),
-        BooleanExpr::And(vec![
-            BooleanExpr::Or(vec![term("age", 1), term("weight", 2),]),
+        Tree::And(vec![
+            Tree::Or(vec![term("age", 1), term("weight", 2),]),
             term("height", 3),
         ])
     );
@@ -236,10 +236,9 @@ fn parse_not_applies_to_parenthesized_group() {
     let s = grammar::ExprParser::new().parse_str("NOT (age=1 AND weight=2)");
     assert_eq!(
         s.unwrap(),
-        BooleanExpr::Not(Box::new(BooleanExpr::And(vec![
-            term("age", 1),
-            term("weight", 2),
-        ])))
+        Tree::Not(Box::new(Tree::And(
+            vec![term("age", 1), term("weight", 2),]
+        )))
     );
 }
 
@@ -274,7 +273,7 @@ fn parse_in_set_expression() {
     let s = s.unwrap();
     assert_eq!(
         s,
-        BooleanExpr::Term(Term::is_in(
+        Tree::Term(Term::is_in(
             "event_id",
             vec![
                 Value::String("purchase".to_string()),
@@ -294,9 +293,9 @@ fn parse_equal_and_in_set_expression() {
     let s = s.unwrap();
     assert_eq!(
         s,
-        BooleanExpr::And(vec![
+        Tree::And(vec![
             term("age", 3),
-            BooleanExpr::Term(Term::is_in(
+            Tree::Term(Term::is_in(
                 "event_id",
                 vec![
                     Value::String("purchase".to_string()),
@@ -317,9 +316,9 @@ fn parse_equal_or_in_set_expression() {
     let s = s.unwrap();
     assert_eq!(
         s,
-        BooleanExpr::Or(vec![
+        Tree::Or(vec![
             term("age", 3),
-            BooleanExpr::Term(Term::is_in(
+            Tree::Term(Term::is_in(
                 "event_id",
                 vec![
                     Value::String("purchase".to_string()),
@@ -341,11 +340,11 @@ fn parse_equal_or_and_expression() {
     let s = s.unwrap();
     assert_eq!(
         s,
-        BooleanExpr::Or(vec![
+        Tree::Or(vec![
             term("age", 3),
-            BooleanExpr::And(vec![
+            Tree::And(vec![
                 term("age", 4),
-                BooleanExpr::Term(Term::is_in(
+                Tree::Term(Term::is_in(
                     "event_id",
                     vec![
                         Value::String("purchase".to_string()),
@@ -367,9 +366,9 @@ fn parse_grouped_or_and_expression() {
     let s = s.unwrap();
     assert_eq!(
         s,
-        BooleanExpr::And(vec![
-            BooleanExpr::Or(vec![term("age", 3), term("age", 4),]),
-            BooleanExpr::Term(Term::is_in(
+        Tree::And(vec![
+            Tree::Or(vec![term("age", 3), term("age", 4),]),
+            Tree::Term(Term::is_in(
                 "event_id",
                 vec![
                     Value::String("purchase".to_string()),
@@ -390,10 +389,10 @@ fn parse_and_or_expression() {
     let s = s.unwrap();
     assert_eq!(
         s,
-        BooleanExpr::Or(vec![
-            BooleanExpr::And(vec![
+        Tree::Or(vec![
+            Tree::And(vec![
                 term("age", 3),
-                BooleanExpr::Term(Term::is_in(
+                Tree::Term(Term::is_in(
                     "event_id",
                     vec![
                         Value::String("purchase".to_string()),
@@ -517,4 +516,40 @@ fn parse_greater_than_or_equal_clause() {
 fn parse_range_expression() {
     let s = grammar::ExprParser::new().parse_str("age > 20 AND age < 30");
     assert!(s.is_ok());
+}
+
+#[test]
+fn parse_collects_attributes_with_their_types() {
+    let s = grammar::ExprParser::new()
+        .parse_str("NOT (state='NY' AND age=1) OR age IN {2, 3}")
+        .unwrap();
+    assert_eq!(
+        s.attributes(),
+        &Attributes::from([
+            ("age".to_string(), AttributeType::Integer),
+            ("state".to_string(), AttributeType::String),
+        ])
+    );
+}
+
+#[test]
+fn parse_rejects_an_attribute_without_values() {
+    let e = grammar::ExprParser::new().parse_str("a=1 AND b IN {}");
+    assert_eq!(
+        e.unwrap_err(),
+        ParseError::User {
+            error: ExprError::NoValues("b".to_string())
+        }
+    );
+}
+
+#[test]
+fn parse_rejects_an_attribute_of_both_types() {
+    let e = grammar::ExprParser::new().parse_str("a=1 OR a='x'");
+    assert_eq!(
+        e.unwrap_err(),
+        ParseError::User {
+            error: ExprError::MixedTypes("a".to_string())
+        }
+    );
 }

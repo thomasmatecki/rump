@@ -202,18 +202,23 @@ flowchart LR
 
 ## Semantics
 
-The parser produces a `BooleanExpr` tree:
+The parser produces a `BooleanExpr`: its tree as a flat list of ops in
+post-order (each op after its operands), and the attributes it names, each
+with the type of the values it is compared with. The rules append ops as
+they reduce, so building the tree allocates one vector however many
+operators it has.
 
-| Syntax         | Result                                   |
+| Syntax         | Ops appended                             |
 |----------------|------------------------------------------|
-| `a OR b`       | `BooleanExpr::Or(vec![a, b])`            |
-| `a AND b`      | `BooleanExpr::And(vec![a, b])`           |
-| `NOT a`        | `BooleanExpr::Not(Box::new(a))`          |
-| `( a )`        | `a` (parentheses only group)             |
-| clause         | `BooleanExpr::Term(..)`                  |
+| `a OR b`       | `a`'s, `b`'s, then `Or(2)`               |
+| `a AND b`      | `a`'s, `b`'s, then `And(2)`              |
+| `NOT a`        | `a`'s, then `Not`                        |
+| `( a )`        | `a`'s (parentheses only group)           |
+| clause         | `Term(..)`                               |
 
-Chains like `a OR b OR c` come out as one n-ary node, `Or[a, b, c]`, so tree
-depth grows only with parentheses and `NOT`.
+Chains like `a OR b OR c` come out as one n-ary op, `Or(3)`, so tree depth
+grows only with parentheses and `NOT`. `NOT (a AND b) OR c` is
+`[Term(a), Term(b), And(2), Not, Term(c), Or(2)]`.
 
 The grammar builds every clause directly as a `Term` with `In` or `NotIn`
 semantics, with the field on the left:
@@ -227,6 +232,13 @@ semantics, with the field on the left:
 | `f = {v1, v2}`      | `f In [v1, v2]`          |
 | `f != {v1, v2}`     | `f NotIn [v1, v2]`       |
 | `{v1, v2} != f`     | `f NotIn [v1, v2]`       |
+
+Each attribute has one type, `Integer` or `String`, taken from the values
+it is compared with across the whole expression. An attribute compared with
+no values, as in `f IN {}`, is `ExprError::NoValues`, and one compared with
+both integers and strings, as in `f = 1 OR f = 'x'`, is
+`ExprError::MixedTypes`. Both surface as `ParseError::User` for the whole
+expression, with no location.
 
 ## Lexical notes and limitations
 
