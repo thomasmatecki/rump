@@ -45,7 +45,6 @@ is not part of the Licensed Work:
 | foldhash | the index's hash maps | Zlib |
 | lalrpop, lalrpop-util | generating and running the parsers | Apache-2.0 OR MIT |
 | lazy_static | test fixtures | MIT OR Apache-2.0 |
-| rkyv | the wire format | MIT |
 | rustyline | the console's line editor | MIT |
 | criterion, proptest, test-case | benchmarks and tests only | MIT and/or Apache-2.0 |
 

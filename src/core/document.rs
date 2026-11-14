@@ -39,8 +39,7 @@ impl fmt::Display for Document {
     }
 }
 
-/// A document's fields in query syntax, from any source: also used to print
-/// one received over the network (see [`wire`](crate::core::wire)).
+/// A document's fields in query syntax.
 pub(crate) fn write_fields<'a>(
     f: &mut fmt::Formatter<'_>,
     fields: impl IntoIterator<Item = (&'a str, ValueRef<'a>)>,

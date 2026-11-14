@@ -8,8 +8,8 @@
 //! - `skewed` pairs a common value with a rare one, so one long list must
 //!   catch up to a short one.
 //!
-//! `engine` runs the same workload as command text, parsed and then run by
-//! `DnfEngine`'s `Engine::execute`, so parsing and normalization are
+//! `engine` runs the same workload as command text, parsed and then run in a
+//! `Space` on a `DnfEngine`, so parsing, normalization and locking are
 //! measured too.
 //!
 //! Run with `cargo bench`. To compare two versions, build both in the same
@@ -18,6 +18,7 @@
 //! for the microsecond-scale `hot/1000` and `skewed` cases.
 
 use std::hint::black_box;
+use std::sync::RwLock;
 
 use criterion::{
     BatchSize, BenchmarkId, Criterion, Throughput, criterion_group,
@@ -27,7 +28,8 @@ use rump::core::assignment::{KeyValue, Value};
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
-use rump::server::engine::{DnfEngine, Engine, Response};
+use rump::server::engine::DnfEngine;
+use rump::server::space::Space;
 
 const KEYS: usize = 20;
 const VALUES: usize = 100;
@@ -248,17 +250,15 @@ fn match_text(a: &[KeyValue]) -> String {
     format!("MATCH {{{}}}", fields.join(" "))
 }
 
-/// Parses `text` and runs it, as the console does.
-fn execute<'e>(
-    engine: &'e mut dyn Engine,
-    parser: &CommandParser,
-    text: &str,
-) -> Response<'e> {
+/// Parses `text` and runs it in `space`, as the console does.
+fn execute(space: &Space, parser: &CommandParser, text: &str) {
     let command = parser.parse_str(text).expect("valid command");
-    engine.execute(command).expect("command runs")
+    space.execute(command, |result| {
+        black_box(result.expect("command runs"));
+    })
 }
 
-/// Text through the parser and `Engine::execute`, at one index size: what a
+/// Text through the parser and `Space::execute`, at one index size: what a
 /// client's request costs end to end, short of the network.
 fn engine(c: &mut Criterion) {
     const N: usize = 10_000;
@@ -271,9 +271,10 @@ fn engine(c: &mut Criterion) {
         assignments().iter().map(|a| match_text(a)).collect();
 
     let parser = CommandParser::new();
-    let mut engine = DnfEngine::new();
+    let engine = RwLock::new(DnfEngine::new());
+    let space = Space::new("bench", &engine);
     for text in &inserts {
-        execute(&mut engine, &parser, text);
+        execute(&space, &parser, text);
     }
 
     let mut group = c.benchmark_group("engine");
@@ -281,7 +282,7 @@ fn engine(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("match", N), |b| {
         b.iter(|| {
             for text in &matches {
-                black_box(execute(&mut engine, &parser, black_box(text)));
+                execute(&space, &parser, black_box(text));
             }
         })
     });
@@ -292,9 +293,11 @@ fn engine(c: &mut Criterion) {
     group.bench_function(BenchmarkId::new("insert", inserts.len()), |b| {
         b.iter_batched(
             DnfEngine::new,
-            |mut engine| {
+            |engine| {
+                let engine = RwLock::new(engine);
+                let space = Space::new("bench", &engine);
                 for text in inserts {
-                    execute(&mut engine, &parser, text);
+                    execute(&space, &parser, text);
                 }
                 engine
             },

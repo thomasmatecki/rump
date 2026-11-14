@@ -1,11 +1,17 @@
 //! Drives the server console as a user would, with the README's commands.
 
 use rump::server::console;
+use std::sync::RwLock;
+
 use rump::server::engine::DnfEngine;
+use rump::server::session::{DEFAULT_SPACE, Session};
+use rump::server::space::Space;
 
 fn session(input: &str) -> String {
+    let engine = RwLock::new(DnfEngine::new());
+    let space = Space::new(DEFAULT_SPACE, &engine);
     let mut output = Vec::new();
-    console::run(&mut DnfEngine::new(), input.as_bytes(), &mut output)
+    console::run(&Session::new(&space), input.as_bytes(), &mut output)
         .expect("console runs");
     String::from_utf8(output).expect("output is UTF-8")
 }

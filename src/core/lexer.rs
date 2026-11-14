@@ -2,7 +2,7 @@
 //!
 //! lalrpop's lexer is a regex set run by a lazy DFA, and it starts every
 //! parse with an empty DFA cache, so each command rebuilt its DFA states:
-//! about 55% of an `INSERT` through `Engine::execute`. These tokens are
+//! about 55% of an `INSERT`, end to end. These tokens are
 //! simple enough to scan by hand.
 //!
 //! It follows the rules of the lexer it replaces: whitespace separates
