@@ -1,0 +1,4 @@
+# rump's internals (the match algorithm's types) are private, so document
+# them by default: `cargo doc` includes private items.
+[build]
+rustdocflags = ["--document-private-items"]
