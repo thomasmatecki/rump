@@ -205,6 +205,11 @@ impl Hash for KeyValue {
 /// merges them into one match line, so the attribute counts once.
 pub type Assignment<'a> = [KeyValueRef<'a>];
 
+/// An owned [`Assignment`], as `PathBuf` is to `Path`: what the command
+/// parser builds. It derefs to the slice, so `&AssignmentBuf` passes as
+/// `&Assignment`.
+pub type AssignmentBuf<'a> = Vec<KeyValueRef<'a>>;
+
 #[cfg(test)]
 mod tests {
     use std::hash::BuildHasher;

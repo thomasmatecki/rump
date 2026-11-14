@@ -4,10 +4,11 @@ use std::vec::Vec;
 use lalrpop_util::ParseError;
 
 use crate::core::lexer::Tok;
-use crate::core::assignment::{KeyValueRef, Value, ValueRef};
+use crate::core::assignment::{AssignmentBuf, KeyValueRef, Value, ValueRef};
 use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::document::Document;
+use crate::core::expr::grammar::ExprParser;
 
 grammar<'input>(input: &'input str);
 
@@ -50,8 +51,15 @@ pub Command: Command<'input> = {
 };
 
 /// ::= "INSERT" ExprSource "MATCHING" Document
-Insert: Command<'input> = "INSERT" <expr:ExprSource> "MATCHING" <document:Document> =>
-    Command::Insert { expr, document };
+///
+/// The expression's source is parsed with the expression grammar. Its
+/// errors are shifted to positions in the command.
+Insert: Command<'input> = "INSERT" <l:@L> <source:ExprSource> "MATCHING" <document:Document> =>? {
+    let expr = ExprParser::new().parse_str(source).map_err(|e| {
+        e.map_location(|p| p + l).map_error(CommandError::Expr)
+    })?;
+    Ok(Command::Insert { expr, document })
+};
 
 /// ::= "MATCH" Assignment
 Match: Command<'input> = "MATCH" <assignment:Assignment> =>
@@ -59,14 +67,14 @@ Match: Command<'input> = "MATCH" <assignment:Assignment> =>
 
 /// ::= ExprToken+, kept as the exact source text.
 ///
-/// The expression is lexed, not parsed: the server parses it with the
-/// expression grammar. Lexing is what lets a string like `'MATCHING'` appear
-/// inside it without ending it.
+/// The expression is lexed here, with the command keywords, and `Insert`
+/// parses it. Lexing is what lets a string like `'MATCHING'` appear inside
+/// it without ending it.
 pub ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
 
-/// Everything an expression may contain, a superset of what the server
-/// accepts today. Ordering operators and `-` are here already so the client
-/// does not change when the server gains them (#4).
+/// Everything an expression may contain, a superset of what the expression
+/// grammar accepts today, which rejects the rest. Ordering operators and `-`
+/// are here already for #4.
 ExprToken: () = {
     Field => (), IntLit => (), Str => (),
     "AND" => (), "OR" => (), "NOT" => (), "IN" => (),
@@ -82,7 +90,7 @@ Document: Document = "{" <fields:Fields<OwnedField>> "}" =>? Document::new(field
 /// ::= "{" Fields "}". Unlike a document's fields, an attribute may repeat,
 /// giving it several values. Borrowed from the input, since a `MATCH` only
 /// looks its values up.
-Assignment: Vec<KeyValueRef<'input>> = "{" <Fields<FieldValue>> "}";
+Assignment: AssignmentBuf<'input> = "{" <Fields<FieldValue>> "}";
 
 /// ::= (Field "=" Value ","?)*
 ///
@@ -96,8 +104,8 @@ FieldValue: KeyValueRef<'input> = <key:Field> "=" <value:Value> =>
 OwnedField: (String, Value) = <key:Field> "=" <value:Value> =>
     (key.to_string(), value.to_owned());
 
-// The lexical rules below mirror the expression grammar's. They are repeated
-// rather than shared so the client and server grammars stay independent.
+// The lexical rules below mirror the expression grammar's, for documents and
+// assignments.
 
 /// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
 Field: &'input str = <Ident>;

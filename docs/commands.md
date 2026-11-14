@@ -11,9 +11,8 @@ let command = grammar::CommandParser::new()
     .parse("MATCH {city='NYC' age=25};")?;
 ```
 
-This grammar is meant for the client. It parses a whole command but only
-*lexes* the boolean expression in an `INSERT`, passing it on as its exact
-source text. The server parses that text with the
+It parses a whole command. The boolean expression in an `INSERT` is lexed
+with this grammar's tokens, then parsed with the
 [boolean expression grammar][boolean_expr].
 
 ## Overview
@@ -170,9 +169,8 @@ flowchart LR
 
 ### Lexical rules
 
-These mirror the boolean expression grammar's. They are repeated in the
-command grammar rather than shared, so the client and server grammars stay
-independent.
+These mirror the boolean expression grammar's, for documents and
+assignments.
 
 `field`:
 
@@ -232,13 +230,15 @@ A repeated key means different things in the two field lists:
   `AND`, `OR`, `NOT`, and `IN` are all tokens of this grammar, so none of them
   can be a field name in a document or assignment. `INSERT`, `MATCH`, and
   `MATCHING` also can't appear inside an `INSERT` expression.
-- **The expression is lexed, not parsed.** Any run of `expr_token`s is
-  accepted, so `INSERT city='NYC' and age>=3 MATCHING {id=3}` gets through the
-  client and is rejected by the server (lowercase `and`, and ordering
-  comparisons are tracked in #4). Because it is lexed, a string such as
-  `'MATCHING'` inside the expression does not end it.
-- **Errors inside the expression** come from the server's parser, so their
-  positions are relative to the expression text, not the command.
+- **The expression is lexed, then parsed.** Any run of `expr_token`s ends the
+  expression at `MATCHING`; the boolean expression grammar then rejects what
+  it doesn't accept, such as `INSERT city='NYC' and age>=3 MATCHING {id=3}`
+  (lowercase `and`, and ordering comparisons are tracked in #4). Because it
+  is lexed first, a string such as `'MATCHING'` inside the expression does
+  not end it.
+- **Errors inside the expression** are command parse errors
+  (`CommandError::Expr` for the expression grammar's own errors), with
+  positions in the command.
 - **Values** are only integers and strings. Sets such as `{1, 2}` can't be a
   document or assignment value; repeat the attribute in an assignment instead.
 - **Integers** are non-negative decimal `i64` values. A literal that overflows

@@ -1,5 +1,5 @@
-//! Command parser tests. The expression inside an `INSERT` is checked only
-//! as source text here; its parsing is tested with the expression grammar.
+//! Command parser tests. The expression inside an `INSERT` is parsed with
+//! the expression grammar, which has its own tests.
 
 use lalrpop_util::ParseError;
 
@@ -8,6 +8,7 @@ use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
 use crate::core::document::Document;
+use crate::core::expr::grammar::ExprParser;
 
 fn kv<'a>(key: &'a str, value: impl Into<ValueRef<'a>>) -> KeyValueRef<'a> {
     KeyValueRef {
@@ -23,7 +24,9 @@ fn parse_insert_command() {
     assert_eq!(
         c.unwrap(),
         Command::Insert {
-            expr: "city IN {'NYC', 'ATL'} AND age=25",
+            expr: ExprParser::new()
+                .parse_str("city IN {'NYC', 'ATL'} AND age=25")
+                .unwrap(),
             document: Document::new(vec![("id".to_string(), 8.into())])
                 .unwrap(),
         }
@@ -31,25 +34,30 @@ fn parse_insert_command() {
 }
 
 #[test]
-fn parse_insert_keeps_expression_source_exactly() {
+fn parse_insert_expression_may_contain_matching_in_a_string() {
     let source = "NOT (a = 'MATCHING'  OR  b IN {1,2})";
     let text = format!("INSERT {source} MATCHING {{id=1}}");
     let c = grammar::CommandParser::new().parse_str(&text);
     let Command::Insert { expr, .. } = c.unwrap() else {
         panic!("not an insert");
     };
-    assert_eq!(expr, source);
+    assert_eq!(expr, ExprParser::new().parse_str(source).unwrap());
 }
 
 #[test]
-fn parse_insert_does_not_validate_the_expression() {
-    // Ordering comparisons and lowercase `and` are the server's to reject.
-    let c = grammar::CommandParser::new()
-        .parse_str("INSERT city='NYC' and age>=3 MATCHING {id=3}");
-    let Command::Insert { expr, .. } = c.unwrap() else {
-        panic!("not an insert");
+fn parse_insert_rejects_an_invalid_expression() {
+    // Lowercase `and` is a field to the expression grammar.
+    let text = "INSERT city='NYC' and age=3 MATCHING {id=3}";
+    let e = grammar::CommandParser::new().parse_str(text).unwrap_err();
+    // Positions are in the command, not the expression.
+    let ParseError::UnrecognizedToken {
+        token: (start, _, _),
+        ..
+    } = e
+    else {
+        panic!("expected an unrecognized token, got {e:?}");
     };
-    assert_eq!(expr, "city='NYC' and age>=3");
+    assert_eq!(&text[start..start + 3], "and");
 }
 
 #[test]

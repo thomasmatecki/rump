@@ -1,6 +1,5 @@
-//! The query language's statements, as the client parses them. The
-//! expression inside an `INSERT` is only lexed and passed on as text; see
-//! [`expr`](crate::core::expr) for the server-side grammar.
+//! The query language's statements. The expression inside an `INSERT` is
+//! parsed with the [`expr`](crate::core::expr) grammar.
 
 pub mod ast;
 pub mod error;

@@ -41,10 +41,7 @@ fn errors_do_not_end_the_session() {
     // Parser errors span several lines, so check the prompts in order.
     let prompts: Vec<_> = output.split("default> ").skip(1).collect();
     assert!(prompts[0].starts_with("error: invalid command"), "{output}");
-    assert!(
-        prompts[1].starts_with("error: invalid expression"),
-        "{output}"
-    );
+    assert!(prompts[1].starts_with("error: invalid command"), "{output}");
     assert_eq!(prompts[2], "<<[\n]\n", "{output}");
 }
 

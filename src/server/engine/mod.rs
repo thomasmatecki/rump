@@ -12,7 +12,6 @@ use std::fmt;
 use crate::core::assignment::Assignment;
 use crate::core::document::{Document, write_documents, write_inserted};
 use crate::core::expr::ast::BooleanExpr;
-use crate::core::expr::grammar::ExprParser;
 
 pub use dnf::DnfEngine;
 
@@ -37,17 +36,12 @@ pub trait Engine {
     /// `assignment`, giving it several values.
     fn match_(&self, assignment: &Assignment<'_>) -> Vec<&Document>;
 
-    /// An `INSERT`. Its expression is parsed here, so every engine gets the
-    /// same [`BooleanExpr`]. Fails if it doesn't parse, or the engine
-    /// rejects it.
+    /// An `INSERT`. Fails if the engine rejects its expression.
     fn execute_insert(
         &mut self,
-        expr: &str,
+        expr: BooleanExpr,
         document: Document,
     ) -> Result<Response<'_>, InvalidExpression> {
-        let expr = ExprParser::new()
-            .parse_str(expr)
-            .map_err(|e| InvalidExpression(e.to_string()))?;
         Ok(Response::Inserted(self.insert(expr, document)?))
     }
 
@@ -57,10 +51,9 @@ pub trait Engine {
     }
 }
 
-/// Why an `INSERT`'s expression was rejected: it didn't parse, or the engine
-/// can't index it (for [`DnfEngine`], it expands to too many conjunctions).
-/// Rendered to text, because parse errors carry tokens that borrow the
-/// command.
+/// Why the engine can't index an `INSERT`'s expression: for [`DnfEngine`],
+/// it expands to too many conjunctions. Parse errors come from the command
+/// parser instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvalidExpression(pub String);
 
