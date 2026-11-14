@@ -1,5 +1,8 @@
 //! The expression tree, shared by the grammar and normalization.
 
+use std::collections::BTreeMap;
+
+use crate::core::assignment::Value;
 use crate::core::term::Term;
 
 /// An expression as parsed: its tree, and what the tree is known to contain.
@@ -19,9 +22,44 @@ use crate::core::term::Term;
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
 pub struct BooleanExpr {
     ops: Vec<Op>,
-    /// One index into `ops` per attribute, of a term naming it, sorted by
-    /// name.
-    attributes: Vec<u32>,
+    attributes: Attributes,
+}
+
+/// The attributes an expression names, each with the type of the values it
+/// is compared with.
+pub type Attributes = BTreeMap<String, AttributeType>;
+
+/// The type of the values an expression compares an attribute with, over
+/// every term that names it.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
+pub enum AttributeType {
+    /// No values, as in `a IN {}`.
+    #[default]
+    Unknown,
+    Integer,
+    String,
+    /// Both integers and strings, as in `a IN {1, 'x'}`.
+    Mixed,
+}
+
+impl AttributeType {
+    fn of(value: &Value) -> Self {
+        match value {
+            Value::Integer(_) => AttributeType::Integer,
+            Value::String(_) => AttributeType::String,
+        }
+    }
+
+    /// The type of values of both types: `Unknown` is no information, and
+    /// two different known types are `Mixed`.
+    fn join(self, other: Self) -> Self {
+        use AttributeType::*;
+        match (self, other) {
+            (Unknown, t) | (t, Unknown) => t,
+            (a, b) if a == b => a,
+            _ => Mixed,
+        }
+    }
 }
 
 /// One node of a [`BooleanExpr`], in post-order. An operator's operands are
@@ -79,19 +117,20 @@ impl BooleanExpr {
         }
     }
 
-    /// Takes the finished expression, leaving `self` empty, and indexes its
-    /// attributes.
+    /// Takes the finished expression, leaving `self` empty, and collects
+    /// its attributes.
     pub(super) fn finish(&mut self) -> BooleanExpr {
         let mut expr = std::mem::take(self);
-        let ops = &expr.ops;
-        let key = |i: &u32| ops[*i as usize].term().key.as_str();
-        let mut attributes: Vec<u32> = (0..ops.len())
-            .filter(|&i| matches!(ops[i], Op::Term(_)))
-            .map(|i| u32::try_from(i).expect("under 2^32 ops"))
-            .collect();
-        attributes.sort_unstable_by(|a, b| key(a).cmp(key(b)));
-        attributes.dedup_by(|a, b| key(a) == key(b));
-        expr.attributes = attributes;
+        for op in &expr.ops {
+            let Op::Term(term) = op else { continue };
+            let ty = term
+                .values
+                .iter()
+                .map(AttributeType::of)
+                .fold(AttributeType::Unknown, AttributeType::join);
+            let entry = expr.attributes.entry(term.key.clone()).or_default();
+            *entry = entry.join(ty);
+        }
         expr
     }
 
@@ -104,13 +143,11 @@ impl BooleanExpr {
         &self.ops
     }
 
-    /// Every attribute the expression names, as written, sorted, each once.
+    /// Every attribute the expression names, as written, with its type.
     /// Includes attributes that normalization may later drop, such as both
     /// sides of `a=1 OR NOT a=1`.
-    pub fn attributes(&self) -> impl Iterator<Item = &str> {
-        self.attributes
-            .iter()
-            .map(|&i| self.ops[i as usize].term().key.as_str())
+    pub fn attributes(&self) -> &Attributes {
+        &self.attributes
     }
 }
 
@@ -203,11 +240,42 @@ mod tests {
     }
 
     #[test]
-    fn attributes_are_sorted_and_unique() {
+    fn attributes_are_typed_once_each() {
         let expr = BooleanExpr::from(Tree::Or(vec![
             Tree::Not(Box::new(Tree::And(vec![term("state"), term("age")]))),
             term("age"),
         ]));
-        assert_eq!(expr.attributes().collect::<Vec<_>>(), ["age", "state"]);
+        assert_eq!(
+            expr.attributes(),
+            &Attributes::from([
+                ("age".to_string(), AttributeType::Integer),
+                ("state".to_string(), AttributeType::Integer),
+            ])
+        );
+    }
+
+    #[test]
+    fn attribute_types_join_across_terms() {
+        use AttributeType::*;
+        let leaf = |key: &str, values| Tree::Term(Term::is_in(key, values));
+        let int = || Value::Integer(1);
+        let string = || Value::String("x".to_string());
+        let expr = BooleanExpr::from(Tree::And(vec![
+            leaf("empty", vec![]),
+            leaf("int", vec![int()]),
+            leaf("int", vec![]),
+            leaf("both", vec![int()]),
+            leaf("both", vec![string()]),
+            leaf("mixed", vec![int(), string()]),
+        ]));
+        assert_eq!(
+            expr.attributes(),
+            &Attributes::from([
+                ("both".to_string(), Mixed),
+                ("empty".to_string(), Unknown),
+                ("int".to_string(), Integer),
+                ("mixed".to_string(), Mixed),
+            ])
+        );
     }
 }

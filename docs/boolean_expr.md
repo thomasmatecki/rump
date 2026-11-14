@@ -203,9 +203,10 @@ flowchart LR
 ## Semantics
 
 The parser produces a `BooleanExpr`: its tree as a flat list of ops in
-post-order (each op after its operands), and the sorted attributes it names.
-The rules append ops as they reduce, so building the tree allocates one
-vector however many operators it has.
+post-order (each op after its operands), and the attributes it names, each
+with the type of the values it is compared with. The rules append ops as
+they reduce, so building the tree allocates one vector however many
+operators it has.
 
 | Syntax         | Ops appended                             |
 |----------------|------------------------------------------|

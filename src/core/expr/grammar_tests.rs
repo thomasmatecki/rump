@@ -3,7 +3,7 @@
 use lalrpop_util::ParseError;
 
 use crate::core::assignment::Value;
-use crate::core::expr::ast::Tree;
+use crate::core::expr::ast::{AttributeType, Attributes, Tree};
 use crate::core::expr::error::ExprError;
 use crate::core::expr::grammar;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
@@ -519,9 +519,15 @@ fn parse_range_expression() {
 }
 
 #[test]
-fn parse_collects_attributes_as_written() {
+fn parse_collects_attributes_with_their_types() {
     let s = grammar::ExprParser::new()
         .parse_str("NOT (state='NY' AND age=1) OR age IN {2, 3}")
         .unwrap();
-    assert_eq!(s.attributes().collect::<Vec<_>>(), ["age", "state"]);
+    assert_eq!(
+        s.attributes(),
+        &Attributes::from([
+            ("age".to_string(), AttributeType::Integer),
+            ("state".to_string(), AttributeType::String),
+        ])
+    );
 }
