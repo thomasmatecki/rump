@@ -5,7 +5,7 @@ use lalrpop_util::ParseError;
 
 use crate::core::lexer::Tok;
 use crate::core::assignment::Value;
-use crate::core::expr::ast::BooleanExpr;
+use crate::core::expr::ast::{BooleanExpr, ExprNode};
 use crate::core::expr::error::ExprError;
 use crate::core::term::Term;
 
@@ -38,34 +38,37 @@ extern {
     }
 }
 
-/// ::= Expr "OR" AndExpr | AndExpr
-pub Expr: BooleanExpr = {
-    <l:Expr> "OR" <r:AndExpr> => match l {
-        BooleanExpr::Or(mut es) => { es.push(r); BooleanExpr::Or(es) }
-        l => BooleanExpr::Or(vec![l, r]),
+/// ::= Node, with the attributes it names.
+pub Expr: BooleanExpr = Node => BooleanExpr::new(<>);
+
+/// ::= Node "OR" AndExpr | AndExpr
+Node: ExprNode = {
+    <l:Node> "OR" <r:AndExpr> => match l {
+        ExprNode::Or(mut es) => { es.push(r); ExprNode::Or(es) }
+        l => ExprNode::Or(vec![l, r]),
     },
     AndExpr,
 };
 
 /// ::= AndExpr "AND" UnaryExpr | UnaryExpr
-AndExpr: BooleanExpr = {
+AndExpr: ExprNode = {
     <l:AndExpr> "AND" <r:UnaryExpr> => match l {
-        BooleanExpr::And(mut es) => { es.push(r); BooleanExpr::And(es) }
-        l => BooleanExpr::And(vec![l, r]),
+        ExprNode::And(mut es) => { es.push(r); ExprNode::And(es) }
+        l => ExprNode::And(vec![l, r]),
     },
     UnaryExpr,
 };
 
 /// ::= "NOT" UnaryExpr | Primary
-UnaryExpr: BooleanExpr = {
-    "NOT" <e:UnaryExpr> => BooleanExpr::Not(Box::new(e)),
+UnaryExpr: ExprNode = {
+    "NOT" <e:UnaryExpr> => ExprNode::Not(Box::new(e)),
     Primary,
 };
 
-/// ::= "(" Expr ")" | Clause
-Primary: BooleanExpr = {
-    "(" <Expr> ")",
-    Clause => BooleanExpr::Term(<>),
+/// ::= "(" Node ")" | Clause
+Primary: ExprNode = {
+    "(" <Node> ")",
+    Clause => ExprNode::Term(<>),
 };
 
 // TODO(#4): the README advertises ordering comparisons (`age>=3`,

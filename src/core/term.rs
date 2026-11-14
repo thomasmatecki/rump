@@ -40,7 +40,7 @@ impl Term {
     }
 
     /// Flips `∈`/`∉`. This is how normalization pushes `NOT` into the leaves, so
-    /// `BooleanExpr` never needs a negated leaf of its own.
+    /// `ExprNode` never needs a negated leaf of its own.
     /// Takes `self`: normalization owns the term, so it flips it in place.
     pub fn negate(self) -> Self {
         Self {

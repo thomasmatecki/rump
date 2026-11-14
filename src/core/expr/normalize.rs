@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crate::core::expr::ast::BooleanExpr;
+use crate::core::expr::ast::{BooleanExpr, ExprNode};
 use crate::core::expr::error::ExprError;
 use crate::core::term::{Conjunction, Term};
 
@@ -50,10 +50,11 @@ impl TryFrom<BooleanExpr> for DisjunctiveNormalForm {
     type Error = ExprError;
 
     fn try_from(expr: BooleanExpr) -> Result<Self, ExprError> {
-        let mut conjunctions: Vec<Conjunction> = expand(expr, false)?
-            .into_iter()
-            .filter_map(simplify)
-            .collect();
+        let mut conjunctions: Vec<Conjunction> =
+            expand(expr.into_root(), false)?
+                .into_iter()
+                .filter_map(simplify)
+                .collect();
         // Sorting brings duplicates together without copying any.
         conjunctions.sort_unstable();
         conjunctions.dedup();
@@ -68,12 +69,12 @@ type Expansion = Vec<Vec<Rc<Term>>>;
 /// Expands `expr`, or its negation when `negate` is set, into DNF. Negation
 /// is pushed down in the same pass (De Morgan swaps `And` and `Or`), so no
 /// intermediate negation-normal tree is built.
-fn expand(expr: BooleanExpr, negate: bool) -> Result<Expansion, ExprError> {
+fn expand(expr: ExprNode, negate: bool) -> Result<Expansion, ExprError> {
     match (expr, negate) {
-        (BooleanExpr::Term(t), false) => Ok(vec![vec![Rc::new(t)]]),
-        (BooleanExpr::Term(t), true) => Ok(vec![vec![Rc::new(t.negate())]]),
-        (BooleanExpr::Not(e), negate) => expand(*e, !negate),
-        (BooleanExpr::Or(es), false) | (BooleanExpr::And(es), true) => {
+        (ExprNode::Term(t), false) => Ok(vec![vec![Rc::new(t)]]),
+        (ExprNode::Term(t), true) => Ok(vec![vec![Rc::new(t.negate())]]),
+        (ExprNode::Not(e), negate) => expand(*e, !negate),
+        (ExprNode::Or(es), false) | (ExprNode::And(es), true) => {
             let mut out = Vec::new();
             for e in es {
                 out.extend(expand(e, negate)?);
@@ -81,7 +82,7 @@ fn expand(expr: BooleanExpr, negate: bool) -> Result<Expansion, ExprError> {
             }
             Ok(out)
         }
-        (BooleanExpr::And(es), false) | (BooleanExpr::Or(es), true) => {
+        (ExprNode::And(es), false) | (ExprNode::Or(es), true) => {
             // Starts from `true`, so an empty `And` stays vacuously true.
             let mut acc: Expansion = vec![vec![]];
             for e in es {
@@ -146,19 +147,19 @@ mod tests {
 
     macro_rules! and {
         ($($e:expr),+ $(,)?) => {
-            BooleanExpr::And(vec![$($e.into()),+])
+            ExprNode::And(vec![$($e.into()),+])
         };
     }
 
     macro_rules! or {
         ($($e:expr),+ $(,)?) => {
-            BooleanExpr::Or(vec![$($e.into()),+])
+            ExprNode::Or(vec![$($e.into()),+])
         };
     }
 
     macro_rules! not {
         ($e:expr) => {
-            BooleanExpr::Not(Box::new($e.into()))
+            ExprNode::Not(Box::new($e.into()))
         };
     }
 
@@ -173,8 +174,9 @@ mod tests {
 
     /// Order-insensitive view of a DNF: terms sorted within each conjunction,
     /// conjunctions sorted.
-    fn dnf(expr: BooleanExpr) -> Vec<Vec<Term>> {
-        let d = DisjunctiveNormalForm::try_from(expr).unwrap();
+    fn dnf(expr: ExprNode) -> Vec<Vec<Term>> {
+        let d =
+            DisjunctiveNormalForm::try_from(BooleanExpr::new(expr)).unwrap();
         canonical(d.0.iter().map(|c| c.terms().to_vec()).collect())
     }
 
@@ -361,18 +363,18 @@ mod tests {
 
     #[test]
     fn dnf_from_empty_and_is_vacuously_true() {
-        assert_eq!(dnf(BooleanExpr::And(vec![])), vec![vec![]]);
+        assert_eq!(dnf(ExprNode::And(vec![])), vec![vec![]]);
     }
 
     #[test]
     fn dnf_from_empty_or_is_vacuously_false() {
-        assert_eq!(dnf(BooleanExpr::Or(vec![])), Vec::<Vec<Term>>::new());
+        assert_eq!(dnf(ExprNode::Or(vec![])), Vec::<Vec<Term>>::new());
     }
 
     #[test]
     fn dnf_over_the_limit_is_an_error() {
         // 2^14 > MAX_CONJUNCTIONS
-        let expr = BooleanExpr::And(
+        let expr = ExprNode::And(
             (0..14)
                 .map(|i| {
                     let key = format!("k{i}");
@@ -381,7 +383,8 @@ mod tests {
                 .collect(),
         );
         assert_eq!(
-            DisjunctiveNormalForm::try_from(expr).unwrap_err(),
+            DisjunctiveNormalForm::try_from(BooleanExpr::new(expr))
+                .unwrap_err(),
             ExprError::TooManyConjunctions {
                 limit: MAX_CONJUNCTIONS
             }
@@ -488,18 +491,17 @@ mod tests {
             })
     }
 
-    fn arb_expr() -> impl Strategy<Value = BooleanExpr> {
-        arb_term().prop_map(BooleanExpr::Term).prop_recursive(
+    fn arb_expr() -> impl Strategy<Value = ExprNode> {
+        arb_term().prop_map(ExprNode::Term).prop_recursive(
             5,  // depth
             64, // total nodes
             3,  // children per node
             |inner| {
                 prop_oneof![
-                    inner.clone().prop_map(|e| BooleanExpr::Not(Box::new(e))),
+                    inner.clone().prop_map(|e| ExprNode::Not(Box::new(e))),
                     prop::collection::vec(inner.clone(), 0..=3)
-                        .prop_map(BooleanExpr::And),
-                    prop::collection::vec(inner, 0..=3)
-                        .prop_map(BooleanExpr::Or),
+                        .prop_map(ExprNode::And),
+                    prop::collection::vec(inner, 0..=3).prop_map(ExprNode::Or),
                 ]
             },
         )
@@ -518,12 +520,12 @@ mod tests {
         hit != t.negated
     }
 
-    fn eval(e: &BooleanExpr, a: &Assignment) -> bool {
+    fn eval(e: &ExprNode, a: &Assignment) -> bool {
         match e {
-            BooleanExpr::Term(t) => eval_term(t, a),
-            BooleanExpr::Not(e) => !eval(e, a),
-            BooleanExpr::And(es) => es.iter().all(|e| eval(e, a)),
-            BooleanExpr::Or(es) => es.iter().any(|e| eval(e, a)),
+            ExprNode::Term(t) => eval_term(t, a),
+            ExprNode::Not(e) => !eval(e, a),
+            ExprNode::And(es) => es.iter().all(|e| eval(e, a)),
+            ExprNode::Or(es) => es.iter().any(|e| eval(e, a)),
         }
     }
 
@@ -535,7 +537,7 @@ mod tests {
             expr in arb_expr(),
             assignments in prop::collection::vec(arb_assignment(), 32),
         ) {
-            let d = DisjunctiveNormalForm::try_from(expr.clone()).unwrap();
+            let d = DisjunctiveNormalForm::try_from(BooleanExpr::new(expr.clone())).unwrap();
             for a in &assignments {
                 let dnf_holds = d
                     .0

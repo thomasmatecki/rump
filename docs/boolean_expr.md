@@ -202,15 +202,16 @@ flowchart LR
 
 ## Semantics
 
-The parser produces a `BooleanExpr` tree:
+The parser produces a `BooleanExpr`: a tree of `ExprNode`s, and the sorted
+attributes the expression names.
 
-| Syntax         | Result                                   |
+| Syntax         | Node                                     |
 |----------------|------------------------------------------|
-| `a OR b`       | `BooleanExpr::Or(vec![a, b])`            |
-| `a AND b`      | `BooleanExpr::And(vec![a, b])`           |
-| `NOT a`        | `BooleanExpr::Not(Box::new(a))`          |
+| `a OR b`       | `ExprNode::Or(vec![a, b])`               |
+| `a AND b`      | `ExprNode::And(vec![a, b])`              |
+| `NOT a`        | `ExprNode::Not(Box::new(a))`             |
 | `( a )`        | `a` (parentheses only group)             |
-| clause         | `BooleanExpr::Term(..)`                  |
+| clause         | `ExprNode::Term(..)`                     |
 
 Chains like `a OR b OR c` come out as one n-ary node, `Or[a, b, c]`, so tree
 depth grows only with parentheses and `NOT`.
