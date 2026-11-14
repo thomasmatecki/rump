@@ -144,8 +144,71 @@ impl ConjunctionIndex {
     }
 }
 
-/// What [`ConjunctionIndex::match_iter`] returns: scans the buckets in
-/// order, one [`MatchList`] at a time, refilling the same buffers for each.
+impl Default for ConjunctionIndex {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+/// One key-value of the assignment that the index contains: its key, and
+/// its posting lists by conjunction size.
+struct KeyPostings<'a> {
+    key: &'a str,
+    by_size: &'a [PostingList],
+}
+
+/// The key-value pairs of an assignment that an index contains, in groups
+/// by attribute.
+///
+/// Each pair has its posting lists, one list for each conjunction size. The
+/// index has no postings for the other pairs of the assignment, so they are
+/// not in a group.
+///
+/// The pairs are in key order. Thus, the values of one attribute are next to
+/// each other, and [`iter`](Self::iter) finds each group with one scan.
+///
+/// [`new`](Self::new) makes the groups one time for each query. It does all
+/// the hash lookups of the query.
+struct KeyGroups<'a>(Vec<KeyPostings<'a>>);
+
+impl<'a> KeyGroups<'a> {
+    /// The keys are borrowed from the index's copy, so the groups live as
+    /// long as the index, not the assignment.
+    fn new(
+        index: &'a ConjunctionIndex,
+        assignment: &[impl AsKeyValue],
+    ) -> Self {
+        // Sized for every key-value, so dropping unknown ones never grows it.
+        let mut kvs = Vec::with_capacity(assignment.len());
+        kvs.extend(
+            assignment
+                .iter()
+                .filter_map(|kv| {
+                    index.index.get_key_value(kv as &dyn AsKeyValue)
+                })
+                .map(|(kv, by_size)| KeyPostings {
+                    key: kv.key(),
+                    by_size,
+                }),
+        );
+        // Stable, so an attribute's values keep their order.
+        kvs.sort_by_key(|p| p.key);
+        Self(kvs)
+    }
+
+    /// One slice per attribute.
+    fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a>]> {
+        self.0.chunk_by(|a, b| a.key == b.key)
+    }
+
+    /// Number of distinct attributes.
+    fn len(&self) -> usize {
+        self.iter().count()
+    }
+}
+
+/// An interator over matching Conjections' Ids. Returned by
+/// [`ConjunctionIndex::match_iter`]. Scans the buckets in order, one
+/// [`MatchList`] at a time, refilling the same buffers for each.
 pub struct MatchIter<'a> {
     /// The index being queried. Borrowed for the whole query, so it can't
     /// change until the iterator is dropped. Read for its `zero` list.
@@ -197,8 +260,33 @@ impl<'a> MatchIter<'a> {
         }
     }
 
-    /// Makes `current` scan bucket `size`, refilling the last bucket's
-    /// buffers.
+    /// Makes `current` scan bucket `size`, reusing the finished bucket's
+    /// buffers. The old `MatchList`'s `v` and `order` are taken out of it
+    /// rather than dropped, then emptied and refilled, so a query allocates
+    /// them once rather than once per bucket.
+    ///
+    /// ```text
+    /// current: MatchList { j, v: [bucket 2's lines], order: [its slots] }
+    ///    │
+    ///    │ mem::replace: move it out, leave an empty placeholder
+    ///    ▼
+    /// done:    MatchList { j, v, order }
+    ///    │
+    ///    │ into_buffers: take it apart; j is dropped
+    ///    ▼
+    /// lines: [old lines]    order: [old slots]
+    ///    │
+    ///    │ recycle, clear: length 0, memory kept;
+    ///    │                 Merged lines' cursor Vecs go to the pool
+    ///    │ reserve:        allocates only on the first bucket
+    ///    │ push_lines:     fill lines for bucket 3
+    ///    ▼
+    /// lines: [new lines]    order: []
+    ///    │
+    ///    │ with_buffers: put it back together, fill and sort order
+    ///    ▼
+    /// current: MatchList { j, v: [bucket 3's lines], order: [its slots] }
+    /// ```
     fn start_bucket(&mut self, size: usize) {
         let done =
             std::mem::replace(&mut self.current, MatchList::new(0, Vec::new()));
@@ -252,78 +340,19 @@ impl Iterator for MatchIter<'_> {
 
     fn next(&mut self) -> Option<ConjunctionId> {
         loop {
+            // Yield from `current` until it runs out.
             if let Some(id) = self.current.next() {
                 return Some(id);
             }
+            // Past the last bucket: done.
             if self.next_size > self.max_size {
                 return None;
             }
+            // Start the next bucket. The first call starts bucket 0, since
+            // `current` begins empty.
             self.start_bucket(self.next_size);
             self.next_size += 1;
         }
-    }
-}
-
-impl Default for ConjunctionIndex {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// The key-value pairs of an assignment that an index contains, in groups
-/// by attribute.
-///
-/// Each pair has its posting lists, one list for each conjunction size. The
-/// index has no postings for the other pairs of the assignment, so they are
-/// not in a group.
-///
-/// The pairs are in key order. Thus, the values of one attribute are next to
-/// each other, and [`iter`](Self::iter) finds each group with one scan.
-///
-/// [`new`](Self::new) makes the groups one time for each query. It does all
-/// the hash lookups of the query.
-struct KeyGroups<'a>(Vec<KeyPostings<'a>>);
-
-/// One key-value of the assignment that the index contains: its key, and
-/// its posting lists by conjunction size.
-struct KeyPostings<'a> {
-    key: &'a str,
-    by_size: &'a [PostingList],
-}
-
-impl<'a> KeyGroups<'a> {
-    /// The keys are borrowed from the index's copy, so the groups live as
-    /// long as the index, not the assignment.
-    fn new(
-        index: &'a ConjunctionIndex,
-        assignment: &[impl AsKeyValue],
-    ) -> Self {
-        // Sized for every key-value, so dropping unknown ones never grows it.
-        let mut kvs = Vec::with_capacity(assignment.len());
-        kvs.extend(
-            assignment
-                .iter()
-                .filter_map(|kv| {
-                    index.index.get_key_value(kv as &dyn AsKeyValue)
-                })
-                .map(|(kv, by_size)| KeyPostings {
-                    key: kv.key(),
-                    by_size,
-                }),
-        );
-        // Stable, so an attribute's values keep their order.
-        kvs.sort_by_key(|p| p.key);
-        Self(kvs)
-    }
-
-    /// One slice per attribute.
-    fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a>]> {
-        self.0.chunk_by(|a, b| a.key == b.key)
-    }
-
-    /// Number of distinct attributes.
-    fn len(&self) -> usize {
-        self.iter().count()
     }
 }
 

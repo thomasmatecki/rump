@@ -100,10 +100,10 @@ impl<'a> Cursor<'a> {
 /// advance_past(9)     (end)    (end)    None  exhausted
 /// ```
 ///
-/// Why two variants: a one-value attribute needs no merging, so `Single`
-/// holds its cursor inline: it allocates nothing, and each move is one
-/// cursor operation with no minimum to take. `Merged` pays for the merge only
-/// where an attribute has several values, and its buffer comes from a
+/// Why two variants: a one-value attribute needs no merging, so `Single` holds
+/// its cursor inline: it allocates nothing, and each move is one cursor
+/// operation with no minimum to take. `Merged` allocates a vec only when
+/// assignment attribute has several values, and its buffer comes from a
 /// `CursorPool`.
 #[derive(Debug)]
 pub(super) enum MatchLine<'a> {
