@@ -20,6 +20,31 @@ use crate::core::term::Term;
 ///
 /// Read from the end, that is the tree top-down: the root, then each
 /// operand's subtree, right to left.
+///
+/// # Subtrees are slices
+///
+/// Every subtree is a contiguous run of `ops` ending at its root, and since
+/// the terms are in place, that slice is a complete expression on its own:
+///
+/// ```text
+/// index:  0        1        2       3    4        5
+/// op:     Term(a)  Term(b)  And(2)  Not  Term(c)  Or(2)
+///
+/// a AND b        = ops[0..3]
+/// NOT (a AND b)  = ops[0..4]
+/// c              = ops[4..5]
+/// ```
+///
+/// A subtree's end is its root, but its start isn't stored. Finding it means
+/// walking back from the root, counting the subtrees still owed: a `Term`
+/// owes none, a `Not` one, an `And(n)` or `Or(n)` n. That walk is what
+/// normalization's `Expander` does. To slice subtrees directly, store each
+/// operator's subtree length in it (`Not(len)`, `And(n, len)`,
+/// `Or(n, len)`): the grammar knows it when it appends the operator, as the
+/// ops appended since the subtree began, and an op is already the size of a
+/// `Term`, so the field is likely free. Then a subtree is
+/// `ops[root + 1 - len..=root]`. An operator's operands still aren't
+/// delimited from one another without the walk or those lengths.
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
 pub struct BooleanExpr {
     ops: Vec<Op>,
