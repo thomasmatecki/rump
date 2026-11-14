@@ -2,8 +2,8 @@
 
 use lalrpop_util::ParseError;
 
-use crate::core::assignment::Value;
-use crate::core::expr::ast::{AttributeType, Attributes, Tree};
+use crate::core::assignment::{AttributeType, Value};
+use crate::core::expr::ast::{Attributes, Tree};
 use crate::core::expr::error::ExprError;
 use crate::core::expr::grammar;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
@@ -529,5 +529,27 @@ fn parse_collects_attributes_with_their_types() {
             ("age".to_string(), AttributeType::Integer),
             ("state".to_string(), AttributeType::String),
         ])
+    );
+}
+
+#[test]
+fn parse_rejects_an_attribute_without_values() {
+    let e = grammar::ExprParser::new().parse_str("a=1 AND b IN {}");
+    assert_eq!(
+        e.unwrap_err(),
+        ParseError::User {
+            error: ExprError::NoValues("b".to_string())
+        }
+    );
+}
+
+#[test]
+fn parse_rejects_an_attribute_of_both_types() {
+    let e = grammar::ExprParser::new().parse_str("a=1 OR a='x'");
+    assert_eq!(
+        e.unwrap_err(),
+        ParseError::User {
+            error: ExprError::MixedTypes("a".to_string())
+        }
     );
 }

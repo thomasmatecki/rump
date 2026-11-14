@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::core::assignment::Value;
+use crate::core::assignment::AttributeType;
+use crate::core::expr::error::ExprError;
 use crate::core::term::Term;
 
 /// An expression as parsed: its tree, and what the tree is known to contain.
@@ -29,37 +30,31 @@ pub struct BooleanExpr {
 /// is compared with.
 pub type Attributes = BTreeMap<String, AttributeType>;
 
-/// The type of the values an expression compares an attribute with, over
-/// every term that names it.
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
-pub enum AttributeType {
-    /// No values, as in `a IN {}`.
-    #[default]
-    Unknown,
-    Integer,
-    String,
-    /// Both integers and strings, as in `a IN {1, 'x'}`.
-    Mixed,
-}
-
-impl AttributeType {
-    fn of(value: &Value) -> Self {
-        match value {
-            Value::Integer(_) => AttributeType::Integer,
-            Value::String(_) => AttributeType::String,
+/// The type each attribute in `ops` is compared with, or the first
+/// attribute that has none or two.
+fn attribute_types(ops: &[Op]) -> Result<Attributes, ExprError> {
+    let mut types: BTreeMap<&str, Option<AttributeType>> = BTreeMap::new();
+    for op in ops {
+        let Op::Term(term) = op else { continue };
+        let ty = types.entry(term.key.as_str()).or_default();
+        for value in &term.values {
+            let value_type = value.attribute_type();
+            match *ty {
+                None => *ty = Some(value_type),
+                Some(t) if t == value_type => {}
+                Some(_) => {
+                    return Err(ExprError::MixedTypes(term.key.clone()));
+                }
+            }
         }
     }
-
-    /// The type of values of both types: `Unknown` is no information, and
-    /// two different known types are `Mixed`.
-    fn join(self, other: Self) -> Self {
-        use AttributeType::*;
-        match (self, other) {
-            (Unknown, t) | (t, Unknown) => t,
-            (a, b) if a == b => a,
-            _ => Mixed,
-        }
-    }
+    types
+        .into_iter()
+        .map(|(key, ty)| {
+            let ty = ty.ok_or_else(|| ExprError::NoValues(key.to_string()))?;
+            Ok((key.to_string(), ty))
+        })
+        .collect()
 }
 
 /// One node of a [`BooleanExpr`], in post-order. An operator's operands are
@@ -117,21 +112,13 @@ impl BooleanExpr {
         }
     }
 
-    /// Takes the finished expression, leaving `self` empty, and collects
-    /// its attributes.
-    pub(super) fn finish(&mut self) -> BooleanExpr {
+    /// Takes the finished expression, leaving `self` empty, and types its
+    /// attributes. Fails if an attribute is compared with no values, or
+    /// with values of both types.
+    pub(super) fn finish(&mut self) -> Result<BooleanExpr, ExprError> {
         let mut expr = std::mem::take(self);
-        for op in &expr.ops {
-            let Op::Term(term) = op else { continue };
-            let ty = term
-                .values
-                .iter()
-                .map(AttributeType::of)
-                .fold(AttributeType::Unknown, AttributeType::join);
-            let entry = expr.attributes.entry(term.key.clone()).or_default();
-            *entry = entry.join(ty);
-        }
-        expr
+        expr.attributes = attribute_types(&expr.ops)?;
+        Ok(expr)
     }
 
     pub(super) fn into_ops(self) -> Vec<Op> {
@@ -152,7 +139,10 @@ impl BooleanExpr {
 }
 
 /// An expression as a nested tree, for tests to write expected values and
-/// generate expressions. [`From`] flattens it as the grammar would.
+/// generate expressions. [`From`] flattens it as the grammar would, but
+/// leaves the attributes empty, so a test can build expressions the parser
+/// rejects, such as `a IN {}`: normalization doesn't read them.
+/// [`BooleanExpr::finish`] types them.
 #[cfg(test)]
 #[derive(Debug, Clone)]
 pub(super) enum Tree {
@@ -195,17 +185,16 @@ impl From<Tree> for BooleanExpr {
         }
         let mut expr = BooleanExpr::default();
         push(&mut expr, tree);
-        expr.finish()
+        expr
     }
 }
 
-/// Lets a test compare a parse with the tree it expects.
+/// Lets a test compare a parse with the tree it expects: their ops, since
+/// `From<Tree>` leaves the attributes untyped.
 #[cfg(test)]
 impl PartialEq<Tree> for BooleanExpr {
-    // Test-only, so building the expected value to compare with is fine.
-    #[allow(clippy::cmp_owned)]
     fn eq(&self, tree: &Tree) -> bool {
-        *self == BooleanExpr::from(tree.clone())
+        self.ops == BooleanExpr::from(tree.clone()).ops
     }
 }
 
@@ -239,14 +228,18 @@ mod tests {
         );
     }
 
+    fn finished(tree: Tree) -> Result<BooleanExpr, ExprError> {
+        BooleanExpr::from(tree).finish()
+    }
+
     #[test]
     fn attributes_are_typed_once_each() {
-        let expr = BooleanExpr::from(Tree::Or(vec![
+        let expr = finished(Tree::Or(vec![
             Tree::Not(Box::new(Tree::And(vec![term("state"), term("age")]))),
             term("age"),
         ]));
         assert_eq!(
-            expr.attributes(),
+            expr.unwrap().attributes(),
             &Attributes::from([
                 ("age".to_string(), AttributeType::Integer),
                 ("state".to_string(), AttributeType::Integer),
@@ -254,28 +247,35 @@ mod tests {
         );
     }
 
+    fn leaf(key: &str, values: Vec<Value>) -> Tree {
+        Tree::Term(Term::is_in(key, values))
+    }
+
     #[test]
-    fn attribute_types_join_across_terms() {
-        use AttributeType::*;
-        let leaf = |key: &str, values| Tree::Term(Term::is_in(key, values));
-        let int = || Value::Integer(1);
-        let string = || Value::String("x".to_string());
-        let expr = BooleanExpr::from(Tree::And(vec![
-            leaf("empty", vec![]),
-            leaf("int", vec![int()]),
-            leaf("int", vec![]),
-            leaf("both", vec![int()]),
-            leaf("both", vec![string()]),
-            leaf("mixed", vec![int(), string()]),
+    fn an_empty_set_types_nothing() {
+        let expr = finished(Tree::Or(vec![
+            leaf("a", vec![Value::Integer(1)]),
+            leaf("a", vec![]),
         ]));
         assert_eq!(
-            expr.attributes(),
-            &Attributes::from([
-                ("both".to_string(), Mixed),
-                ("empty".to_string(), Unknown),
-                ("int".to_string(), Integer),
-                ("mixed".to_string(), Mixed),
-            ])
+            expr.unwrap().attributes(),
+            &Attributes::from([("a".to_string(), AttributeType::Integer)])
         );
+    }
+
+    #[test]
+    fn an_attribute_without_values_is_an_error() {
+        let expr = finished(Tree::And(vec![term("a"), leaf("b", vec![])]));
+        assert_eq!(expr, Err(ExprError::NoValues("b".to_string())));
+    }
+
+    #[test]
+    fn an_attribute_of_both_types_is_an_error() {
+        let string = || Value::String("x".to_string());
+        let across =
+            finished(Tree::Or(vec![term("a"), leaf("a", vec![string()])]));
+        assert_eq!(across, Err(ExprError::MixedTypes("a".to_string())));
+        let within = finished(leaf("a", vec![Value::Integer(1), string()]));
+        assert_eq!(within, Err(ExprError::MixedTypes("a".to_string())));
     }
 }

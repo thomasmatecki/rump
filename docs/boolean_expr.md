@@ -233,6 +233,13 @@ semantics, with the field on the left:
 | `f != {v1, v2}`     | `f NotIn [v1, v2]`       |
 | `{v1, v2} != f`     | `f NotIn [v1, v2]`       |
 
+Each attribute has one type, `Integer` or `String`, taken from the values
+it is compared with across the whole expression. An attribute compared with
+no values, as in `f IN {}`, is `ExprError::NoValues`, and one compared with
+both integers and strings, as in `f = 1 OR f = 'x'`, is
+`ExprError::MixedTypes`. Both surface as `ParseError::User` for the whole
+expression, with no location.
+
 ## Lexical notes and limitations
 
 - **Keywords are uppercase and reserved.** `AND`, `OR`, `NOT`, and `IN` must
