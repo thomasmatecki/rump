@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794663507734,
+  "lastUpdate": 1794674118960,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -1080,6 +1080,114 @@ window.BENCHMARK_DATA = {
             "value": 81.39,
             "unit": "% of baseline",
             "extra": "head 18.6 µs, baseline 22.9 µs, noise 5.1%, AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "98a6d03f60f0931597873dfe16270e08397de207",
+          "message": "Scaffold Spaces & Sessions",
+          "timestamp": "2026-11-14T16:28:21Z",
+          "tree_id": "735424ad9ccafade333f9a2d9f231c0467d692d6",
+          "url": "https://github.com/thomasmatecki/rump/commit/98a6d03f60f0931597873dfe16270e08397de207"
+        },
+        "date": 1794674118305,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 70.36,
+            "unit": "% of baseline",
+            "extra": "head 2,978.4 µs, baseline 4,232.9 µs, noise 3.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 57.02,
+            "unit": "% of baseline",
+            "extra": "head 2,993.9 µs, baseline 5,250.6 µs, noise 10.0%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 33.29,
+            "unit": "% of baseline",
+            "extra": "head 306.9 µs, baseline 921.9 µs, noise 6.0%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 28.49,
+            "unit": "% of baseline",
+            "extra": "head 2,585.2 µs, baseline 9,074.3 µs, noise 16.2%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 27.23,
+            "unit": "% of baseline",
+            "extra": "head 25,506.5 µs, baseline 93,658.7 µs, noise 16.5%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 89.66,
+            "unit": "% of baseline",
+            "extra": "head 5.5 µs, baseline 6.2 µs, noise 0.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 88.15,
+            "unit": "% of baseline",
+            "extra": "head 45.7 µs, baseline 51.8 µs, noise 5.2%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 94.51,
+            "unit": "% of baseline",
+            "extra": "head 1,047.2 µs, baseline 1,108.0 µs, noise 4.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 92.67,
+            "unit": "% of baseline",
+            "extra": "head 272.6 µs, baseline 294.1 µs, noise 2.5%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 92.83,
+            "unit": "% of baseline",
+            "extra": "head 2,634.0 µs, baseline 2,837.4 µs, noise 0.6%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 89.22,
+            "unit": "% of baseline",
+            "extra": "head 22,683.0 µs, baseline 25,423.0 µs, noise 2.2%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 90.78,
+            "unit": "% of baseline",
+            "extra": "head 0.3 µs, baseline 0.4 µs, noise 1.6%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 82.32,
+            "unit": "% of baseline",
+            "extra": "head 1.8 µs, baseline 2.2 µs, noise 2.0%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 81.42,
+            "unit": "% of baseline",
+            "extra": "head 18.5 µs, baseline 22.7 µs, noise 5.0%, AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
