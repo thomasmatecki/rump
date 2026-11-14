@@ -5,15 +5,14 @@ use std::vec::Vec;
 use lalrpop_util::ParseError;
 
 use crate::core::lexer::Tok;
-use crate::core::assignment::Value;
-use crate::core::expr::ast::BooleanExpr;
+use crate::core::value::Value;
+use crate::core::expr::ast::{Clause, ExprBuilder};
 use crate::core::expr::error::ExprError;
-use crate::core::term::Term;
 
 // `expr` is the expression being built. The rules below append to it in
 // post-order as they reduce, rather than returning nodes, so the tree
 // takes no allocation per operator (see `BooleanExpr`).
-grammar<'input, 'e>(input: &'input str, expr: &'e RefCell<BooleanExpr>);
+grammar<'input, 'e>(input: &'input str, expr: &'e RefCell<ExprBuilder<'input>>);
 
 // Tokens come from `core::lexer`, not lalrpop's built-in lexer.
 extern {
@@ -44,13 +43,9 @@ extern {
 
 /// ::= Disjuncts
 ///
-/// Fails if an attribute is compared with no values, or with values of both
-/// types.
-pub Expr: BooleanExpr = <n:Disjuncts> =>? {
-    let mut expr = expr.borrow_mut();
-    expr.close_or(n);
-    expr.finish().map_err(|error| ParseError::User { error })
-};
+/// Only closes the top-level `OR`: `ExprParser::parse_str` finishes the
+/// expression once the parse succeeds.
+pub Expr: () = <n:Disjuncts> => expr.borrow_mut().close_or(n);
 
 /// ::= Disjuncts "OR" Conjuncts | Conjuncts
 ///
@@ -85,7 +80,8 @@ UnaryExpr: () = {
 /// ::= "(" Disjuncts ")" | Clause
 Primary: () = {
     "(" <n:Disjuncts> ")" => expr.borrow_mut().close_or(n),
-    Clause => expr.borrow_mut().push_term(<>),
+    Clause =>? expr.borrow_mut().push_term(<>)
+        .map_err(|error| ParseError::User { error }),
 };
 
 // TODO(#4): the README advertises ordering comparisons (`age>=3`,
@@ -102,11 +98,15 @@ Primary: () = {
 /// membership in a one-element set. The last two alternatives exist only to
 /// reject the remaining shapes with a specific error rather than a generic
 /// "unrecognized token".
-pub Clause: Term = {
-    <f:Field> "IN" <vs:ValueSet> => Term::is_in(f, vs),
-    <f:Field> "NOT" "IN" <vs:ValueSet> => Term::not_in(f, vs),
-    <f:Field> <negated:EqOp> <vs:Values> => Term::new(f, negated, vs),
-    <vs:Values> <negated:EqOp> <f:Field> => Term::new(f, negated, vs),
+pub Clause: Clause<'input> = {
+    <key:Field> "IN" <values:ValueSet> =>
+        Clause { key, negated: false, values },
+    <key:Field> "NOT" "IN" <values:ValueSet> =>
+        Clause { key, negated: true, values },
+    <key:Field> <negated:EqOp> <values:Values> =>
+        Clause { key, negated, values },
+    <values:Values> <negated:EqOp> <key:Field> =>
+        Clause { key, negated, values },
     <l:@L> Field EqOp Field <r:@R> =>? Err(ParseError::User {
         error: ExprError::TwoFields(input[l..r].to_string()),
     }),
@@ -141,7 +141,7 @@ Comma<T>: Vec<T> = {
 };
 
 /// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
-pub Field: String = <symbol:Ident> => symbol.to_string();
+pub Field: &'input str = Ident;
 
 /// ::= Int | Str
 pub Value: Value = {

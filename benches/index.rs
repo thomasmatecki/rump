@@ -24,10 +24,11 @@ use criterion::{
     BatchSize, BenchmarkId, Criterion, Throughput, criterion_group,
     criterion_main,
 };
-use rump::core::assignment::{KeyValue, Value};
+use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
+use rump::core::value::Value;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 

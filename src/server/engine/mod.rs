@@ -54,12 +54,12 @@ pub trait Engine {
 /// Why the engine can't index an `INSERT`'s expression: for [`DnfEngine`],
 /// it expands to too many conjunctions. Parse errors come from the command
 /// parser instead.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct InvalidExpression(pub String);
 
 /// Borrows the engine, so drop it before the next
 /// [`execute_insert`](Engine::execute_insert).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Response<'e> {
     /// How many entries the expression added to the index; see
     /// [`Engine::insert`].

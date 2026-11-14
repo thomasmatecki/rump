@@ -2,12 +2,13 @@
 
 use lalrpop_util::ParseError;
 
-use crate::core::assignment::{AttributeType, Value};
-use crate::core::expr::ast::{Attributes, Tree};
+use crate::core::expr::ast::{Tree, types};
 use crate::core::expr::error::ExprError;
 use crate::core::expr::grammar;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
+use crate::core::schema::Type;
 use crate::core::term::Term;
+use crate::core::value::Value;
 
 #[test]
 fn parse_num() {
@@ -57,13 +58,15 @@ fn parse_field() {
     assert!(s.is_ok());
 
     let s = s.unwrap();
-    assert_eq!(s, "foo".to_string());
+    assert_eq!(s, "foo");
 }
 
 #[test]
 fn parse_in_set_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("age IN {1,2,3}"),
+        grammar::ClauseParser::new()
+            .parse_str("age IN {1,2,3}")
+            .map(Term::from),
         Ok(Term::is_in(
             "age",
             vec![Value::Integer(1), Value::Integer(2), Value::Integer(3)]
@@ -74,7 +77,9 @@ fn parse_in_set_clause() {
 #[test]
 fn parse_not_in_set_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("age NOT IN {1,2,3}"),
+        grammar::ClauseParser::new()
+            .parse_str("age NOT IN {1,2,3}")
+            .map(Term::from),
         Ok(Term::not_in(
             "age",
             vec![Value::Integer(1), Value::Integer(2), Value::Integer(3)]
@@ -85,7 +90,9 @@ fn parse_not_in_set_clause() {
 #[test]
 fn parse_value_equal_field_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("3 = age"),
+        grammar::ClauseParser::new()
+            .parse_str("3 = age")
+            .map(Term::from),
         Ok(Term::is_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -93,7 +100,9 @@ fn parse_value_equal_field_clause() {
 #[test]
 fn parse_value_equal_field_clause_no_whitespace() {
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("3=age"),
+        grammar::ClauseParser::new()
+            .parse_str("3=age")
+            .map(Term::from),
         Ok(Term::is_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -101,7 +110,9 @@ fn parse_value_equal_field_clause_no_whitespace() {
 #[test]
 fn parse_field_equal_value_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("age=3"),
+        grammar::ClauseParser::new()
+            .parse_str("age=3")
+            .map(Term::from),
         Ok(Term::is_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -109,7 +120,9 @@ fn parse_field_equal_value_clause() {
 #[test]
 fn parse_field_not_equal_value_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("age!=3"),
+        grammar::ClauseParser::new()
+            .parse_str("age!=3")
+            .map(Term::from),
         Ok(Term::not_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -118,7 +131,9 @@ fn parse_field_not_equal_value_clause() {
 fn parse_set_not_equal_field_clause() {
     // The field is moved to the left whichever side it was written on.
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("{3, 4} != age"),
+        grammar::ClauseParser::new()
+            .parse_str("{3, 4} != age")
+            .map(Term::from),
         Ok(Term::not_in(
             "age",
             vec![Value::Integer(3), Value::Integer(4)]
@@ -129,7 +144,9 @@ fn parse_set_not_equal_field_clause() {
 #[test]
 fn parse_value_not_equal_field_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("3!=age"),
+        grammar::ClauseParser::new()
+            .parse_str("3!=age")
+            .map(Term::from),
         Ok(Term::not_in("age", vec![Value::Integer(3)]))
     );
 }
@@ -245,7 +262,9 @@ fn parse_not_applies_to_parenthesized_group() {
 #[test]
 fn parse_field_equal_set_clause() {
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("event_ids={42,23,235}"),
+        grammar::ClauseParser::new()
+            .parse_str("event_ids={42,23,235}")
+            .map(Term::from),
         Ok(Term::is_in(
             "event_ids",
             vec![Value::Integer(42), Value::Integer(23), Value::Integer(235)]
@@ -256,7 +275,9 @@ fn parse_field_equal_set_clause() {
 #[test]
 fn parse_field_equal_set_clause_with_whitespace() {
     assert_eq!(
-        grammar::ClauseParser::new().parse_str("event_ids = {42,23,235}"),
+        grammar::ClauseParser::new()
+            .parse_str("event_ids = {42,23,235}")
+            .map(Term::from),
         Ok(Term::is_in(
             "event_ids",
             vec![Value::Integer(42), Value::Integer(23), Value::Integer(235)]
@@ -523,13 +544,7 @@ fn parse_collects_attributes_with_their_types() {
     let s = grammar::ExprParser::new()
         .parse_str("NOT (state='NY' AND age=1) OR age IN {2, 3}")
         .unwrap();
-    assert_eq!(
-        s.attributes(),
-        &Attributes::from([
-            ("age".to_string(), AttributeType::Integer),
-            ("state".to_string(), AttributeType::String),
-        ])
-    );
+    assert_eq!(types(&s), [("age", Type::Integer), ("state", Type::String)]);
 }
 
 #[test]

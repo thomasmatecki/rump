@@ -220,8 +220,11 @@ Chains like `a OR b OR c` come out as one n-ary op, `Or(3)`, so tree depth
 grows only with parentheses and `NOT`. `NOT (a AND b) OR c` is
 `[Term(a), Term(b), And(2), Not, Term(c), Or(2)]`.
 
-The grammar builds every clause directly as a `Term` with `In` or `NotIn`
-semantics, with the field on the left:
+Each clause becomes a term with `In` or `NotIn` semantics, with the field
+on the left. A term names its attribute by id, an index into the
+expression's attributes in the order first written, so each name is stored
+once however many terms use it. Normalization looks the names back up when
+it builds the DNF's `Term`s.
 
 | Clause              | Term                     |
 |---------------------|--------------------------|

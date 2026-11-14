@@ -6,7 +6,7 @@ use crate::core::assignment::AssignmentBuf;
 use crate::core::document::Document;
 use crate::core::expr::ast::BooleanExpr;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Command<'a> {
     /// `INSERT <expr> MATCHING <document>`: store `document` under `expr`.
     Insert {

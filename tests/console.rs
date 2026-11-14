@@ -55,3 +55,21 @@ fn blank_lines_and_comments_are_skipped() {
         "default> default> default> default> <<[\n]\ndefault> \n"
     );
 }
+
+/// The first `INSERT` types `age` as an integer in the space, so a later one
+/// comparing it with a string is rejected and stores nothing.
+#[test]
+fn an_insert_conflicting_with_the_schema_is_rejected() {
+    let output = session(
+        "INSERT age=25 MATCHING {id=1}\n\
+         INSERT age='25' OR city='NYC' MATCHING {id=2}\n\
+         MATCH {age=25 city='NYC'}\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted 1 conjunction(s)\n\
+         default> error: attribute age is integer, not string\n\
+         default> <<[\n    {id=1}\n]\n\
+         default> \n"
+    );
+}

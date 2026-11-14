@@ -5,12 +5,14 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::RwLock;
 
-use rump::core::assignment::{KeyValue, Value};
+use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::expr::grammar::ExprParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
-use rump::server::engine::{DnfEngine, InvalidExpression, Response};
+use rump::core::value::Value;
+use rump::server::engine::{DnfEngine, Response};
+use rump::server::space::ExecuteError;
 use rump::server::space::Space;
 
 /// Counts allocations per thread, so tests running in parallel don't see
@@ -172,7 +174,7 @@ fn multi_valued_query_allocations_do_not_grow_with_bucket_count() {
 fn execute<R>(
     space: &Space,
     text: &str,
-    f: impl FnOnce(Result<Response<'_>, InvalidExpression>) -> R,
+    f: impl FnOnce(Result<Response<'_>, ExecuteError>) -> R,
 ) -> R {
     let command = CommandParser::new().parse_str(text).expect("valid command");
     space.execute(command, f)

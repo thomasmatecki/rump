@@ -7,8 +7,9 @@ pub mod posting;
 
 use foldhash::HashMap;
 
-use crate::core::assignment::{AsKeyValue, KeyValue, Value};
+use crate::core::assignment::{AsKeyValue, KeyValue};
 use crate::core::term::{Conjunction, Term};
+use crate::core::value::Value;
 use match_list::{CursorPool, MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
 
