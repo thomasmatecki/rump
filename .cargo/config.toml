@@ -2,3 +2,7 @@
 # them by default: `cargo doc` includes private items.
 [build]
 rustdocflags = ["--document-private-items"]
+
+# `cargo docs`: rump's own docs only, without its dependencies'.
+[alias]
+docs = "doc --no-deps"
