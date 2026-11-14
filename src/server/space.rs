@@ -17,6 +17,8 @@ use super::engine::{Engine, InvalidExpression, Response};
 /// attribute with values of another type.
 pub struct Space<'e> {
     pub name: String,
+    // TODO(#31): every space shares this engine but has its own schema, so
+    // spaces aren't separate yet. Each should own its engine.
     pub engine: &'e RwLock<dyn Engine + 'e>,
     schema: RwLock<Schema>,
 }

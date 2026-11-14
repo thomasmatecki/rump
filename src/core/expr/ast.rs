@@ -11,36 +11,41 @@ use crate::core::value::Value;
 /// The tree is private to [`expr`](crate::core::expr): outside it, an
 /// expression is only parsed, read for its metadata, and normalized.
 ///
-/// The tree is flat, one vector however many operators it has. `ops` holds it
-/// in post-order, each operator after its operands, with the terms in place.
-/// `NOT (a AND b) OR c` is
+/// The tree is flat, one vector however many operators it has. `ops` holds
+/// it in post-order, each operator after its operands, with the terms in
+/// place. `NOT (a AND b) OR c` is
 ///
-/// ```text [Term(a), Term(b), And(2), Not, Term(c), Or(2)] ```
+/// ```text
+/// [Term(a), Term(b), And(2), Not, Term(c), Or(2)]
+/// ```
 ///
-/// Read from the end, that is the tree top-down: the root, then each operand's
-/// subtree, right to left.
+/// Read from the end, that is the tree top-down: the root, then each
+/// operand's subtree, right to left.
 ///
 /// # Subtrees are slices
 ///
-/// Every subtree is a contiguous run of `ops` ending at its root, and since the
-/// terms are in place, that slice is a complete expression on its own:
+/// Every subtree is a contiguous run of `ops` ending at its root, and since
+/// the terms are in place, that slice is a complete expression on its own:
 ///
-/// ```text index:  0        1        2       3    4        5 op:     Term(a)
-/// Term(b)  And(2)  Not  Term(c)  Or(2)
+/// ```text
+/// index:  0        1        2       3    4        5
+/// op:     Term(a)  Term(b)  And(2)  Not  Term(c)  Or(2)
 ///
-/// a AND b        = ops[0..3] NOT (a AND b)  = ops[0..4] c              =
-/// ops[4..5] ```
+/// a AND b        = ops[0..3]
+/// NOT (a AND b)  = ops[0..4]
+/// c              = ops[4..5]
+/// ```
 ///
 /// A subtree's end is its root, but its start isn't stored. Finding it means
-/// walking back from the root, counting the subtrees still owed: a `Term` owes
-/// none, a `Not` one, an `And(n)` or `Or(n)` n. That walk is what
+/// walking back from the root, counting the subtrees still owed: a `Term`
+/// owes none, a `Not` one, an `And(n)` or `Or(n)` n. That walk is what
 /// normalization's `Expander` does. To slice subtrees directly, store each
-/// operator's subtree length in it (`Not(len)`, `And(n, len)`, `Or(n, len)`):
-/// the grammar knows it when it appends the operator, as the ops appended since
-/// the subtree began, and an op is already the size of a `Term`, so the field
-/// is likely free. Then a subtree is `ops[root + 1 - len..=root]`. An
-/// operator's operands still aren't delimited from one another without the walk
-/// or those lengths.
+/// operator's subtree length in it (`Not(len)`, `And(n, len)`,
+/// `Or(n, len)`): the grammar knows it when it appends the operator, as the
+/// ops appended since the subtree began, and an op is already the size of a
+/// `Term`, so the field is likely free. Then a subtree is
+/// `ops[root + 1 - len..=root]`. An operator's operands still aren't
+/// delimited from one another without the walk or those lengths.
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
 pub struct BooleanExpr {
     ops: Vec<Op>,
@@ -52,7 +57,7 @@ pub struct BooleanExpr {
 /// An attribute of one [`BooleanExpr`]: its index in the expression's
 /// attributes, in the order the parser first saw them. Means nothing
 /// outside that expression.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AttributeId(u32);
 
 /// A term inside a [`BooleanExpr`]: a [`Term`] whose key is an
@@ -81,7 +86,7 @@ impl ExprTerm {
 
 /// A clause as the grammar reads it, its field borrowed from the input.
 /// The expression parser turns it into a term naming its attribute by id.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Clause<'i> {
     pub key: &'i str,
     pub negated: bool,
@@ -237,9 +242,9 @@ impl BooleanExpr {
 
 /// An expression as a nested tree, for tests to write expected values and
 /// generate expressions. [`From`] flattens it as the grammar would, but
-/// leaves the attributes empty, so a test can build expressions the parser
-/// rejects, such as `a IN {}`: normalization doesn't read them.
-/// [`ExprBuilder`] types them.
+/// without the parser's type checks, so a test can build expressions the
+/// parser rejects, such as `a IN {}`: normalization doesn't read the
+/// types. `typed` flattens it with the checks.
 #[cfg(test)]
 #[derive(Debug, Clone)]
 pub(super) enum Tree {
@@ -349,9 +354,8 @@ fn flatten<'t>(
     Ok(())
 }
 
-/// An expression's attributes as `(name, type)` pairs, in name order. A
-/// test compares these rather than the attributes, whose equality ignores
-/// types.
+/// An expression's attributes as `(name, type)` pairs, in name order, so
+/// a test needn't depend on the order they were first written in.
 #[cfg(test)]
 pub(super) fn types(expr: &BooleanExpr) -> Vec<(&str, Type)> {
     let mut types: Vec<_> = expr

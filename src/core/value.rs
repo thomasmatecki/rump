@@ -3,7 +3,7 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use crate::core::schema::{Type, TypeError};
+use crate::core::schema::Type;
 
 /// Equality is structural, so `Integer(3)` and `String("3")` are different
 /// posting keys. The `Ord` is only for canonical ordering.
@@ -36,22 +36,6 @@ impl Value {
         match self {
             Value::String(_) => Type::String,
             Value::Integer(_) => Type::Integer,
-        }
-    }
-
-    /// Explicit conversion, cty-style: integer -> string always works,
-    /// string -> integer only if it parses.
-    pub fn convert(self, target: Type) -> Result<Value, TypeError> {
-        match (self, target) {
-            (v, t) if v.ty() == t => Ok(v),
-            (Value::Integer(i), Type::String) => {
-                Ok(Value::String(i.to_string()))
-            }
-            (Value::String(s), Type::Integer) => match s.parse() {
-                Ok(i) => Ok(Value::Integer(i)),
-                Err(_) => Err(TypeError::Convert { value: s, target }),
-            },
-            _ => unreachable!(),
         }
     }
 }
@@ -129,24 +113,5 @@ mod tests {
         );
         assert_ne!(int.as_ref(), ValueRef::String("3"));
         assert_eq!(ValueRef::String("3").to_owned(), Value::from("3"));
-    }
-
-    #[test]
-    fn converts_between_types() {
-        assert_eq!(
-            Value::Integer(3).convert(Type::String),
-            Ok(Value::from("3"))
-        );
-        assert_eq!(
-            Value::from("3").convert(Type::Integer),
-            Ok(Value::Integer(3))
-        );
-        assert_eq!(
-            Value::from("x").convert(Type::Integer),
-            Err(TypeError::Convert {
-                value: "x".to_string(),
-                target: Type::Integer
-            })
-        );
     }
 }
