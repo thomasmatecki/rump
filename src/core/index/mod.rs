@@ -476,8 +476,6 @@ mod tests {
 
     use test_case::test_case;
 
-    use lazy_static::lazy_static;
-
     impl ConjunctionIndex {
         /// A [`MatchList`] over the size-`size` bucket for `assignment`, to
         /// check one bucket; queries scan every bucket through `match_iter`.
@@ -508,48 +506,58 @@ mod tests {
         Conjunction::simplify(&terms).expect("satisfiable")
     }
 
-    lazy_static! {
+    /// age ∈ {3}
+    fn c0() -> Vec<Term> {
+        vec![Term::is_in("age", vec![Value::Integer(3)])]
+    }
 
-        // age ∈ {3}
-        static ref C0: Vec<Term> = vec![Term::is_in("age", vec![Value::Integer(3)],
-        )];
-
-        // age ∈ {3} ∧ state ∈ {NY}
-        static ref C1: Vec<Term> = vec![
+    /// age ∈ {3} ∧ state ∈ {NY}
+    fn c1() -> Vec<Term> {
+        vec![
             Term::is_in("age", vec![Value::Integer(3)]),
-            Term::is_in("state", vec![Value::String("NY".to_string())]),
-        ];
+            Term::is_in("state", vec![Value::from("NY")]),
+        ]
+    }
 
-        // age ∈ {3} ∧ gender ∈ {F}
-        static ref C2: Vec<Term> = vec![
+    /// age ∈ {3} ∧ gender ∈ {F}
+    fn c2() -> Vec<Term> {
+        vec![
             Term::is_in("age", vec![Value::Integer(3)]),
-            Term::is_in("gender", vec![Value::String("F".to_string())]),
-        ];
+            Term::is_in("gender", vec![Value::from("F")]),
+        ]
+    }
 
-        // age ∈ {3} ∧ gender ∈ {M} ∧ state /∈ {CA} 2
-        static ref C3: Vec<Term> = vec![
+    /// age ∈ {3} ∧ gender ∈ {M} ∧ state ∉ {CA}
+    fn c3() -> Vec<Term> {
+        vec![
             Term::is_in("age", vec![Value::Integer(3)]),
-            Term::is_in("gender", vec![Value::String("M".to_string())]),
-            Term::not_in("state", vec![Value::String("CA".to_string())],
-            ),
-        ];
+            Term::is_in("gender", vec![Value::from("M")]),
+            Term::not_in("state", vec![Value::from("CA")]),
+        ]
+    }
 
-        // state ∈ {CA} ∧ gender ∈ {M}
-        static ref C4: Vec<Term> = vec![
-            Term::is_in("state", vec![Value::String("CA".to_string())]),
-            Term::is_in("gender", vec![Value::String("M".to_string())]),
-        ];
+    /// state ∈ {CA} ∧ gender ∈ {M}
+    fn c4() -> Vec<Term> {
+        vec![
+            Term::is_in("state", vec![Value::from("CA")]),
+            Term::is_in("gender", vec![Value::from("M")]),
+        ]
+    }
 
-        // age ∈ {3, 4}
-        static ref C5: Vec<Term> = vec![Term::is_in("age", vec![Value::Integer(3), Value::Integer(4)],
-        )];
+    /// age ∈ {3, 4}
+    fn c5() -> Vec<Term> {
+        vec![Term::is_in(
+            "age",
+            vec![Value::Integer(3), Value::Integer(4)],
+        )]
+    }
 
-        //  state /∈ {CA, NY}
-        static ref C6: Vec<Term> = vec![Term::not_in("state", vec![
-                Value::String("CA".to_string()),
-                Value::String("NY".to_string()),
-            ],
-        )];
+    /// state ∉ {CA, NY}
+    fn c6() -> Vec<Term> {
+        vec![Term::not_in(
+            "state",
+            vec![Value::from("CA"), Value::from("NY")],
+        )]
     }
 
     #[test_case(0, 0 ; "no match k=0")]
@@ -561,7 +569,7 @@ mod tests {
     ) {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C0.clone()));
+        inverted_index.insert(conj(c0()));
 
         let assignment = vec![OwnedKeyValue::new("age", Value::Integer(3))];
 
@@ -581,7 +589,7 @@ mod tests {
     ) {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C0.clone()));
+        inverted_index.insert(conj(c0()));
 
         let assignment = vec![
             OwnedKeyValue::new("age", Value::Integer(3)),
@@ -606,7 +614,7 @@ mod tests {
     ) {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C1.clone()));
+        inverted_index.insert(conj(c1()));
 
         let assignment = vec![
             OwnedKeyValue::new("age", Value::Integer(3)),
@@ -638,12 +646,12 @@ mod tests {
         // |   | (state, CA) | (3, /∈) (4, ∈)         |
         // |   | (gender, M) | (3, ∈)  (4, ∈)         |
         // |---+-------------+------------------------+
-        inverted_index.insert(conj(C1.clone()));
-        inverted_index.insert(conj(C2.clone()));
-        inverted_index.insert(conj(C3.clone()));
-        inverted_index.insert(conj(C4.clone()));
-        inverted_index.insert(conj(C5.clone()));
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c1()));
+        inverted_index.insert(conj(c2()));
+        inverted_index.insert(conj(c3()));
+        inverted_index.insert(conj(c4()));
+        inverted_index.insert(conj(c5()));
+        inverted_index.insert(conj(c6()));
 
         let assignment = vec![
             OwnedKeyValue::new("age", Value::Integer(3)),
@@ -656,9 +664,9 @@ mod tests {
         assert_eq!(match_list.size(), expected);
     }
 
-    #[test_case(C0.clone() ; "single term match")]
-    #[test_case(C4.clone() ; "double term match")]
-    #[test_case(C5.clone() ; "single two item term match")]
+    #[test_case(c0() ; "single term match")]
+    #[test_case(c4() ; "double term match")]
+    #[test_case(c5() ; "single two item term match")]
     fn conjunction_index_match_iter_matches_assignment(conjunction: Vec<Term>) {
         let mut inverted_index = ConjunctionIndex::new();
         inverted_index.insert(conj(conjunction));
@@ -674,10 +682,10 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    #[test_case(C1.clone() ; "one of two terms match 1")]
-    #[test_case(C2.clone() ; "one of two terms match 2")]
-    #[test_case(C3.clone() ; "one of three terms not match")]
-    #[test_case(C6.clone() ; "one item one term not match")]
+    #[test_case(c1() ; "one of two terms match 1")]
+    #[test_case(c2() ; "one of two terms match 2")]
+    #[test_case(c3() ; "one of three terms not match")]
+    #[test_case(c6() ; "one item one term not match")]
     fn conjunction_index_match_iter_mismatches_assignment(
         conjunction: Vec<Term>,
     ) {
@@ -698,13 +706,13 @@ mod tests {
     fn conjunction_index_match_iter_multi_term_assignment() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C0.clone()));
-        inverted_index.insert(conj(C1.clone()));
-        inverted_index.insert(conj(C2.clone()));
-        inverted_index.insert(conj(C3.clone()));
-        inverted_index.insert(conj(C4.clone()));
-        inverted_index.insert(conj(C5.clone()));
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c0()));
+        inverted_index.insert(conj(c1()));
+        inverted_index.insert(conj(c2()));
+        inverted_index.insert(conj(c3()));
+        inverted_index.insert(conj(c4()));
+        inverted_index.insert(conj(c5()));
+        inverted_index.insert(conj(c6()));
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[
@@ -805,7 +813,7 @@ mod tests {
     fn conjunction_index_match_iter_all_negative_conjunction_matches() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c6()));
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[OwnedKeyValue::new(
@@ -823,7 +831,7 @@ mod tests {
     fn conjunction_index_match_iter_all_negative_conjunction_key_absent() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c6()));
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[OwnedKeyValue::new("age", Value::Integer(3))])
@@ -838,7 +846,7 @@ mod tests {
     fn conjunction_index_match_iter_all_negative_conjunction_excluded() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c6()));
         inverted_index
             .insert(conj(vec![Term::not_in("age", vec![Value::Integer(3)])]));
         inverted_index
@@ -1038,7 +1046,7 @@ mod tests {
     fn conjunction_index_match_iter_takes_shared_borrow() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C0.clone()));
+        inverted_index.insert(conj(c0()));
 
         let assignment = vec![OwnedKeyValue::new("age", Value::Integer(3))];
         let first = inverted_index.match_iter(&assignment);
@@ -1052,7 +1060,7 @@ mod tests {
     fn conjunction_index_query_does_not_mutate_the_index() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C1.clone()));
+        inverted_index.insert(conj(c1()));
         let before = inverted_index.posting_list_count();
 
         let assignment = vec![OwnedKeyValue::new("age", Value::Integer(3))];

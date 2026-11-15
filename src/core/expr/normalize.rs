@@ -160,7 +160,6 @@ mod tests {
     use std::collections::HashMap;
     use std::vec;
 
-    use lazy_static::lazy_static;
     use proptest::prelude::*;
 
     use super::*;
@@ -204,13 +203,23 @@ mod tests {
         };
     }
 
-    lazy_static! {
-        static ref T0: Term = term!("age", In, 3);
-        static ref T1: Term = term!("state", In, "NY");
-        static ref T2: Term = term!("city", In, "NYC");
-        static ref T3: Term = term!("country", In, "USA");
-        static ref T4: Term = term!("gender", In, "F");
-        static ref T5: Term = term!("income", In, 100000);
+    fn t0() -> Term {
+        term!("age", In, 3)
+    }
+    fn t1() -> Term {
+        term!("state", In, "NY")
+    }
+    fn t2() -> Term {
+        term!("city", In, "NYC")
+    }
+    fn t3() -> Term {
+        term!("country", In, "USA")
+    }
+    fn t4() -> Term {
+        term!("gender", In, "F")
+    }
+    fn t5() -> Term {
+        term!("income", In, 100000)
     }
 
     /// Order-insensitive view of a DNF: terms sorted within each conjunction,
@@ -229,98 +238,77 @@ mod tests {
 
     #[test]
     fn dnf_from_term() {
-        assert_eq!(dnf(T0.clone().into()), canonical(vec![vec![T0.clone()]]));
+        assert_eq!(dnf(t0().into()), canonical(vec![vec![t0()]]));
     }
 
     #[test]
     fn dnf_from_not_in_term() {
-        assert_eq!(
-            dnf(not!(T0.clone())),
-            canonical(vec![vec![T0.clone().negate()]])
-        );
+        assert_eq!(dnf(not!(t0())), canonical(vec![vec![t0().negate()]]));
     }
 
     #[test]
     fn dnf_from_not_notin_term() {
-        assert_eq!(
-            dnf(not!(T0.clone().negate())),
-            canonical(vec![vec![T0.clone()]])
-        );
+        assert_eq!(dnf(not!(t0().negate())), canonical(vec![vec![t0()]]));
     }
 
     #[test]
     fn dnf_from_not_and() {
         assert_eq!(
-            dnf(not!(and!(T0.clone(), T1.clone()))),
-            canonical(vec![
-                vec![T0.clone().negate()],
-                vec![T1.clone().negate()]
-            ])
+            dnf(not!(and!(t0(), t1()))),
+            canonical(vec![vec![t0().negate()], vec![t1().negate()]])
         );
     }
 
     #[test]
     fn dnf_from_not_or() {
         assert_eq!(
-            dnf(not!(or!(T0.clone(), T1.clone()))),
-            canonical(vec![vec![T0.clone().negate(), T1.clone().negate()]])
+            dnf(not!(or!(t0(), t1()))),
+            canonical(vec![vec![t0().negate(), t1().negate()]])
         );
     }
 
     #[test]
     fn dnf_from_not_or_and() {
         assert_eq!(
-            dnf(not!(or!(and!(T0.clone(), T1.clone())))),
-            canonical(vec![
-                vec![T0.clone().negate()],
-                vec![T1.clone().negate()]
-            ])
+            dnf(not!(or!(and!(t0(), t1())))),
+            canonical(vec![vec![t0().negate()], vec![t1().negate()]])
         );
     }
 
     #[test]
     fn dnf_from_not_and_or() {
         assert_eq!(
-            dnf(not!(and!(or!(T0.clone(), T1.clone())))),
-            canonical(vec![vec![T0.clone().negate(), T1.clone().negate()]])
+            dnf(not!(and!(or!(t0(), t1())))),
+            canonical(vec![vec![t0().negate(), t1().negate()]])
         );
     }
 
     #[test]
     fn dnf_from_not_not_or() {
         assert_eq!(
-            dnf(not!(not!(or!(T0.clone(), T1.clone())))),
-            canonical(vec![vec![T0.clone()], vec![T1.clone()]])
+            dnf(not!(not!(or!(t0(), t1())))),
+            canonical(vec![vec![t0()], vec![t1()]])
         );
     }
 
     #[test]
     fn dnf_from_not_not_and() {
         assert_eq!(
-            dnf(not!(not!(and!(T0.clone(), T1.clone())))),
-            canonical(vec![vec![T0.clone(), T1.clone()]])
+            dnf(not!(not!(and!(t0(), t1())))),
+            canonical(vec![vec![t0(), t1()]])
         );
     }
 
     #[test]
     fn dnf_from_nested_not_and_ors() {
         let expected = canonical(vec![
-            vec![T0.clone().negate(), T1.clone().negate()],
-            vec![T2.clone().negate(), T3.clone().negate()],
+            vec![t0().negate(), t1().negate()],
+            vec![t2().negate(), t3().negate()],
         ]);
-        assert_eq!(
-            dnf(not!(and!(
-                or!(T0.clone(), T1.clone()),
-                or!(T2.clone(), T3.clone())
-            ))),
-            expected
-        );
+        assert_eq!(dnf(not!(and!(or!(t0(), t1()), or!(t2(), t3())))), expected);
         // De Morgan applied by hand gives the same result.
         assert_eq!(
-            dnf(or!(
-                not!(or!(T0.clone(), T1.clone())),
-                not!(or!(T2.clone(), T3.clone()))
-            )),
+            dnf(or!(not!(or!(t0(), t1())), not!(or!(t2(), t3())))),
             expected
         );
     }
@@ -328,16 +316,8 @@ mod tests {
     #[test]
     fn dnf_from_nested_and_and_not_or() {
         assert_eq!(
-            dnf(and!(
-                and!(T0.clone(), T1.clone()),
-                not!(or!(T2.clone(), T3.clone()))
-            )),
-            canonical(vec![vec![
-                T0.clone(),
-                T1.clone(),
-                T2.clone().negate(),
-                T3.clone().negate(),
-            ]])
+            dnf(and!(and!(t0(), t1()), not!(or!(t2(), t3())))),
+            canonical(vec![vec![t0(), t1(), t2().negate(), t3().negate(),]])
         );
     }
 
@@ -345,19 +325,8 @@ mod tests {
     fn dnf_from_and_of_ands() {
         // (A ∧ B) ∧ (C ∧ D) ∧ (E ∧ F) => A ∧ B ∧ C ∧ D ∧ E ∧ F
         assert_eq!(
-            dnf(and!(
-                and!(T0.clone(), T1.clone()),
-                and!(T2.clone(), T3.clone()),
-                and!(T4.clone(), T5.clone()),
-            )),
-            canonical(vec![vec![
-                T0.clone(),
-                T1.clone(),
-                T2.clone(),
-                T3.clone(),
-                T4.clone(),
-                T5.clone(),
-            ]])
+            dnf(and!(and!(t0(), t1()), and!(t2(), t3()), and!(t4(), t5()),)),
+            canonical(vec![vec![t0(), t1(), t2(), t3(), t4(), t5(),]])
         );
     }
 
@@ -365,19 +334,8 @@ mod tests {
     fn dnf_from_nested_ands_of_ands() {
         // A ∧ B ∧ (C ∧ D ∧ (E ∧ F)) => A ∧ B ∧ C ∧ D ∧ E ∧ F
         assert_eq!(
-            dnf(and!(and!(
-                T0.clone(),
-                T1.clone(),
-                and!(T2.clone(), T3.clone(), and!(T4.clone(), T5.clone())),
-            ))),
-            canonical(vec![vec![
-                T0.clone(),
-                T1.clone(),
-                T2.clone(),
-                T3.clone(),
-                T4.clone(),
-                T5.clone(),
-            ]])
+            dnf(and!(and!(t0(), t1(), and!(t2(), t3(), and!(t4(), t5())),))),
+            canonical(vec![vec![t0(), t1(), t2(), t3(), t4(), t5(),]])
         );
     }
 
@@ -387,17 +345,14 @@ mod tests {
         //   => (A ∧ B ∧ D) ∨ (A ∧ B ∧ E) ∨ (A ∧ B ∧ F)
         //    ∨ (C ∧ D) ∨ (C ∧ E) ∨ (C ∧ F)
         assert_eq!(
-            dnf(and!(
-                or!(and!(T0.clone(), T1.clone()), T2.clone()),
-                or!(T3.clone(), T4.clone(), T5.clone()),
-            )),
+            dnf(and!(or!(and!(t0(), t1()), t2()), or!(t3(), t4(), t5()),)),
             canonical(vec![
-                vec![T0.clone(), T1.clone(), T3.clone()],
-                vec![T0.clone(), T1.clone(), T4.clone()],
-                vec![T0.clone(), T1.clone(), T5.clone()],
-                vec![T2.clone(), T3.clone()],
-                vec![T2.clone(), T4.clone()],
-                vec![T2.clone(), T5.clone()],
+                vec![t0(), t1(), t3()],
+                vec![t0(), t1(), t4()],
+                vec![t0(), t1(), t5()],
+                vec![t2(), t3()],
+                vec![t2(), t4()],
+                vec![t2(), t5()],
             ])
         );
     }
@@ -461,11 +416,8 @@ mod tests {
     #[test]
     fn simplify_drops_unsatisfiable_conjunction() {
         assert_eq!(
-            dnf(or!(
-                and!(term!("c", NotIn, 2), term!("c", In, 2)),
-                T0.clone()
-            )),
-            vec![vec![T0.clone()]]
+            dnf(or!(and!(term!("c", NotIn, 2), term!("c", In, 2)), t0())),
+            vec![vec![t0()]]
         );
     }
 
@@ -489,11 +441,8 @@ mod tests {
     #[test]
     fn simplify_dedupes_conjunctions() {
         assert_eq!(
-            dnf(or!(
-                and!(T0.clone(), T1.clone()),
-                and!(T1.clone(), T0.clone())
-            )),
-            canonical(vec![vec![T0.clone(), T1.clone()]])
+            dnf(or!(and!(t0(), t1()), and!(t1(), t0()))),
+            canonical(vec![vec![t0(), t1()]])
         );
     }
 
