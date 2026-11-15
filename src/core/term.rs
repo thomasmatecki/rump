@@ -203,13 +203,3 @@ impl<K: fmt::Display> fmt::Display for Conjunction<K> {
         f.write_str(&terms.join(" ∧ "))
     }
 }
-
-impl<K> IntoIterator for Conjunction<K> {
-    type Item = Term<K>;
-
-    type IntoIter = std::vec::IntoIter<Term<K>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.terms.into_iter()
-    }
-}

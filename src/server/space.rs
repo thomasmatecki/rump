@@ -70,13 +70,15 @@ impl<E: Engine> Space<E> {
                     Ok(prepared) => prepared,
                     Err(e) => return f(Err(e)),
                 };
+
                 let mut engine = write(&self.engine);
-                f(Ok(engine.execute_insert(prepared, document)))
+                engine.insert(prepared, document);
+                f(Ok(Response::Inserted))
             }
             Command::Match { assignment } => {
                 let assignment = self.resolve(&assignment);
                 let engine = read(&self.engine);
-                f(Ok(engine.execute_match(&assignment)))
+                f(Ok(Response::Documents(engine.match_(&assignment))))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
             Command::Describe { .. } => {

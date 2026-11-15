@@ -1,6 +1,5 @@
 //! Executes parsed commands against an in-memory index. [`Engine`] is what
-//! an index implementation provides; [`Engine::execute_insert`] and
-//! [`Engine::execute_match`] run commands the same way for all of them.
+//! an index implementation provides.
 //!
 //! - [`DnfEngine`]: normalizes each expression to DNF and indexes its
 //!   conjunctions.
@@ -9,7 +8,7 @@ mod dnf;
 
 use std::fmt;
 
-use crate::core::document::{Document, write_documents, write_inserted};
+use crate::core::document::{Document, write_documents};
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::schema::{FieldId, Schema};
 use crate::core::value::ValueRef;
@@ -17,11 +16,8 @@ use crate::core::value::ValueRef;
 pub use dnf::DnfEngine;
 
 /// Stores documents under boolean expressions and finds the ones an
-/// assignment satisfies. Implement [`prepare`](Self::prepare),
-/// [`insert`](Self::insert) and [`match_`](Self::match_);
-/// [`execute_insert`](Self::execute_insert) and
-/// [`execute_match`](Self::execute_match) turn a parsed command into calls
-/// to them, so command handling doesn't depend on the engine.
+/// assignment satisfies. A space turns each parsed command into a call to
+/// one of these, so command handling doesn't depend on the engine.
 ///
 /// An insert has two steps, so the costly one doesn't block matches: a
 /// space runs [`prepare`](Self::prepare) under a read lock, alongside
@@ -49,21 +45,6 @@ pub trait Engine {
     /// insertion order, each at most once. An attribute may repeat in
     /// `assignment`, giving it several values.
     fn match_(&self, assignment: &FieldAssignment<'_>) -> Vec<&Document>;
-
-    /// An `INSERT`, once its expression is [`prepare`](Self::prepare)d.
-    fn execute_insert(
-        &mut self,
-        prepared: Self::Prepared,
-        document: Document,
-    ) -> Response<'_> {
-        self.insert(prepared, document);
-        Response::Inserted
-    }
-
-    /// A `MATCH`. Takes `&self`, so matches can share the engine.
-    fn execute_match(&self, assignment: &FieldAssignment<'_>) -> Response<'_> {
-        Response::Documents(self.match_(assignment))
-    }
 }
 
 /// A `MATCH`'s attributes, by field id, values borrowed from the command.
@@ -79,7 +60,7 @@ pub type FieldAssignment<'a> = [(FieldId, ValueRef<'a>)];
 pub struct InvalidExpression(pub String);
 
 /// Borrows the engine, so drop it before the next
-/// [`execute_insert`](Engine::execute_insert).
+/// [`insert`](Engine::insert).
 #[derive(Debug)]
 pub enum Response<'e> {
     /// The document is stored.
@@ -95,7 +76,7 @@ pub enum Response<'e> {
 impl fmt::Display for Response<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Response::Inserted => write_inserted(f),
+            Response::Inserted => f.write_str("<<inserted"),
             Response::Documents(docs) => write_documents(f, docs),
             Response::Schema(schema) => write!(f, "<<{schema}"),
         }

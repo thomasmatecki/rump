@@ -230,9 +230,8 @@ impl<K: Key> ConjunctionIndex<K> {
     /// match.
     ///
     /// Takes owned or borrowed key-values whose keys `K` borrows as, e.g.
-    /// a parsed `MATCH`'s
-    /// [`Assignment`](crate::core::assignment::Assignment) (`&str` keys) or
-    /// a `Vec<OwnedKeyValue>`. The result borrows only the index, not the
+    /// a parsed `MATCH`'s `BorrowedKeyValue`s (`&str` keys) or a
+    /// `Vec<OwnedKeyValue>`. The result borrows only the index, not the
     /// assignment.
     pub fn match_iter<A>(&self, assignment: &[A]) -> MatchIter<'_, K>
     where
