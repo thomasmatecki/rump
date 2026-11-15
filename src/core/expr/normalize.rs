@@ -1,5 +1,7 @@
 //! BooleanExpr → DNF, the shape the index ingests.
 
+use std::fmt;
+
 use crate::core::expr::ast::{BooleanExpr, Op};
 use crate::core::expr::error::ExprError;
 use crate::core::term::Conjunction;
@@ -17,9 +19,9 @@ pub const MAX_CONJUNCTIONS: usize = 10_000;
 /// value is also excluded, and unsatisfiable conjunctions are dropped. Two
 /// conjunctions are never identical.
 #[derive(Debug)]
-pub struct DisjunctiveNormalForm(Vec<Conjunction>);
+pub struct DisjunctiveNormalForm<K = String>(Vec<Conjunction<K>>);
 
-impl DisjunctiveNormalForm {
+impl<K> DisjunctiveNormalForm<K> {
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -29,25 +31,27 @@ impl DisjunctiveNormalForm {
         self.0.is_empty()
     }
 
-    pub fn iter(&self) -> std::slice::Iter<'_, Conjunction> {
+    pub fn iter(&self) -> std::slice::Iter<'_, Conjunction<K>> {
         self.0.iter()
     }
 }
 
 /// Yields the conjunctions for [`ConjunctionIndex::insert`](crate::core::index::ConjunctionIndex::insert).
-impl IntoIterator for DisjunctiveNormalForm {
-    type Item = Conjunction;
-    type IntoIter = std::vec::IntoIter<Conjunction>;
+impl<K> IntoIterator for DisjunctiveNormalForm<K> {
+    type Item = Conjunction<K>;
+    type IntoIter = std::vec::IntoIter<Conjunction<K>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
 }
 
-impl TryFrom<BooleanExpr> for DisjunctiveNormalForm {
+impl<K: Ord + Clone + fmt::Debug> TryFrom<BooleanExpr<K>>
+    for DisjunctiveNormalForm<K>
+{
     type Error = ExprError;
 
-    fn try_from(expr: BooleanExpr) -> Result<Self, ExprError> {
+    fn try_from(expr: BooleanExpr<K>) -> Result<Self, ExprError> {
         let mut ops = expr.into_ops();
         let mut expander = Expander {
             next: ops.len(),
@@ -55,7 +59,7 @@ impl TryFrom<BooleanExpr> for DisjunctiveNormalForm {
         };
         let expansion = expander.expand(false)?;
         debug_assert_eq!(expander.next, 0, "one tree");
-        let mut conjunctions: Vec<Conjunction> = expansion
+        let mut conjunctions: Vec<Conjunction<K>> = expansion
             .into_iter()
             .filter_map(|ids| {
                 Conjunction::simplify(
@@ -78,14 +82,14 @@ type Expansion = Vec<Vec<u32>>;
 /// Walks a [`BooleanExpr`]'s post-order `ops` from the end, which visits
 /// the tree top-down: each operator, then its operands' subtrees, right to
 /// left.
-struct Expander<'a> {
+struct Expander<'a, K> {
     /// Its terms are negated in place as `expand` reaches them.
-    ops: &'a mut [Op],
+    ops: &'a mut [Op<K>],
     /// One past the next op to read.
     next: usize,
 }
 
-impl Expander<'_> {
+impl<K> Expander<'_, K> {
     /// Expands the subtree ending at `next`, or its negation when `negate`
     /// is set, into DNF, and moves `next` before it. Negation is pushed
     /// down in the same pass (De Morgan swaps `And` and `Or`), so no

@@ -9,10 +9,10 @@ mod dnf;
 
 use std::fmt;
 
-use crate::core::assignment::Assignment;
 use crate::core::document::{Document, write_documents, write_inserted};
 use crate::core::expr::ast::BooleanExpr;
-use crate::core::schema::Schema;
+use crate::core::schema::{FieldId, Schema};
+use crate::core::value::ValueRef;
 
 pub use dnf::DnfEngine;
 
@@ -26,6 +26,9 @@ pub use dnf::DnfEngine;
 /// An insert has two steps, so the costly one doesn't block matches: a
 /// space runs [`prepare`](Self::prepare) under a read lock, alongside
 /// `MATCH`es, and only [`insert`](Self::insert) under the write lock.
+///
+/// An engine sees fields by their [`FieldId`]s, never their names: the
+/// space maps names to ids with its schema first.
 pub trait Engine {
     /// An expression in the form this engine indexes: for [`DnfEngine`],
     /// its DNF.
@@ -36,7 +39,7 @@ pub trait Engine {
     /// `insert`, so the result mustn't depend on what they change.
     fn prepare(
         &self,
-        expr: BooleanExpr,
+        expr: BooleanExpr<FieldId>,
     ) -> Result<Self::Prepared, InvalidExpression>;
 
     /// Stores `document` under `prepared`.
@@ -45,7 +48,7 @@ pub trait Engine {
     /// Every stored document whose expression `assignment` satisfies, in
     /// insertion order, each at most once. An attribute may repeat in
     /// `assignment`, giving it several values.
-    fn match_(&self, assignment: &Assignment<'_>) -> Vec<&Document>;
+    fn match_(&self, assignment: &FieldAssignment<'_>) -> Vec<&Document>;
 
     /// An `INSERT`, once its expression is [`prepare`](Self::prepare)d.
     fn execute_insert(
@@ -58,10 +61,15 @@ pub trait Engine {
     }
 
     /// A `MATCH`. Takes `&self`, so matches can share the engine.
-    fn execute_match(&self, assignment: &Assignment<'_>) -> Response<'_> {
+    fn execute_match(&self, assignment: &FieldAssignment<'_>) -> Response<'_> {
         Response::Documents(self.match_(assignment))
     }
 }
+
+/// A `MATCH`'s attributes, by field id, values borrowed from the command.
+/// A space leaves out the attributes its schema doesn't have: no stored
+/// expression tests them.
+pub type FieldAssignment<'a> = [(FieldId, ValueRef<'a>)];
 
 /// Why the engine can't index an `INSERT`'s expression: for [`DnfEngine`],
 /// it expands to too many conjunctions. Parse errors come from the command

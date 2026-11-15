@@ -157,6 +157,20 @@ impl<Q: ?Sized> Probe<Q> for BorrowedKeyValue<'_, Q> {
     }
 }
 
+/// A key held by value with a borrowed value, as a space builds when it
+/// replaces a parsed `MATCH`'s field names with ids, which have nothing to
+/// borrow from.
+impl<K> AsKeyValue for (K, ValueRef<'_>) {
+    type Key = K;
+
+    fn as_key_value(&self) -> BorrowedKeyValue<'_, K> {
+        BorrowedKeyValue {
+            key: &self.0,
+            value: self.1,
+        }
+    }
+}
+
 /// The attributes a `MATCH` tests stored expressions against, borrowed from
 /// the command. An attribute may repeat with several values; the index
 /// merges them into one match line, so the attribute counts once.
