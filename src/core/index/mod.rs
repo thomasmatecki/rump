@@ -5,12 +5,24 @@
 pub mod match_list;
 pub mod posting;
 
+use std::borrow::Borrow;
+use std::hash::Hash;
+
 use foldhash::HashMap;
 
-use crate::core::assignment::{AsKeyValue, BorrowedKeyValue, OwnedKeyValue};
+use crate::core::assignment::{
+    AsKeyValue, BorrowedKeyValue, OwnedKeyValue, Probe,
+};
 use crate::core::term::Conjunction;
 use match_list::{CursorPool, MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
+
+/// What the index needs of a key: to hash and compare it for lookups, to
+/// order a query's pairs into groups, and to copy it into the index. Field
+/// names (`String`) are one; any type with these is another.
+pub trait Key: Hash + Eq + Ord + Clone {}
+
+impl<T: Hash + Eq + Ord + Clone> Key for T {}
 
 /// An inverted index for conjunctions. This is used to quickly find candidate
 /// conjunctions that match a given assignment. Each key-value pair maps to
@@ -54,13 +66,13 @@ use posting::{ConjunctionId, PostingEntry, PostingList};
 ///   makes one line per key. So each term posts under its ordinal among the
 ///   `∈` terms on its key, and a query makes one line per (key, ordinal);
 ///   see the `index` field.
-pub struct ConjunctionIndex {
+pub struct ConjunctionIndex<K = String> {
     /// Each key-value's posting lists, by the ordinal of the term on its
     /// key, then by conjunction size; see [`Postings`]. A query looks each
     /// of its key-values up once, then reaches every ordinal and size bucket
     /// by indexing. A [`MatchList`] borrows these lists, so queries copy
     /// nothing.
-    index: HashMap<OwnedKeyValue, Postings>,
+    index: HashMap<OwnedKeyValue<K>, Postings>,
     /// The largest size posted, so queries know which buckets exist.
     max_size: usize,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
@@ -111,7 +123,7 @@ impl Postings {
     }
 }
 
-impl ConjunctionIndex {
+impl<K: Key> ConjunctionIndex<K> {
     pub fn new() -> Self {
         Self {
             index: HashMap::default(),
@@ -136,7 +148,7 @@ impl ConjunctionIndex {
     ///
     /// Panics once ids pass [`PostingEntry::MAX_CONJ_ID`] (about 2.1 billion
     /// conjunctions), the most a packed entry can hold.
-    pub fn insert(&mut self, conjunction: Conjunction) -> ConjunctionId {
+    pub fn insert(&mut self, conjunction: Conjunction<K>) -> ConjunctionId {
         let id = self.inserted;
         self.inserted += 1;
         self.post(id, &conjunction);
@@ -145,7 +157,7 @@ impl ConjunctionIndex {
 
     /// Adds `conjunction`'s entries to the posting lists of its size bucket,
     /// and to `zero` if it has no positive terms.
-    fn post(&mut self, id: ConjunctionId, conjunction: &Conjunction) {
+    fn post(&mut self, id: ConjunctionId, conjunction: &Conjunction<K>) {
         let size = conjunction.size();
 
         if size == 0 {
@@ -169,7 +181,7 @@ impl ConjunctionIndex {
             };
             for value in &term.values {
                 let entry = PostingEntry::new(id, term.negated);
-                let pair: &dyn AsKeyValue = &BorrowedKeyValue {
+                let pair: &dyn Probe<K> = &BorrowedKeyValue {
                     key: &term.key,
                     value: value.as_ref(),
                 };
@@ -179,7 +191,10 @@ impl ConjunctionIndex {
                     Some(postings) => postings,
                     None => self
                         .index
-                        .entry(OwnedKeyValue::new(&term.key, value.clone()))
+                        .entry(OwnedKeyValue::from_parts(
+                            term.key.clone(),
+                            value.clone(),
+                        ))
                         .or_default(),
                 };
                 push_at(postings.by_size_mut(ordinal), size, entry);
@@ -190,12 +205,16 @@ impl ConjunctionIndex {
     /// `kv`'s posting lists, one [`KeyPostings`] per ordinal, or none if
     /// nothing posts under it. The key is the index's copy, so the result
     /// outlives `kv`.
-    fn postings(
+    fn postings<Q>(
         &self,
-        kv: &dyn AsKeyValue,
-    ) -> impl Iterator<Item = KeyPostings<'_>> {
+        kv: BorrowedKeyValue<'_, Q>,
+    ) -> impl Iterator<Item = KeyPostings<'_, K>>
+    where
+        K: Borrow<Q>,
+        Q: ?Sized + Hash + Eq,
+    {
         self.index
-            .get_key_value(kv)
+            .get_key_value(&kv as &dyn Probe<Q>)
             .into_iter()
             .flat_map(|(kv, postings)| {
                 postings.by_ordinal().map(|(ordinal, by_size)| KeyPostings {
@@ -210,16 +229,22 @@ impl ConjunctionIndex {
     /// conjunction that needs more attributes than the assignment has can't
     /// match.
     ///
-    /// Takes owned or borrowed key-values, e.g. a parsed `MATCH`'s
-    /// [`Assignment`](crate::core::assignment::Assignment) or a
-    /// `Vec<OwnedKeyValue>`. The result borrows only the index, not the
+    /// Takes owned or borrowed key-values whose keys `K` borrows as, e.g.
+    /// a parsed `MATCH`'s
+    /// [`Assignment`](crate::core::assignment::Assignment) (`&str` keys) or
+    /// a `Vec<OwnedKeyValue>`. The result borrows only the index, not the
     /// assignment.
-    pub fn match_iter(&self, assignment: &[impl AsKeyValue]) -> MatchIter<'_> {
+    pub fn match_iter<A>(&self, assignment: &[A]) -> MatchIter<'_, K>
+    where
+        A: AsKeyValue,
+        A::Key: Hash + Eq,
+        K: Borrow<A::Key>,
+    {
         MatchIter::new(self, assignment)
     }
 }
 
-impl Default for ConjunctionIndex {
+impl<K: Key> Default for ConjunctionIndex<K> {
     fn default() -> Self {
         Self::new()
     }
@@ -227,8 +252,8 @@ impl Default for ConjunctionIndex {
 /// One key-value of the assignment that the index contains: its key, the
 /// ordinal of the `∈` terms these lists are for, and their posting lists by
 /// conjunction size.
-struct KeyPostings<'a> {
-    key: &'a str,
+struct KeyPostings<'a, K> {
+    key: &'a K,
     ordinal: usize,
     by_size: &'a [PostingList],
 }
@@ -245,20 +270,22 @@ struct KeyPostings<'a> {
 ///
 /// [`new`](Self::new) makes the groups one time for each query. It does all
 /// the hash lookups of the query.
-struct KeyGroups<'a>(Vec<KeyPostings<'a>>);
+struct KeyGroups<'a, K>(Vec<KeyPostings<'a, K>>);
 
-impl<'a> KeyGroups<'a> {
+impl<'a, K: Key> KeyGroups<'a, K> {
     /// The keys are borrowed from the index's copy, so the groups live as
     /// long as the index, not the assignment.
-    fn new(
-        index: &'a ConjunctionIndex,
-        assignment: &[impl AsKeyValue],
-    ) -> Self {
+    fn new<A>(index: &'a ConjunctionIndex<K>, assignment: &[A]) -> Self
+    where
+        A: AsKeyValue,
+        A::Key: Hash + Eq,
+        K: Borrow<A::Key>,
+    {
         // Sized for every key-value, so dropping unknown ones never grows it,
         // unless repeated terms on a key add more.
         let mut kvs = Vec::with_capacity(assignment.len());
         for kv in assignment {
-            kvs.extend(index.postings(kv));
+            kvs.extend(index.postings(kv.as_key_value()));
         }
         // Stable, so an attribute's values keep their order.
         kvs.sort_by_key(|p| (p.key, p.ordinal));
@@ -267,7 +294,7 @@ impl<'a> KeyGroups<'a> {
 
     /// One slice per (attribute, ordinal): each `∈` term on a key gets its
     /// own line.
-    fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a>]> {
+    fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a, K>]> {
         self.0
             .chunk_by(|a, b| (a.key, a.ordinal) == (b.key, b.ordinal))
     }
@@ -282,14 +309,14 @@ impl<'a> KeyGroups<'a> {
 /// An interator over matching Conjections' Ids. Returned by
 /// [`ConjunctionIndex::match_iter`]. Scans the buckets in order, one
 /// [`MatchList`] at a time, refilling the same buffers for each.
-pub struct MatchIter<'a> {
+pub struct MatchIter<'a, K = String> {
     /// The index being queried. Borrowed for the whole query, so it can't
     /// change until the iterator is dropped. Read for its `zero` list.
-    index: &'a ConjunctionIndex,
+    index: &'a ConjunctionIndex<K>,
     /// The assignment's attributes that the index knows, each with its
     /// posting lists by size. Built once in `new`, by the query's only hash
     /// lookups; every bucket reads it again.
-    groups: KeyGroups<'a>,
+    groups: KeyGroups<'a, K>,
     /// The bucket `next` starts once `current` runs out.
     next_size: usize,
     /// The last bucket to scan: the smaller of the number of attributes and
@@ -313,12 +340,14 @@ pub struct MatchIter<'a> {
     current: MatchList<'a>,
 }
 
-impl<'a> MatchIter<'a> {
+impl<'a, K: Key> MatchIter<'a, K> {
     /// Does the query's hash lookups; the buckets are scanned lazily.
-    fn new(
-        index: &'a ConjunctionIndex,
-        assignment: &[impl AsKeyValue],
-    ) -> Self {
+    fn new<A>(index: &'a ConjunctionIndex<K>, assignment: &[A]) -> Self
+    where
+        A: AsKeyValue,
+        A::Key: Hash + Eq,
+        K: Borrow<A::Key>,
+    {
         let groups = KeyGroups::new(index, assignment);
         let keys = groups.len();
         Self {
@@ -408,7 +437,7 @@ impl<'a> MatchIter<'a> {
     }
 }
 
-impl Iterator for MatchIter<'_> {
+impl<K: Key> Iterator for MatchIter<'_, K> {
     type Item = ConjunctionId;
 
     fn next(&mut self) -> Option<ConjunctionId> {
@@ -454,7 +483,7 @@ mod tests {
         /// check one bucket; queries scan every bucket through `match_iter`.
         fn match_lists_for(
             &self,
-            assignment: &[impl AsKeyValue],
+            assignment: &[impl AsKeyValue<Key = String>],
             size: usize,
         ) -> MatchList<'_> {
             let mut iter = MatchIter::new(self, assignment);
@@ -969,6 +998,42 @@ mod tests {
 
     /// `match_iter` borrows the index immutably, so several queries can be in
     /// flight at once.
+    /// The index takes any [`Key`], not just field names: here, integer
+    /// ids, with a repeated key and an exclusion.
+    #[test]
+    fn conjunction_index_keyed_by_integers() {
+        let term = |key: u32, negated, values: &[i64]| Term {
+            key,
+            negated,
+            values: values.iter().map(|&v| Value::Integer(v)).collect(),
+        };
+        let mut index = ConjunctionIndex::<u32>::new();
+        let both = index.insert(
+            Conjunction::simplify(&[
+                term(7, false, &[1]),
+                term(7, false, &[2]),
+            ])
+            .unwrap(),
+        );
+        let not_3 = index.insert(
+            Conjunction::simplify(&[term(7, false, &[1]), term(9, true, &[3])])
+                .unwrap(),
+        );
+        let matches = |pairs: &[(u32, i64)]| {
+            let assignment: Vec<_> = pairs
+                .iter()
+                .map(|&(k, v)| OwnedKeyValue::from_parts(k, Value::Integer(v)))
+                .collect();
+            let mut ids: Vec<_> = index.match_iter(&assignment).collect();
+            ids.sort_unstable();
+            ids
+        };
+
+        assert_eq!(matches(&[(7, 1), (7, 2)]), [both, not_3]);
+        assert_eq!(matches(&[(7, 1)]), [not_3]);
+        assert_eq!(matches(&[(7, 1), (7, 2), (9, 3)]), [both]);
+    }
+
     #[test]
     fn conjunction_index_match_iter_takes_shared_borrow() {
         let mut inverted_index = ConjunctionIndex::new();
@@ -1040,7 +1105,7 @@ mod tests {
         ) -> bool {
             conjunction.terms().iter().all(|t| {
                 let hit = assignment.iter().any(|kv| {
-                    kv.key() == t.key && t.values.contains(kv.value())
+                    *kv.key() == t.key && t.values.contains(kv.value())
                 });
                 hit != t.negated
             })
