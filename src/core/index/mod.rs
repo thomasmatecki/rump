@@ -115,6 +115,8 @@ impl Postings {
     }
 
     /// Each ordinal's lists, with the ordinal, skipping ordinals with none.
+    /// Tests read the layout through it; queries push lists directly.
+    #[cfg(test)]
     fn by_ordinal(&self) -> impl Iterator<Item = (usize, &[PostingList])> {
         std::iter::once(self.first.as_slice())
             .chain(self.later.iter().map(Vec::as_slice))
@@ -202,27 +204,42 @@ impl<K: Key> ConjunctionIndex<K> {
         }
     }
 
-    /// `kv`'s posting lists, one [`KeyPostings`] per ordinal, or none if
-    /// nothing posts under it. The key is the index's copy, so the result
-    /// outlives `kv`.
-    fn postings<Q>(
-        &self,
+    /// Pushes `kv`'s posting lists onto `out`, one [`KeyPostings`] per
+    /// ordinal, or nothing if nothing posts under it. The key is the index's
+    /// copy, so the result outlives `kv`.
+    ///
+    /// Pushes directly rather than through `by_ordinal`: this runs for every
+    /// pair of every query, and `later` is almost always empty.
+    fn push_postings<'a, Q>(
+        &'a self,
         kv: BorrowedKeyValue<'_, Q>,
-    ) -> impl Iterator<Item = KeyPostings<'_, K>>
-    where
+        out: &mut Vec<KeyPostings<'a, K>>,
+    ) where
         K: Borrow<Q>,
         Q: ?Sized + Hash + Eq,
     {
-        self.index
-            .get_key_value(&kv as &dyn Probe<Q>)
-            .into_iter()
-            .flat_map(|(kv, postings)| {
-                postings.by_ordinal().map(|(ordinal, by_size)| KeyPostings {
-                    key: kv.key(),
-                    ordinal,
+        let Some((kv, postings)) =
+            self.index.get_key_value(&kv as &dyn Probe<Q>)
+        else {
+            return;
+        };
+        let key = kv.key();
+        if !postings.first.is_empty() {
+            out.push(KeyPostings {
+                key,
+                ordinal: 0,
+                by_size: &postings.first,
+            });
+        }
+        for (i, by_size) in postings.later.iter().enumerate() {
+            if !by_size.is_empty() {
+                out.push(KeyPostings {
+                    key,
+                    ordinal: i + 1,
                     by_size,
-                })
-            })
+                });
+            }
+        }
     }
 
     /// Scans only buckets `0..=min(distinct attributes, largest size)`. A
@@ -284,7 +301,7 @@ impl<'a, K: Key> KeyGroups<'a, K> {
         // unless repeated terms on a key add more.
         let mut kvs = Vec::with_capacity(assignment.len());
         for kv in assignment {
-            kvs.extend(index.postings(kv.as_key_value()));
+            index.push_postings(kv.as_key_value(), &mut kvs);
         }
         // Stable, so an attribute's values keep their order.
         kvs.sort_by_key(|p| (p.key, p.ordinal));
