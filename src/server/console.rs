@@ -104,6 +104,7 @@ fn execute(
             return writeln!(output, "error: invalid command: {error}");
         }
     };
+    // The response borrows the engine, so it is printed inside the lock.
     session.execute(command, |result| match result {
         Ok(response) => writeln!(output, "{response}"),
         Err(error) => writeln!(output, "error: {error}"),

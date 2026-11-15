@@ -270,7 +270,8 @@ fn match_text(a: &[OwnedKeyValue<String>]) -> String {
     format!("MATCH {{{}}}", fields.join(" "))
 }
 
-/// Parses `text` and runs it in `space`, as the console does.
+/// Parses `text` and runs it in `space`, as the console does. The response
+/// borrows the engine, so it is consumed inside the lock.
 fn execute(space: &Space, parser: &CommandParser, text: &str) {
     let command = parser.parse_str(text).expect("valid command");
     space.execute(command, |result| {
