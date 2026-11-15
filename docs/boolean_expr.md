@@ -203,9 +203,8 @@ flowchart LR
 ## Semantics
 
 The parser produces a `BooleanExpr`: its tree as a flat list of ops in
-post-order (each op after its operands), and the attributes it names, each
-with the type of the values it is compared with. The rules append ops as
-they reduce, so building the tree allocates one vector however many
+post-order (each op after its operands). The rules append ops as they
+reduce, so building the tree allocates one vector however many
 operators it has.
 
 | Syntax         | Ops appended                             |
@@ -220,11 +219,8 @@ Chains like `a OR b OR c` come out as one n-ary op, `Or(3)`, so tree depth
 grows only with parentheses and `NOT`. `NOT (a AND b) OR c` is
 `[Term(a), Term(b), And(2), Not, Term(c), Or(2)]`.
 
-Each clause becomes a term with `In` or `NotIn` semantics, with the field
-on the left. A term names its attribute by id, an index into the
-expression's attributes in the order first written, so each name is stored
-once however many terms use it. Normalization looks the names back up when
-it builds the DNF's `Term`s.
+The grammar builds every clause directly as a `Term` with `In` or `NotIn`
+semantics, with the field on the left:
 
 | Clause              | Term                     |
 |---------------------|--------------------------|
@@ -235,13 +231,6 @@ it builds the DNF's `Term`s.
 | `f = {v1, v2}`      | `f In [v1, v2]`          |
 | `f != {v1, v2}`     | `f NotIn [v1, v2]`       |
 | `{v1, v2} != f`     | `f NotIn [v1, v2]`       |
-
-Each attribute has one type, `Integer` or `String`, taken from the values
-it is compared with across the whole expression. An attribute compared with
-no values, as in `f IN {}`, is `ExprError::NoValues`, and one compared with
-both integers and strings, as in `f = 1 OR f = 'x'`, is
-`ExprError::MixedTypes`. Both surface as `ParseError::User` for the whole
-expression, with no location.
 
 ## Lexical notes and limitations
 

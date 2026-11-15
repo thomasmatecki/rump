@@ -48,7 +48,7 @@ impl TryFrom<BooleanExpr> for DisjunctiveNormalForm {
     type Error = ExprError;
 
     fn try_from(expr: BooleanExpr) -> Result<Self, ExprError> {
-        let (mut ops, attributes) = expr.into_parts();
+        let mut ops = expr.into_ops();
         let mut expander = Expander {
             next: ops.len(),
             ops: &mut ops,
@@ -59,8 +59,7 @@ impl TryFrom<BooleanExpr> for DisjunctiveNormalForm {
             .into_iter()
             .filter_map(|ids| {
                 Conjunction::simplify(
-                    ids.iter()
-                        .map(|&i| ops[i as usize].term().resolve(&attributes)),
+                    ids.iter().map(|&i| ops[i as usize].term()),
                 )
             })
             .collect();
@@ -162,7 +161,7 @@ mod tests {
 
     use super::*;
     use crate::core::expr::ast::Tree;
-    use crate::core::term::{Term, TermRef};
+    use crate::core::term::Term;
 
     impl Term {
         /// Flips `∈`/`∉`, as normalization does to a leaf under an odd
@@ -551,8 +550,8 @@ mod tests {
     }
 
     /// `∈`: some assigned value is in the set. `∉`: none is.
-    fn eval_term(t: TermRef, a: &Assignment) -> bool {
-        let hit = a[t.key]
+    fn eval_term(t: &Term, a: &Assignment) -> bool {
+        let hit = a[t.key.as_str()]
             .iter()
             .any(|v| t.values.contains(&Value::Integer(*v)));
         hit != t.negated
@@ -564,9 +563,7 @@ mod tests {
         let mut stack: Vec<bool> = Vec::new();
         for op in expr.ops() {
             let value = match *op {
-                Op::Term(ref term) => {
-                    eval_term(term.resolve(expr.attributes()), a)
-                }
+                Op::Term(ref term) => eval_term(term, a),
                 Op::Not => !stack.pop().unwrap(),
                 Op::And(n) | Op::Or(n) => {
                     let operands = stack.split_off(stack.len() - n as usize);
@@ -599,7 +596,7 @@ mod tests {
                 let dnf_holds = d
                     .0
                     .iter()
-                    .any(|c| c.terms().iter().all(|t| eval_term(t.into(), a)));
+                    .any(|c| c.terms().iter().all(|t| eval_term(t, a)));
                 prop_assert_eq!(eval(&expr, a), dnf_holds, "assignment {:?}", a);
             }
         }

@@ -40,26 +40,6 @@ impl Term {
     }
 }
 
-/// A borrowed [`Term`]: what [`Conjunction::simplify`] reads, so a caller
-/// whose terms keep their key elsewhere, such as a parsed expression's
-/// attribute table, needn't build `Term`s first.
-#[derive(Debug, Clone, Copy)]
-pub struct TermRef<'a> {
-    pub key: &'a str,
-    pub negated: bool,
-    pub values: &'a [Value],
-}
-
-impl<'a> From<&'a Term> for TermRef<'a> {
-    fn from(t: &'a Term) -> Self {
-        TermRef {
-            key: &t.key,
-            negated: t.negated,
-            values: &t.values,
-        }
-    }
-}
-
 /// e.g. `age ∉ {3, 4}`.
 impl fmt::Display for Term {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -98,10 +78,10 @@ impl Conjunction {
     /// multi-valued attributes, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by
     /// `{a, b}`.
     pub fn simplify<'a>(
-        terms: impl IntoIterator<Item = impl Into<TermRef<'a>>>,
+        terms: impl IntoIterator<Item = &'a Term>,
     ) -> Option<Conjunction> {
-        let (negative, positive): (Vec<TermRef>, Vec<TermRef>) =
-            terms.into_iter().map(Into::into).partition(|t| t.negated);
+        let (negative, positive): (Vec<&Term>, Vec<&Term>) =
+            terms.into_iter().partition(|t| t.negated);
 
         // At most one `∉` term per key, sorted by key.
         let excluded = merge_exclusions(negative);
@@ -113,7 +93,7 @@ impl Conjunction {
 
         let positive = positive
             .into_iter()
-            .map(|t| without(t, excluded_for(t.key)))
+            .map(|t| without(t, excluded_for(&t.key)))
             .collect::<Option<Vec<_>>>()?;
 
         let mut out = drop_implied(positive);
@@ -146,13 +126,13 @@ fn canonical(mut values: Vec<Value>) -> Vec<Value> {
 /// ```text
 /// b ∉ {3}, a ∉ {2}, b ∉ {1, 3}, c ∉ {}  →  a ∉ {2}, b ∉ {1, 3}
 /// ```
-fn merge_exclusions(mut negative: Vec<TermRef>) -> Vec<Term> {
-    negative.sort_by(|a, b| a.key.cmp(b.key));
+fn merge_exclusions(mut negative: Vec<&Term>) -> Vec<Term> {
+    negative.sort_by(|a, b| a.key.cmp(&b.key));
     negative
         .chunk_by(|a, b| a.key == b.key)
         .map(|same_key| {
-            let values = same_key.iter().flat_map(|t| t.values).cloned();
-            Term::not_in(same_key[0].key, canonical(values.collect()))
+            let values = same_key.iter().flat_map(|t| &t.values).cloned();
+            Term::not_in(&same_key[0].key, canonical(values.collect()))
         })
         .filter(|t| !t.values.is_empty())
         .collect()
@@ -165,14 +145,14 @@ fn merge_exclusions(mut negative: Vec<TermRef>) -> Vec<Term> {
 /// age ∈ {5, 3, 4, 3}  →  Some(age ∈ {3, 5})
 /// age ∈ {4}           →  None
 /// ```
-fn without(t: TermRef, excluded: &[Value]) -> Option<Term> {
+fn without(t: &Term, excluded: &[Value]) -> Option<Term> {
     let values: Vec<Value> = t
         .values
         .iter()
         .filter(|v| excluded.binary_search(v).is_err())
         .cloned()
         .collect();
-    (!values.is_empty()).then(|| Term::is_in(t.key, canonical(values)))
+    (!values.is_empty()).then(|| Term::is_in(&t.key, canonical(values)))
 }
 
 /// Drops each `∈` term implied by a smaller one on its key (`A ⊆ B`).

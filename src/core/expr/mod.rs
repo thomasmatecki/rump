@@ -23,10 +23,6 @@ lalrpop_mod!(
     #[doc = "[commands]: crate::core::commands::grammar"]
     #[doc = include_str!("../../../docs/boolean_expr.md")]
     #[doc = include_str!("../../../docs/mermaid.html")]
-
-    // The generated `parse` takes the private `ast::ExprBuilder`, so it
-    // can't be called from outside `expr`; `parse_str` is the entry point.
-    #[allow(private_interfaces)]
     pub grammar,
     "/core/expr/grammar.rs"
 );
@@ -34,29 +30,10 @@ lalrpop_mod!(
 /// An expression parse error, quoting the offending token from the input.
 pub type Error<'i> = ParseError<usize, Tok<'i>, ExprError>;
 
-impl grammar::ExprParser {
-    /// Lexes `input` with the expression keywords, parses it into an
-    /// `ExprBuilder`, and finishes it. Fails on a syntax error, or if an
-    /// attribute is compared with no values, or with values of both types.
-    pub fn parse_str<'i>(
-        &self,
-        input: &'i str,
-    ) -> Result<ast::BooleanExpr, Error<'i>> {
-        let builder = RefCell::default();
-
-        self.parse(input, &builder, Lexer::new(input, EXPR_KEYWORDS))?;
-
-        builder
-            .into_inner()
-            .finish()
-            .map_err(|error| ParseError::User { error })
-    }
-}
-
-/// `parse_str` on each of the grammar's other parsers: lexes `input` with
-/// the expression keywords and parses it. Each parse gets an empty
-/// `ExprBuilder`, which allocates nothing until a rule appends to it; only
-/// `Expr`'s rules do.
+/// `parse_str` on each of the grammar's parsers: lexes `input` with the
+/// expression keywords and parses it. Each parse gets an empty
+/// [`BooleanExpr`](ast::BooleanExpr) to build, which allocates nothing
+/// until a rule appends to it; only `Expr`'s rules do.
 macro_rules! parse_str {
     ($($parser:ident -> $output:ty),* $(,)?) => {$(
         impl grammar::$parser {
@@ -69,8 +46,9 @@ macro_rules! parse_str {
 }
 
 parse_str! {
-    ClauseParser -> ast::Clause<'i>,
-    FieldParser -> &'i str,
+    ExprParser -> ast::BooleanExpr,
+    ClauseParser -> crate::core::term::Term,
+    FieldParser -> String,
     ValueParser -> crate::core::value::Value,
     ValueSetParser -> Vec<crate::core::value::Value>,
     IntParser -> i64,

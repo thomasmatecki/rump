@@ -13,8 +13,8 @@ use super::engine::{Engine, InvalidExpression, Response};
 /// `INSERT` runs alone.
 ///
 /// The space's schema gives each attribute one type. It starts empty and
-/// grows with each `INSERT`, whose expression may not compare a known
-/// attribute with values of another type.
+/// grows with each `INSERT`, whose expression may not compare an attribute
+/// with values of two types, or of a type other than the schema's.
 pub struct Space<'e> {
     pub name: String,
     // TODO(#31): every space shares this engine but has its own schema, so
@@ -63,7 +63,7 @@ impl<'e> Space<'e> {
             Command::Insert { expr, document } => {
                 let mut schema =
                     self.schema.write().unwrap_or_else(|e| e.into_inner());
-                let new = match schema.additions(expr.attributes()) {
+                let new = match schema.additions(expr.terms()) {
                     Ok(new) => new,
                     Err(e) => return f(Err(e.into())),
                 };
