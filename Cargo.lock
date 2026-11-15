@@ -1094,6 +1094,7 @@ dependencies = [
  "rustyline",
  "sqids",
  "test-case",
+ "thiserror",
 ]
 
 [[package]]

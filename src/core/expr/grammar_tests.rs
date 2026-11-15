@@ -2,12 +2,12 @@
 
 use lalrpop_util::ParseError;
 
-use crate::core::assignment::{AttributeType, Value};
-use crate::core::expr::ast::{Attributes, Tree};
+use crate::core::expr::ast::Tree;
 use crate::core::expr::error::ExprError;
 use crate::core::expr::grammar;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
 use crate::core::term::Term;
+use crate::core::value::Value;
 
 #[test]
 fn parse_num() {
@@ -516,40 +516,4 @@ fn parse_greater_than_or_equal_clause() {
 fn parse_range_expression() {
     let s = grammar::ExprParser::new().parse_str("age > 20 AND age < 30");
     assert!(s.is_ok());
-}
-
-#[test]
-fn parse_collects_attributes_with_their_types() {
-    let s = grammar::ExprParser::new()
-        .parse_str("NOT (state='NY' AND age=1) OR age IN {2, 3}")
-        .unwrap();
-    assert_eq!(
-        s.attributes(),
-        &Attributes::from([
-            ("age".to_string(), AttributeType::Integer),
-            ("state".to_string(), AttributeType::String),
-        ])
-    );
-}
-
-#[test]
-fn parse_rejects_an_attribute_without_values() {
-    let e = grammar::ExprParser::new().parse_str("a=1 AND b IN {}");
-    assert_eq!(
-        e.unwrap_err(),
-        ParseError::User {
-            error: ExprError::NoValues("b".to_string())
-        }
-    );
-}
-
-#[test]
-fn parse_rejects_an_attribute_of_both_types() {
-    let e = grammar::ExprParser::new().parse_str("a=1 OR a='x'");
-    assert_eq!(
-        e.unwrap_err(),
-        ParseError::User {
-            error: ExprError::MixedTypes("a".to_string())
-        }
-    );
 }

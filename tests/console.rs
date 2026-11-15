@@ -1,17 +1,15 @@
 //! Drives the server console as a user would, with the README's commands.
 
 use rump::server::console;
-use std::sync::RwLock;
 
-use rump::server::engine::DnfEngine;
+use rump::server::registry::Registry;
 use rump::server::session::{DEFAULT_SPACE, Session};
-use rump::server::space::Space;
 
 fn session(input: &str) -> String {
-    let engine = RwLock::new(DnfEngine::new());
-    let space = Space::new(DEFAULT_SPACE, &engine);
+    let registry = Registry::default();
+    let session = Session::new(registry.open(DEFAULT_SPACE));
     let mut output = Vec::new();
-    console::run(&Session::new(&space), input.as_bytes(), &mut output)
+    console::run(&session, input.as_bytes(), &mut output)
         .expect("console runs");
     String::from_utf8(output).expect("output is UTF-8")
 }
@@ -53,5 +51,23 @@ fn blank_lines_and_comments_are_skipped() {
     assert_eq!(
         output,
         "default> default> default> default> <<[\n]\ndefault> \n"
+    );
+}
+
+/// The first `INSERT` types `age` as an integer in the space, so a later one
+/// comparing it with a string is rejected and stores nothing.
+#[test]
+fn an_insert_conflicting_with_the_schema_is_rejected() {
+    let output = session(
+        "INSERT age=25 MATCHING {id=1}\n\
+         INSERT age='25' OR city='NYC' MATCHING {id=2}\n\
+         MATCH {age=25 city='NYC'}\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted 1 conjunction(s)\n\
+         default> error: attribute age is integer, not string\n\
+         default> <<[\n    {id=1}\n]\n\
+         default> \n"
     );
 }

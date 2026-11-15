@@ -3,12 +3,13 @@
 
 use lalrpop_util::ParseError;
 
-use crate::core::assignment::{KeyValueRef, Value, ValueRef};
+use crate::core::assignment::KeyValueRef;
 use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
 use crate::core::document::Document;
 use crate::core::expr::grammar::ExprParser;
+use crate::core::value::{Value, ValueRef};
 
 fn kv<'a>(key: &'a str, value: impl Into<ValueRef<'a>>) -> KeyValueRef<'a> {
     KeyValueRef {

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::core::assignment::{Value, ValueRef};
+use crate::core::value::{Value, ValueRef};
 
 /// Field order is kept as written, for display. Keys are unique.
 #[derive(Debug, Clone, PartialEq, Eq)]

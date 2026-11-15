@@ -16,7 +16,7 @@ pub const MAX_CONJUNCTIONS: usize = 10_000;
 /// sorted and deduplicated, there is at most one `∉` term per key, no `∈`
 /// value is also excluded, and unsatisfiable conjunctions are dropped. Two
 /// conjunctions are never identical.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct DisjunctiveNormalForm(Vec<Conjunction>);
 
 impl DisjunctiveNormalForm {
@@ -171,7 +171,7 @@ mod tests {
             self
         }
     }
-    use crate::core::assignment::Value;
+    use crate::core::value::Value;
 
     macro_rules! term {
     ($key:expr, In, $($val:expr),+ $(,)?) => {

@@ -49,8 +49,8 @@ parse_str! {
     ExprParser -> ast::BooleanExpr,
     ClauseParser -> crate::core::term::Term,
     FieldParser -> String,
-    ValueParser -> crate::core::assignment::Value,
-    ValueSetParser -> Vec<crate::core::assignment::Value>,
+    ValueParser -> crate::core::value::Value,
+    ValueSetParser -> Vec<crate::core::value::Value>,
     IntParser -> i64,
     StrParser -> String,
 }

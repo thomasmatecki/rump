@@ -5,7 +5,7 @@ use std::vec::Vec;
 use lalrpop_util::ParseError;
 
 use crate::core::lexer::Tok;
-use crate::core::assignment::Value;
+use crate::core::value::Value;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::error::ExprError;
 use crate::core::term::Term;
@@ -43,13 +43,10 @@ extern {
 }
 
 /// ::= Disjuncts
-///
-/// Fails if an attribute is compared with no values, or with values of both
-/// types.
-pub Expr: BooleanExpr = <n:Disjuncts> =>? {
+pub Expr: BooleanExpr = <n:Disjuncts> => {
     let mut expr = expr.borrow_mut();
     expr.close_or(n);
-    expr.finish().map_err(|error| ParseError::User { error })
+    expr.finish()
 };
 
 /// ::= Disjuncts "OR" Conjuncts | Conjuncts

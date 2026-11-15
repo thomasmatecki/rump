@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::core::assignment::Value;
+use crate::core::value::Value;
 
 /// A membership predicate on a single key: `key ∈ values`, or `key ∉ values`
 /// when `negated` is set.
@@ -54,7 +54,7 @@ impl fmt::Display for Term {
 ///
 /// Always in [simplified](Self::simplify) form, which is its only
 /// constructor, so the index can post one as is.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Conjunction {
     terms: Vec<Term>,
 }

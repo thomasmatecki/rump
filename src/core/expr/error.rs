@@ -16,12 +16,6 @@ pub enum ExprError {
     /// e.g. `age = state`: the index only compares a field to values. Holds
     /// the clause as written.
     TwoFields(String),
-    /// e.g. `a IN {}`: the attribute is compared with no values anywhere in
-    /// the expression, so it has no type.
-    NoValues(String),
-    /// e.g. `a = 1 OR a = 'x'`: the attribute is compared with integers and
-    /// strings.
-    MixedTypes(String),
     /// Expanding to DNF would exceed `limit` conjunctions.
     TooManyConjunctions { limit: usize },
     /// From the lexer: input no token starts with.
@@ -40,12 +34,6 @@ impl fmt::Display for ExprError {
             }
             ExprError::TwoFields(c) => {
                 write!(f, "clause {c} compares two fields")
-            }
-            ExprError::NoValues(a) => {
-                write!(f, "attribute {a} is compared with no values")
-            }
-            ExprError::MixedTypes(a) => {
-                write!(f, "attribute {a} is compared with integers and strings")
             }
             ExprError::TooManyConjunctions { limit } => {
                 write!(
