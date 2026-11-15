@@ -23,10 +23,28 @@ pub trait Key: Hash + Eq + Ord + Clone {}
 
 impl<T: Hash + Eq + Ord + Clone> Key for T {}
 
-/// An inverted index for conjunctions. This is used to quickly find candidate
-/// conjunctions that match a given assignment. Each key-value pair maps to
-/// its posting lists, one per conjunction size, of conjunction IDs, each
-/// flagged as positive (∈) or negated (∉).
+/// An inverted index for conjunctions: finds the conjunctions an assignment
+/// satisfies. Each key-value pair, with the ordinal of the term it came from
+/// among the `∈` terms on its key, maps to its posting lists, one per
+/// conjunction size, of conjunction IDs, each flagged as positive (∈) or
+/// negated (∉).
+///
+/// The paper calls this a **k-index**. Each conjunction is filed under its
+/// size `k`, its number of `∈` terms, and an assignment satisfies a size-`k`
+/// conjunction only if `k` of its attributes (`k` match lines) hit it and
+/// none hits a `∉` term. The code calls `k` a *size* and each partition a
+/// *bucket*; each place `k` appears is marked `k` in a comment:
+///
+/// - **Computed** on insert by [`Conjunction::size`].
+/// - **Stored** as the index into each posting key's `Vec<PostingList>`
+///   (`push_at`), and as `max_size`, the largest `k` inserted.
+/// - **Scanned** by [`MatchIter`], which steps `k` from 0 (`next_size`,
+///   incremented in `next`) to the smaller of `max_size` and the number of
+///   match lines, and builds one [`MatchList`] per `k` (`start_bucket`,
+///   `push_lines`).
+/// - **Tested** by [`MatchList`], which yields an id that is on at least `k`
+///   of its lines (its `j` is `k - 1`). Bucket 0 needs one line, which
+///   `zero` provides.
 ///
 /// For example, after inserting these in order:
 ///
@@ -36,17 +54,22 @@ impl<T: Hash + Eq + Ord + Clone> Key for T {}
 /// c2: age ∈ {3} ∧ gender ∈ {M} ∧ state ∉ {CA}   size 2
 /// c3: age ∈ {3, 4}                              size 1
 /// c4: state ∉ {CA, NY}                          size 0
+/// c5: tag ∈ {a, b} ∧ tag ∈ {b, c}               size 2
 ///
-/// index: (key, value) → posting list by size
-/// ┌──────────────┬───────────┬────────────────────┬────────────────────┐
-/// │ (key, value) │ size 0    │ size 1             │ size 2             │
-/// ├──────────────┼───────────┼────────────────────┼────────────────────┤
-/// │ (age, 3)     │ []        │ [(c0, ∈), (c3, ∈)] │ [(c1, ∈), (c2, ∈)] │
-/// │ (age, 4)     │ []        │ [(c3, ∈)]          │                    │
-/// │ (gender, M)  │ []        │ []                 │ [(c2, ∈)]          │
-/// │ (state, CA)  │ [(c4, ∉)] │ []                 │ [(c2, ∉)]          │
-/// │ (state, NY)  │ [(c4, ∉)] │ []                 │ [(c1, ∈)]          │
-/// └──────────────┴───────────┴────────────────────┴────────────────────┘
+/// index: (key, ordinal, value) → posting list by size
+/// ┌────────────────┬───────────┬────────────────────┬────────────────────┐
+/// │ (key, ord, v)  │ size 0    │ size 1             │ size 2             │
+/// ├────────────────┼───────────┼────────────────────┼────────────────────┤
+/// │ (age, 0, 3)    │ []        │ [(c0, ∈), (c3, ∈)] │ [(c1, ∈), (c2, ∈)] │
+/// │ (age, 0, 4)    │ []        │ [(c3, ∈)]          │                    │
+/// │ (gender, 0, M) │ []        │ []                 │ [(c2, ∈)]          │
+/// │ (state, 0, CA) │ [(c4, ∉)] │ []                 │ [(c2, ∉)]          │
+/// │ (state, 0, NY) │ [(c4, ∉)] │ []                 │ [(c1, ∈)]          │
+/// │ (tag, 0, a)    │ []        │ []                 │ [(c5, ∈)]          │
+/// │ (tag, 0, b)    │ []        │ []                 │ [(c5, ∈)]          │
+/// │ (tag, 1, b)    │ []        │ []                 │ [(c5, ∈)]          │
+/// │ (tag, 1, c)    │ []        │ []                 │ [(c5, ∈)]          │
+/// └────────────────┴───────────┴────────────────────┴────────────────────┘
 /// ```
 ///
 /// - A conjunction's size is its number of positive terms. All of its terms,
@@ -59,12 +82,18 @@ impl<T: Hash + Eq + Ord + Clone> Key for T {}
 ///   largest size it's posted at; sizes it skips hold empty lists.
 /// - Size-0 conjunctions are also listed positively in `zero` (`[(c4, ∈)]`
 ///   here); see the `zero` field.
-/// - A conjunction may have several `∈` terms on one key, e.g.
-///   `tag ∈ {a} ∧ tag ∈ {b}`, which `{tag=a, tag=b}` satisfies. Each must be
-///   met by its own value, so each needs its own match line, but a query
-///   makes one line per key. So each term posts under its ordinal among the
-///   `∈` terms on its key, and a query makes one line per (key, ordinal);
-///   see the `index` field.
+/// - A conjunction may have several `∈` terms on one key, as c5 does. Each
+///   must be met by its own value, so each needs its own match line, but a
+///   query would make one line per key. So each term posts under its
+///   ordinal among the `∈` terms on its key, from 0, and a query makes one
+///   line per (key, ordinal); see `PostingKey`. Every other term here is
+///   the only one on its key, so posts at ordinal 0.
+/// - The ordinal is part of the key because one value can be posted at
+///   several: c5's terms share `b`, so `(tag, 0, b)` and `(tag, 1, b)` are
+///   separate lists. `{tag=b}` alone gets lines `(tag, 0)` and `(tag, 1)`,
+///   the 2 that size 2 needs, and matches c5, as it should: `b` meets both
+///   terms. `{tag=a, tag=c}` matches c5 too, through `(tag, 0, a)` and
+///   `(tag, 1, c)`.
 pub struct ConjunctionIndex<K> {
     /// Each posting key's lists, by conjunction size. A query looks each of
     /// its key-values up at every ordinal to `max_ordinal`, by a borrowed
@@ -79,7 +108,7 @@ pub struct ConjunctionIndex<K> {
     /// A query looks each key-value up once per ordinal to this, so a
     /// conjunction with many `∈` terms on one key slows every query.
     max_ordinal: u32,
-    /// The largest size posted, so queries know which buckets exist.
+    /// The largest `k` posted, so queries know which buckets exist.
     max_size: usize,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
     /// always-true predicate `Z`, kept out of the key-value space: an
@@ -128,6 +157,7 @@ impl<K: Key> ConjunctionIndex<K> {
     /// Adds `conjunction`'s entries to the posting lists of its size bucket,
     /// and to `zero` if it has no positive terms.
     fn post(&mut self, id: ConjunctionId, conjunction: &Conjunction<K>) {
+        // `k`: the bucket every term of this conjunction posts into.
         let size = conjunction.size();
 
         if size == 0 {
@@ -172,6 +202,7 @@ impl<K: Key> ConjunctionIndex<K> {
                         })
                         .or_default(),
                 };
+                // Bucket `k` of this posting key.
                 push_at(by_size, size, entry);
             }
         }
@@ -208,7 +239,7 @@ impl<K: Key> ConjunctionIndex<K> {
         }
     }
 
-    /// Scans only buckets `0..=min(distinct attributes, largest size)`. A
+    /// Scans only buckets `k` in `0..=min(match lines, largest k)`. A
     /// conjunction that needs more attributes than the assignment has can't
     /// match.
     ///
@@ -342,10 +373,10 @@ pub struct MatchIter<'a, K> {
     /// posting lists by size. Built once in `new`, by the query's only hash
     /// lookups; every bucket reads it again.
     groups: KeyGroups<'a, K>,
-    /// The bucket `next` starts once `current` runs out.
+    /// The `k` of the bucket `next` starts once `current` runs out.
     next_size: usize,
-    /// The last bucket to scan: the smaller of the number of attributes and
-    /// the largest size in the index. A conjunction needing more attributes
+    /// The last `k` to scan: the smaller of the number of attributes and
+    /// the largest `k` in the index. A conjunction needing more attributes
     /// than the assignment has can't match.
     max_size: usize,
     /// At most one line per attribute, plus `zero`. Each bucket reserves
@@ -377,6 +408,7 @@ impl<'a, K: Key> MatchIter<'a, K> {
         let keys = groups.len();
         Self {
             index,
+            // The largest `k` this assignment could satisfy.
             max_size: keys.min(index.max_size),
             next_size: 0,
             lines_capacity: keys + 1,
@@ -387,7 +419,7 @@ impl<'a, K: Key> MatchIter<'a, K> {
         }
     }
 
-    /// Makes `current` scan bucket `size`, reusing the finished bucket's
+    /// Makes `current` scan bucket `size` (`k`), reusing the finished bucket's
     /// buffers. The old `MatchList`'s `v` and `order` are taken out of it
     /// rather than dropped, then emptied and refilled, so a query allocates
     /// them once rather than once per bucket.
@@ -427,7 +459,7 @@ impl<'a, K: Key> MatchIter<'a, K> {
         self.current = MatchList::with_buffers(size, lines, order);
     }
 
-    /// Pushes the lines for bucket `size`: one per attribute with a posting
+    /// Pushes the lines for bucket `size` (`k`): one per attribute with a posting
     /// list there, plus `zero` in bucket 0. Every assignment satisfies
     /// `zero`: it counts as the one line a size-0 conjunction needs, and the
     /// assignment's lines can only knock conjunctions out of it with negated
@@ -478,13 +510,14 @@ impl<K: Key> Iterator for MatchIter<'_, K> {
             // Start the next bucket. The first call starts bucket 0, since
             // `current` begins empty.
             self.start_bucket(self.next_size);
+            // `k += 1`.
             self.next_size += 1;
         }
     }
 }
 
-/// Appends `entry` to the size-`size` list of `by_size`, growing it with
-/// empty lists for the sizes in between.
+/// Appends `entry` to the size-`size` list of `by_size`, bucket `k`, growing
+/// it with empty lists for the sizes in between.
 fn push_at(by_size: &mut Vec<PostingList>, size: usize, entry: PostingEntry) {
     if by_size.len() <= size {
         by_size.resize_with(size + 1, PostingList::new);
