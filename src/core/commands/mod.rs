@@ -28,7 +28,9 @@ impl grammar::CommandParser {
         &self,
         input: &'i str,
     ) -> Result<Command<'i>, Error<'i>> {
-        self.parse(input, Lexer::new(input, COMMAND_KEYWORDS))
+        let tokens = Lexer::new(input, COMMAND_KEYWORDS)
+            .map(|t| t.map_err(CommandError::from));
+        self.parse(input, tokens)
     }
 }
 

@@ -59,11 +59,22 @@ pub struct Conjunction<K = String> {
     terms: Vec<Term<K>>,
 }
 
-impl<K: Ord + Clone> Conjunction<K> {
+impl<K> Conjunction<K> {
     pub fn terms(&self) -> &[Term<K>] {
         &self.terms
     }
 
+    /// Number of positive terms. This is the `k` bucket the conjunction is
+    /// filed under. Negated terms don't count because they can only
+    /// disqualify a match. An all-negative conjunction has size 0. Two `∈`
+    /// terms on one key count twice: the index gives each its own match
+    /// line.
+    pub fn size(&self) -> usize {
+        self.terms.iter().filter(|t| !t.negated).count()
+    }
+}
+
+impl<K: Ord + Clone> Conjunction<K> {
     /// Canonicalizes the AND of `terms`, or returns `None` if nothing
     /// satisfies it. Terms come out sorted, with sorted, deduplicated values,
     /// at most one `∉` term per key, and no `∈` value also excluded.
@@ -103,15 +114,6 @@ impl<K: Ord + Clone> Conjunction<K> {
         out.extend(excluded);
         out.sort();
         Some(Conjunction { terms: out })
-    }
-
-    /// Number of positive terms. This is the `k` bucket the conjunction is
-    /// filed under. Negated terms don't count because they can only
-    /// disqualify a match. An all-negative conjunction has size 0. Two `∈`
-    /// terms on one key count twice: the index gives each its own match
-    /// line.
-    pub fn size(&self) -> usize {
-        self.terms.iter().filter(|t| !t.negated).count()
     }
 }
 
