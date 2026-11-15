@@ -7,7 +7,7 @@ pub mod posting;
 
 use foldhash::HashMap;
 
-use crate::core::assignment::{AsKeyValue, OwnedKeyValue, BorrowedKeyValue};
+use crate::core::assignment::{AsKeyValue, BorrowedKeyValue, OwnedKeyValue};
 use crate::core::term::Conjunction;
 use match_list::{CursorPool, MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
@@ -130,15 +130,18 @@ impl ConjunctionIndex {
                 .rev()
                 .take_while(|t| t.key == term.key && !t.negated)
                 .count();
-            let key = if term.negated || ordinal == 0 {
-                term.key.clone()
+            // Only an extra key is copied, to free `self` for the inserts.
+            let extra;
+            let key: &str = if term.negated || ordinal == 0 {
+                &term.key
             } else {
-                self.extra_key(&term.key, ordinal).to_string()
+                extra = self.extra_key(&term.key, ordinal).to_string();
+                &extra
             };
             for value in &term.values {
                 let entry = PostingEntry::new(id, term.negated);
                 let pair: &dyn AsKeyValue = &BorrowedKeyValue {
-                    key: &key,
+                    key,
                     value: value.as_ref(),
                 };
                 // Look up by reference first: most key-values already have
@@ -146,7 +149,7 @@ impl ConjunctionIndex {
                 if let Some(by_size) = self.index.get_mut(pair) {
                     push_at(by_size, size, entry);
                 } else {
-                    let key_value = OwnedKeyValue::new(&key, value.clone());
+                    let key_value = OwnedKeyValue::new(key, value.clone());
                     push_at(
                         self.index.entry(key_value).or_default(),
                         size,
@@ -713,8 +716,10 @@ mod tests {
         assert!(matches.is_empty(), "color is absent, got {:?}", matches);
 
         let mut with_color = tags.clone();
-        with_color
-            .push(OwnedKeyValue::new("color", Value::String("red".to_string())));
+        with_color.push(OwnedKeyValue::new(
+            "color",
+            Value::String("red".to_string()),
+        ));
         let matches: Vec<ConjunctionId> =
             inverted_index.match_iter(&with_color).collect();
         assert_eq!(matches, vec![0]);
@@ -1004,7 +1009,10 @@ mod tests {
         }
 
         /// `∈`: some assigned value of the key is in the set. `∉`: none is.
-        fn holds(conjunction: &Conjunction, assignment: &[OwnedKeyValue]) -> bool {
+        fn holds(
+            conjunction: &Conjunction,
+            assignment: &[OwnedKeyValue],
+        ) -> bool {
             conjunction.terms().iter().all(|t| {
                 let hit = assignment.iter().any(|kv| {
                     kv.key() == t.key && t.values.contains(kv.value())
