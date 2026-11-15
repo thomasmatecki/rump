@@ -2,18 +2,18 @@
 //! indexes its conjunctions, after "Indexing Boolean Expressions" (VLDB
 //! 2009). See [`ConjunctionIndex`].
 
-use crate::core::assignment::Assignment;
 use crate::core::document::Document;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
 use crate::core::index::ConjunctionIndex;
+use crate::core::schema::FieldId;
 
-use super::{Engine, InvalidExpression};
+use super::{Engine, FieldAssignment, InvalidExpression};
 
 /// One `INSERT` stores one document but may add several conjunctions, all
 /// pointing back at it.
 pub struct DnfEngine {
-    index: ConjunctionIndex,
+    index: ConjunctionIndex<FieldId>,
     documents: Vec<Document>,
     /// Addressed by conjunction id; the document each conjunction maps to.
     owners: Vec<usize>,
@@ -36,20 +36,24 @@ impl Default for DnfEngine {
 }
 
 impl Engine for DnfEngine {
-    type Prepared = DisjunctiveNormalForm;
+    type Prepared = DisjunctiveNormalForm<FieldId>;
 
     /// Normalizes `expr`. Fails if it expands to more than
     /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS).
     fn prepare(
         &self,
-        expr: BooleanExpr,
-    ) -> Result<DisjunctiveNormalForm, InvalidExpression> {
+        expr: BooleanExpr<FieldId>,
+    ) -> Result<DisjunctiveNormalForm<FieldId>, InvalidExpression> {
         DisjunctiveNormalForm::try_from(expr)
             .map_err(|e| InvalidExpression(e.to_string()))
     }
 
     /// Indexes each conjunction of `dnf`, all pointing back at `document`.
-    fn insert(&mut self, dnf: DisjunctiveNormalForm, document: Document) {
+    fn insert(
+        &mut self,
+        dnf: DisjunctiveNormalForm<FieldId>,
+        document: Document,
+    ) {
         let doc_id = self.documents.len();
         self.documents.push(document);
         for conjunction in dnf {
@@ -59,7 +63,7 @@ impl Engine for DnfEngine {
         }
     }
 
-    fn match_(&self, assignment: &Assignment<'_>) -> Vec<&Document> {
+    fn match_(&self, assignment: &FieldAssignment<'_>) -> Vec<&Document> {
         let mut doc_ids: Vec<_> = self
             .index
             .match_iter(assignment)

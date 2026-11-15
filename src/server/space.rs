@@ -3,11 +3,14 @@
 
 use std::sync::RwLock;
 
+use crate::core::assignment::BorrowedKeyValue;
 use crate::core::commands::ast::Command;
 use crate::core::expr::ast::BooleanExpr;
-use crate::core::schema::{Schema, TypeError};
+use crate::core::schema::{FieldId, Schema, TypeError};
+use crate::core::value::ValueRef;
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
+use super::{read, write};
 
 /// A named space: its schema, and the engine `E` indexing its expressions.
 ///
@@ -67,41 +70,63 @@ impl<E: Engine> Space<E> {
                     Ok(prepared) => prepared,
                     Err(e) => return f(Err(e)),
                 };
-                let mut engine =
-                    self.engine.write().unwrap_or_else(|e| e.into_inner());
-                f(Ok(engine.execute_insert(prepared, document)))
+
+                let mut engine = write(&self.engine);
+                engine.insert(prepared, document);
+                f(Ok(Response::Inserted))
             }
             Command::Match { assignment } => {
-                let engine =
-                    self.engine.read().unwrap_or_else(|e| e.into_inner());
-                f(Ok(engine.execute_match(&assignment)))
+                let assignment = self.resolve(&assignment);
+                let engine = read(&self.engine);
+                f(Ok(Response::Documents(engine.match_(&assignment))))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
             Command::Describe { .. } => {
-                let schema =
-                    self.schema.read().unwrap_or_else(|e| e.into_inner());
+                let schema = read(&self.schema);
                 f(Ok(Response::Schema(&schema)))
             }
         }
     }
 
     /// Checks `expr` against the schema, adding the attributes it names
-    /// that the schema doesn't have yet, then has the engine prepare it.
-    /// Takes the schema's write lock only if there are new attributes, and
-    /// only the engine's read lock.
+    /// that the schema doesn't have yet, replaces their names with ids, then
+    /// has the engine prepare it. Takes the schema's write lock only if
+    /// there are new attributes, and only the engine's read lock.
     fn prepare(&self, expr: BooleanExpr) -> Result<E::Prepared, ExecuteError> {
         let attributes = expr.attributes()?;
-        let schema = self.schema.read().unwrap_or_else(|e| e.into_inner());
+        let schema = read(&self.schema);
         let new = schema.additions(&attributes)?;
-        drop(schema);
-        if !new.is_empty() {
-            let mut schema =
-                self.schema.write().unwrap_or_else(|e| e.into_inner());
+        let expr = if new.is_empty() {
+            to_ids(&schema, expr)
+        } else {
+            drop(schema);
+            let mut schema = write(&self.schema);
             schema.add(&new)?;
-        }
-        let engine = self.engine.read().unwrap_or_else(|e| e.into_inner());
+            to_ids(&schema, expr)
+        };
+        let engine = read(&self.engine);
         Ok(engine.prepare(expr)?)
     }
+
+    /// `assignment` with each field name replaced by its id, leaving out
+    /// the names the schema doesn't have: no stored expression tests them.
+    fn resolve<'a>(
+        &self,
+        assignment: &[BorrowedKeyValue<'a>],
+    ) -> Vec<(FieldId, ValueRef<'a>)> {
+        let schema = read(&self.schema);
+        assignment
+            .iter()
+            .filter_map(|kv| Some((schema.id(kv.key)?, kv.value)))
+            .collect()
+    }
+}
+
+/// `expr` with each field name replaced by its id in `schema`, which has
+/// every name that a value types. A name compared only with `{}` has none
+/// and gets [`FieldId::UNTYPED`].
+fn to_ids(schema: &Schema, expr: BooleanExpr) -> BooleanExpr<FieldId> {
+    expr.map_keys(|name| schema.id(&name).unwrap_or(FieldId::UNTYPED))
 }
 
 #[cfg(test)]
@@ -128,5 +153,39 @@ mod tests {
         run(&a, "INSERT age=1 MATCHING {id=1}");
         assert_eq!(run(&b, "MATCH {age=1}"), "<<[\n]");
         assert_eq!(run(&b, "INSERT age='x' MATCHING {id=2}"), "<<inserted");
+    }
+
+    /// The engine sees field ids: matches find documents by the ids of the
+    /// fields named, whichever order the schema added them in.
+    #[test]
+    fn matches_by_field_id() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT b=2 MATCHING {id=1}");
+        run(&space, "INSERT a=1 AND b=2 MATCHING {id=2}");
+        assert_eq!(
+            run(&space, "MATCH {a=1 b=2}"),
+            "<<[\n    {id=1}\n    {id=2}\n]"
+        );
+        assert_eq!(run(&space, "MATCH {b=2}"), "<<[\n    {id=1}\n]");
+        assert_eq!(
+            run(&space, "MATCH {b=2 unknown=3}"),
+            "<<[\n    {id=1}\n]",
+            "a field the schema doesn't have is left out"
+        );
+    }
+
+    /// A field compared only with `{}` gets no type, so no id, and its
+    /// terms normalize away: `NOT tag IN {}` always holds.
+    #[test]
+    fn untyped_fields_insert_and_match() {
+        let space = Space::new("s", DnfEngine::new());
+        let inserted =
+            run(&space, "INSERT a=1 AND NOT tag IN {} MATCHING {id=1}");
+        assert_eq!(inserted, "<<inserted");
+        assert_eq!(run(&space, "MATCH {a=1}"), "<<[\n    {id=1}\n]");
+        assert_eq!(
+            run(&space, "DESCRIBE"),
+            "<<{\n    fields={\n        a=(integer)\n    }\n}"
+        );
     }
 }

@@ -3,8 +3,7 @@
 This is the reference for the command language defined in
 [`src/core/commands/grammar.lalrpop`](../src/core/commands/grammar.lalrpop).
 The grammar is compiled by [LALRPOP](https://github.com/lalrpop/lalrpop) into
-`grammar::CommandParser` (plus `grammar::ExprSourceParser`, used mainly in
-tests).
+`grammar::CommandParser`.
 
 ```rust,ignore
 let command = grammar::CommandParser::new()

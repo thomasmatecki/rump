@@ -14,8 +14,7 @@ pub enum Command<'a> {
         document: Document,
     },
     /// `MATCH <assignment>`: every document whose expression `assignment`
-    /// satisfies. An attribute may repeat, giving it several values. Read
-    /// it as an [`Assignment`](crate::core::assignment::Assignment).
+    /// satisfies. An attribute may repeat, giving it several values.
     Match {
         assignment: Vec<BorrowedKeyValue<'a>>,
     },

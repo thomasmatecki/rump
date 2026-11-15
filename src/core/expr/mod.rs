@@ -31,7 +31,7 @@ lalrpop_mod!(
 pub type Error<'i> = ParseError<usize, Tok<'i>, ExprError>;
 
 /// `parse_str` on each of the grammar's parsers: lexes `input` with the
-/// expression keywords and parses it. Each parse gets an empty
+/// expression keywords and parses it. `Clause` is `pub` for tests. Each parse gets an empty
 /// [`BooleanExpr`](ast::BooleanExpr) to build, which allocates nothing
 /// until a rule appends to it; only `Expr`'s rules do.
 macro_rules! parse_str {
@@ -48,11 +48,6 @@ macro_rules! parse_str {
 parse_str! {
     ExprParser -> ast::BooleanExpr,
     ClauseParser -> crate::core::term::Term,
-    FieldParser -> String,
-    ValueParser -> crate::core::value::Value,
-    ValueSetParser -> Vec<crate::core::value::Value>,
-    IntParser -> i64,
-    StrParser -> String,
 }
 
 #[cfg(test)]
