@@ -102,12 +102,11 @@ impl Conjunction {
         Some(Conjunction { terms: out })
     }
 
-    // TODO(#20): two `∈` terms on one key that `simplify` can't merge count
-    // twice here, but the query side makes one match line per attribute, so
-    // the conjunction never matches.
     /// Number of positive terms. This is the `k` bucket the conjunction is
     /// filed under. Negated terms don't count because they can only
-    /// disqualify a match. An all-negative conjunction has size 0.
+    /// disqualify a match. An all-negative conjunction has size 0. Two `∈`
+    /// terms on one key count twice: the index gives each its own match
+    /// line.
     pub fn size(&self) -> usize {
         self.terms.iter().filter(|t| !t.negated).count()
     }
