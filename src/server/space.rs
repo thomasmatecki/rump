@@ -38,6 +38,9 @@ pub enum ExecuteError {
     /// The engine can't index the expression.
     #[error(transparent)]
     Engine(#[from] InvalidExpression),
+    /// A `DESCRIBE` named a space that isn't open.
+    #[error("no space named {0}")]
+    NoSuchSpace(String),
 }
 
 impl<E: Engine> Space<E> {
@@ -72,6 +75,12 @@ impl<E: Engine> Space<E> {
                 let engine =
                     self.engine.read().unwrap_or_else(|e| e.into_inner());
                 f(Ok(engine.execute_match(&assignment)))
+            }
+            // A session sends `DESCRIBE <name>` to the space it names.
+            Command::Describe { .. } => {
+                let schema =
+                    self.schema.read().unwrap_or_else(|e| e.into_inner());
+                f(Ok(Response::Schema(&schema)))
             }
         }
     }

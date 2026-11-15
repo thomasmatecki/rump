@@ -17,4 +17,7 @@ pub enum Command<'a> {
     /// satisfies. An attribute may repeat, giving it several values. Read
     /// it as an [`Assignment`](crate::core::assignment::Assignment).
     Match { assignment: AssignmentBuf<'a> },
+    /// `DESCRIBE [<space>]`: the schema of `space`, or of the session's
+    /// space when it's `None`.
+    Describe { space: Option<&'a str> },
 }

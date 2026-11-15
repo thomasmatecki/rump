@@ -14,6 +14,7 @@ use std::fmt;
 /// A token, borrowing its text from the input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tok<'i> {
+    Describe,
     Insert,
     Matching,
     Match,
@@ -60,6 +61,7 @@ pub const COMMAND_KEYWORDS: &[(&str, Tok<'static>)] = &[
     ("OR", Tok::Or),
     ("NOT", Tok::Not),
     ("IN", Tok::In),
+    ("DESCRIBE", Tok::Describe),
     ("INSERT", Tok::Insert),
     ("MATCHING", Tok::Matching),
     ("MATCH", Tok::Match),
@@ -159,6 +161,7 @@ impl<'i, E: From<LexError>> Iterator for Lexer<'i, E> {
 impl fmt::Display for Tok<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
+            Tok::Describe => "DESCRIBE",
             Tok::Insert => "INSERT",
             Tok::Matching => "MATCHING",
             Tok::Match => "MATCH",

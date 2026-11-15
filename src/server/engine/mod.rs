@@ -12,6 +12,7 @@ use std::fmt;
 use crate::core::assignment::Assignment;
 use crate::core::document::{Document, write_documents, write_inserted};
 use crate::core::expr::ast::BooleanExpr;
+use crate::core::schema::Schema;
 
 pub use dnf::DnfEngine;
 
@@ -78,6 +79,8 @@ pub enum Response<'e> {
     /// In insertion order, each document at most once. Borrowed from the
     /// engine, so a `MATCH` copies no documents.
     Documents(Vec<&'e Document>),
+    /// A space's schema, for `DESCRIBE`. Borrowed from the space.
+    Schema(&'e Schema),
 }
 
 /// The README's output format.
@@ -86,6 +89,7 @@ impl fmt::Display for Response<'_> {
         match self {
             Response::Inserted => write_inserted(f),
             Response::Documents(docs) => write_documents(f, docs),
+            Response::Schema(schema) => write!(f, "<<{schema}"),
         }
     }
 }

@@ -70,6 +70,11 @@ pub struct Schema {
 }
 
 impl Schema {
+    /// Each attribute and its type, by name.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, Type)> {
+        self.types.iter().map(|(name, &ty)| (name.as_str(), ty))
+    }
+
     /// The type of `name`, if the schema has it.
     pub fn get(&self, name: &str) -> Option<Type> {
         self.types.get(name).copied()
@@ -119,6 +124,28 @@ impl Schema {
                 actual: ty,
             }),
         }
+    }
+}
+
+/// As `DESCRIBE` prints it, one attribute per line, by name:
+///
+/// ```text
+/// {
+///     fields={
+///         age=(integer)
+///         city=(string)
+///     }
+/// }
+/// ```
+impl fmt::Display for Schema {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "{{")?;
+        writeln!(f, "    fields={{")?;
+        for (name, ty) in self.iter() {
+            writeln!(f, "        {name}=({ty})")?;
+        }
+        writeln!(f, "    }}")?;
+        write!(f, "}}")
     }
 }
 

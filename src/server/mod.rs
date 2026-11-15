@@ -13,7 +13,7 @@ use std::io::{self, IsTerminal};
 use clap::Parser;
 
 use crate::server::registry::Registry;
-use crate::server::session::{DEFAULT_SPACE, Session};
+use crate::server::session::Session;
 
 /// RUMP is a boolean expression database: a queryable map from boolean
 /// expressions to documents.
@@ -26,14 +26,15 @@ pub struct Args {
 }
 
 /// One [`Registry`] of spaces for the life of the process, whichever mode
-/// serves it. The console is one session, on [`DEFAULT_SPACE`].
+/// serves it. The console is one session, on
+/// [`DEFAULT_SPACE`](session::DEFAULT_SPACE).
 pub fn run(args: Args) -> io::Result<()> {
     let registry = Registry::default();
 
     if !args.console {
         return network::serve(&registry);
     }
-    let session = Session::new(registry.open(DEFAULT_SPACE));
+    let session = Session::new(&registry);
     if io::stdin().is_terminal() {
         console::run_interactive(&session)
     } else {

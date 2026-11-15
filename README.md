@@ -33,12 +33,13 @@ That's the gist.
 
 
 Expressions in `rump` are organized into **spaces**. By default, spaces have an *adaptive* schema; as you add expressions, the schema is constrained.  
+`DESCRIBE` prints the schema of the current space, and `DESCRIBE <space>` that of another open space:
 ```
 targeting> DESCRIBE;
 <<{
     fields={
-        city=(string)
         age=(integer)
+        city=(string)
     }
 }
 ```
