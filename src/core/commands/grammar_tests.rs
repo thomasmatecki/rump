@@ -7,7 +7,7 @@ use crate::core::assignment::KeyValueRef;
 use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
-use crate::core::document::Document;
+use crate::core::document::{Document, DuplicateField};
 use crate::core::expr::grammar::ExprParser;
 use crate::core::value::{Value, ValueRef};
 
@@ -88,7 +88,9 @@ fn parse_insert_rejects_duplicate_document_field() {
     assert_eq!(
         c.unwrap_err(),
         ParseError::User {
-            error: CommandError::DuplicateField("id".to_string())
+            error: CommandError::DuplicateField(DuplicateField(
+                "id".to_string()
+            ))
         }
     );
 }
@@ -129,4 +131,33 @@ fn parse_match_integer_overflow_is_an_error() {
             )
         }
     );
+}
+
+#[test]
+fn parse_describe_the_session_space() {
+    let parser = grammar::CommandParser::new();
+    for text in ["DESCRIBE", "DESCRIBE;"] {
+        assert_eq!(
+            parser.parse_str(text),
+            Ok(Command::Describe { space: None })
+        );
+    }
+}
+
+#[test]
+fn parse_describe_a_named_space() {
+    assert_eq!(
+        grammar::CommandParser::new().parse_str("DESCRIBE targeting;"),
+        Ok(Command::Describe {
+            space: Some("targeting")
+        })
+    );
+}
+
+/// `DESCRIBE` is reserved, so it can't name a space or a field.
+#[test]
+fn parse_describe_is_a_keyword() {
+    let parser = grammar::CommandParser::new();
+    assert!(parser.parse_str("DESCRIBE DESCRIBE").is_err());
+    assert!(parser.parse_str("MATCH {DESCRIBE=1}").is_err());
 }

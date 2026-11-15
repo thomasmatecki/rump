@@ -26,6 +26,13 @@ impl Registry {
             .or_insert_with(|| Arc::new(Space::new(name, DnfEngine::new())));
         Arc::clone(space)
     }
+
+    /// The space `name`, if it's open. Unlike [`open`](Self::open), never
+    /// creates one.
+    pub fn get(&self, name: &str) -> Option<Arc<Space>> {
+        let spaces = self.spaces.lock().unwrap_or_else(|e| e.into_inner());
+        spaces.get(name).cloned()
+    }
 }
 
 #[cfg(test)]
@@ -40,5 +47,13 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &again));
         assert!(!Arc::ptr_eq(&first, &registry.open("other")));
         assert_eq!(first.name, "default");
+    }
+
+    #[test]
+    fn get_finds_only_open_spaces() {
+        let registry = Registry::default();
+        assert!(registry.get("default").is_none());
+        let opened = registry.open("default");
+        assert!(Arc::ptr_eq(&registry.get("default").unwrap(), &opened));
     }
 }

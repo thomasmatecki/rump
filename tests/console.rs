@@ -3,11 +3,11 @@
 use rump::server::console;
 
 use rump::server::registry::Registry;
-use rump::server::session::{DEFAULT_SPACE, Session};
+use rump::server::session::Session;
 
 fn session(input: &str) -> String {
     let registry = Registry::default();
-    let session = Session::new(registry.open(DEFAULT_SPACE));
+    let session = Session::new(&registry);
     let mut output = Vec::new();
     console::run(&session, input.as_bytes(), &mut output)
         .expect("console runs");
@@ -24,9 +24,9 @@ fn insert_then_match() {
     );
     assert_eq!(
         output,
-        "default> <<inserted 1 conjunction(s)\n\
-         default> <<inserted 2 conjunction(s)\n\
-         default> <<inserted 1 conjunction(s)\n\
+        "default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<inserted\n\
          default> <<[\n    {id=3}\n    {id=8}\n]\n\
          default> \n"
     );
@@ -65,9 +65,34 @@ fn an_insert_conflicting_with_the_schema_is_rejected() {
     );
     assert_eq!(
         output,
-        "default> <<inserted 1 conjunction(s)\n\
+        "default> <<inserted\n\
          default> error: attribute age is integer, not string\n\
          default> <<[\n    {id=1}\n]\n\
          default> \n"
+    );
+}
+
+/// `DESCRIBE` prints the session's space's schema; `DESCRIBE <space>` an open
+/// space's, and fails for one that isn't open.
+#[test]
+fn describe_prints_a_spaces_schema() {
+    let output = session(
+        "DESCRIBE\n\
+         INSERT city='NYC' AND age=25 MATCHING {id=3}\n\
+         DESCRIBE;\n\
+         DESCRIBE default\n\
+         DESCRIBE targeting\n",
+    );
+    let schema = "<<{\n    fields={\n        age=(integer)\n        city=(string)\n    }\n}\n";
+    assert_eq!(
+        output,
+        format!(
+            "default> <<{{\n    fields={{\n    }}\n}}\n\
+             default> <<inserted\n\
+             default> {schema}\
+             default> {schema}\
+             default> error: no space named targeting\n\
+             default> \n"
+        )
     );
 }

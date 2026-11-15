@@ -12,6 +12,7 @@ use std::fmt;
 use crate::core::assignment::Assignment;
 use crate::core::document::{Document, write_documents, write_inserted};
 use crate::core::expr::ast::BooleanExpr;
+use crate::core::schema::Schema;
 
 pub use dnf::DnfEngine;
 
@@ -38,11 +39,8 @@ pub trait Engine {
         expr: BooleanExpr,
     ) -> Result<Self::Prepared, InvalidExpression>;
 
-    /// Stores `document` under `prepared`. Returns how many entries the
-    /// expression added to the index, which is engine-defined: for
-    /// [`DnfEngine`], its conjunctions.
-    fn insert(&mut self, prepared: Self::Prepared, document: Document)
-    -> usize;
+    /// Stores `document` under `prepared`.
+    fn insert(&mut self, prepared: Self::Prepared, document: Document);
 
     /// Every stored document whose expression `assignment` satisfies, in
     /// insertion order, each at most once. An attribute may repeat in
@@ -55,7 +53,8 @@ pub trait Engine {
         prepared: Self::Prepared,
         document: Document,
     ) -> Response<'_> {
-        Response::Inserted(self.insert(prepared, document))
+        self.insert(prepared, document);
+        Response::Inserted
     }
 
     /// A `MATCH`. Takes `&self`, so matches can share the engine.
@@ -67,35 +66,30 @@ pub trait Engine {
 /// Why the engine can't index an `INSERT`'s expression: for [`DnfEngine`],
 /// it expands to too many conjunctions. Parse errors come from the command
 /// parser instead.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("invalid expression: {0}")]
 pub struct InvalidExpression(pub String);
 
 /// Borrows the engine, so drop it before the next
 /// [`execute_insert`](Engine::execute_insert).
 #[derive(Debug)]
 pub enum Response<'e> {
-    /// How many entries the expression added to the index; see
-    /// [`Engine::insert`].
-    Inserted(usize),
+    /// The document is stored.
+    Inserted,
     /// In insertion order, each document at most once. Borrowed from the
     /// engine, so a `MATCH` copies no documents.
     Documents(Vec<&'e Document>),
+    /// A space's schema, for `DESCRIBE`. Borrowed from the space.
+    Schema(&'e Schema),
 }
 
 /// The README's output format.
 impl fmt::Display for Response<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Response::Inserted(n) => write_inserted(f, n),
+            Response::Inserted => write_inserted(f),
             Response::Documents(docs) => write_documents(f, docs),
+            Response::Schema(schema) => write!(f, "<<{schema}"),
         }
     }
 }
-
-impl fmt::Display for InvalidExpression {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "invalid expression: {}", self.0)
-    }
-}
-
-impl std::error::Error for InvalidExpression {}

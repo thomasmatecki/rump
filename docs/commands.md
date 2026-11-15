@@ -17,13 +17,16 @@ with this grammar's tokens, then parsed with the
 
 ## Overview
 
-There are two commands. `INSERT` stores a **document** under a boolean
+There are three commands. `INSERT` stores a **document** under a boolean
 expression. `MATCH` takes an **assignment** and returns every stored document
-whose expression it satisfies.
+whose expression it satisfies. `DESCRIBE` prints a space's **schema**: the
+type of each attribute its expressions have used.
 
 ```text
 INSERT city IN {'NYC', 'ATL'} AND age = 25 MATCHING {id=8}
 MATCH {city='NYC' age=25};
+DESCRIBE;
+DESCRIBE targeting;
 ```
 
 A command may end with `;`. Each parse reads exactly one command.
@@ -35,11 +38,15 @@ form of `field`, `int`, and `str`. LALRPOP's default lexer skips whitespace
 between tokens.
 
 ```ebnf
-command     ::= ( insert | match ) [ ";" ] ;
+command     ::= ( insert | match | describe ) [ ";" ] ;
 
 insert      ::= "INSERT" expr_source "MATCHING" document ;
 
 match       ::= "MATCH" assignment ;
+
+describe    ::= "DESCRIBE" [ space ] ;
+
+space       ::= field ;
 
 expr_source ::= expr_token { expr_token } ;
 
@@ -76,10 +83,13 @@ character classes. A path that loops back means the item can repeat.
 flowchart LR
     s(( )) --> i[insert]
     s --> m[match]
+    s --> d[describe]
     i --> e(( ))
     m --> e
+    d --> e
     i --> semi([";"]) --> e
     m --> semi
+    d --> semi
 ```
 
 ### insert
@@ -94,6 +104,16 @@ flowchart LR
 ```mermaid
 flowchart LR
     s(( )) --> kw(["MATCH"]) --> a[assignment] --> e(( ))
+```
+
+### describe
+
+A space is named like a field.
+
+```mermaid
+flowchart LR
+    s(( )) --> kw(["DESCRIBE"]) --> e(( ))
+    kw --> sp[space] --> e
 ```
 
 ### expr_source
@@ -206,6 +226,8 @@ The parser produces a `Command`:
 |--------------------------------|-----------------------------------------------------------------|
 | `INSERT x MATCHING {k=v, …}`   | `Command::Insert { expr: "x", document }`                       |
 | `MATCH {k=v …}`                | `Command::Match { assignment }`                                 |
+| `DESCRIBE`                     | `Command::Describe { space: None }`                             |
+| `DESCRIBE name`                | `Command::Describe { space: Some("name") }`                     |
 
 The parts map as follows:
 
@@ -221,15 +243,39 @@ A repeated key means different things in the two field lists:
 
 | Where        | `{tag='a' tag='b'}`                                        |
 |--------------|------------------------------------------------------------|
-| `document`   | error: `CommandError::DuplicateField("tag")`               |
+| `document`   | error: `CommandError::DuplicateField`, naming `tag`        |
 | `assignment` | a multi-valued attribute: `tag` has both `'a'` and `'b'`   |
+
+### What `DESCRIBE` prints
+
+A space's schema gives each attribute one type, `integer` or `string`. It
+starts empty and grows as `INSERT`s name new attributes; an `INSERT` that
+compares an attribute with values of another type is rejected. `DESCRIBE`
+prints the schema of the session's space, or of the space it names, with
+attributes in name order:
+
+```text
+default> INSERT city='NYC' AND age=25 MATCHING {id=3}
+<<inserted
+default> DESCRIBE;
+<<{
+    fields={
+        age=(integer)
+        city=(string)
+    }
+}
+```
+
+`DESCRIBE name` reads a space that's already open and never creates one: a
+space nothing has opened is an error, `no space named name`.
 
 ## Lexical notes and limitations
 
 - **Keywords are uppercase and reserved.** `INSERT`, `MATCH`, `MATCHING`,
-  `AND`, `OR`, `NOT`, and `IN` are all tokens of this grammar, so none of them
-  can be a field name in a document or assignment. `INSERT`, `MATCH`, and
-  `MATCHING` also can't appear inside an `INSERT` expression.
+  `DESCRIBE`, `AND`, `OR`, `NOT`, and `IN` are all tokens of this grammar, so
+  none of them can be a field name in a document or assignment, or a space
+  name. `INSERT`, `MATCH`, `MATCHING`, and `DESCRIBE` also can't appear inside
+  an `INSERT` expression.
 - **The expression is lexed, then parsed.** Any run of `expr_token`s ends the
   expression at `MATCHING`; the boolean expression grammar then rejects what
   it doesn't accept, such as `INSERT city='NYC' and age>=3 MATCHING {id=3}`
@@ -246,6 +292,6 @@ A repeated key means different things in the two field lists:
   token inside an expression.
 - **Strings** are single-quoted, with no escape sequences. A string can't
   contain `'`.
-- **Not yet supported:** `DESCRIBE`, and more than one command per parse.
+- **Not yet supported:** more than one command per parse.
 
 [boolean_expr]: boolean_expr.md

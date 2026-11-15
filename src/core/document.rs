@@ -12,10 +12,10 @@ pub struct Document {
 
 impl Document {
     /// Fails with the first repeated key.
-    pub fn new(fields: Vec<(String, Value)>) -> Result<Self, String> {
+    pub fn new(fields: Vec<(String, Value)>) -> Result<Self, DuplicateField> {
         for (i, (key, _)) in fields.iter().enumerate() {
             if fields[..i].iter().any(|(k, _)| k == key) {
-                return Err(key.clone());
+                return Err(DuplicateField(key.clone()));
             }
         }
         Ok(Self { fields })
@@ -30,6 +30,11 @@ impl Document {
         &self.fields
     }
 }
+
+/// A document repeats a field; holds its key.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("document repeats field {0}")]
+pub struct DuplicateField(pub String);
 
 /// Renders in query syntax: `{id=3, city='NYC'}`.
 impl fmt::Display for Document {
@@ -68,9 +73,6 @@ pub(crate) fn write_documents<D: fmt::Display>(
 }
 
 /// An `INSERT`'s result.
-pub(crate) fn write_inserted(
-    f: &mut fmt::Formatter<'_>,
-    conjunctions: impl fmt::Display,
-) -> fmt::Result {
-    write!(f, "<<inserted {conjunctions} conjunction(s)")
+pub(crate) fn write_inserted(f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "<<inserted")
 }

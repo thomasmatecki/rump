@@ -104,7 +104,7 @@ fn execute(
             return writeln!(output, "error: invalid command: {error}");
         }
     };
-    session.space().execute(command, |result| match result {
+    session.execute(command, |result| match result {
         Ok(response) => writeln!(output, "{response}"),
         Err(error) => writeln!(output, "error: {error}"),
     })

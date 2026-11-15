@@ -19,6 +19,7 @@ extern {
     type Error = CommandError;
 
     enum Tok<'input> {
+        "DESCRIBE" => Tok::Describe,
         "INSERT" => Tok::Insert,
         "MATCHING" => Tok::Matching,
         "MATCH" => Tok::Match,
@@ -45,10 +46,11 @@ extern {
     }
 }
 
-/// ::= (Insert | Match) ";"?
+/// ::= (Insert | Match | Describe) ";"?
 pub Command: Command<'input> = {
     <Insert> ";"?,
     <Match> ";"?,
+    <Describe> ";"?,
 };
 
 /// ::= "INSERT" ExprSource "MATCHING" Document
@@ -65,6 +67,12 @@ Insert: Command<'input> = "INSERT" <l:@L> <source:ExprSource> "MATCHING" <docume
 /// ::= "MATCH" Assignment
 Match: Command<'input> = "MATCH" <assignment:Assignment> =>
     Command::Match { assignment };
+
+/// ::= "DESCRIBE" Ident?
+///
+/// The schema of the named space, or of the session's when none is named.
+Describe: Command<'input> = "DESCRIBE" <space:Ident?> =>
+    Command::Describe { space };
 
 /// ::= ExprToken+, kept as the exact source text.
 ///
@@ -86,7 +94,7 @@ ExprToken: () = {
 
 /// ::= "{" Fields "}". Owned, since the server stores it.
 Document: Document = "{" <fields:Fields<OwnedField>> "}" =>? Document::new(fields)
-    .map_err(|key| ParseError::User { error: CommandError::DuplicateField(key) });
+    .map_err(|e| ParseError::User { error: e.into() });
 
 /// ::= "{" Fields "}". Unlike a document's fields, an attribute may repeat,
 /// giving it several values. Borrowed from the input, since a `MATCH` only
