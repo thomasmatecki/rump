@@ -36,16 +36,24 @@ impl Default for DnfEngine {
 }
 
 impl Engine for DnfEngine {
-    /// Returns how many conjunctions `expr` expanded to. Fails if it expands
-    /// to more than [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS).
+    type Prepared = DisjunctiveNormalForm;
+
+    /// Normalizes `expr`. Fails if it expands to more than
+    /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS).
+    fn prepare(
+        &self,
+        expr: BooleanExpr,
+    ) -> Result<DisjunctiveNormalForm, InvalidExpression> {
+        DisjunctiveNormalForm::try_from(expr)
+            .map_err(|e| InvalidExpression(e.to_string()))
+    }
+
+    /// Returns how many conjunctions the expression expanded to.
     fn insert(
         &mut self,
-        expr: BooleanExpr,
+        dnf: DisjunctiveNormalForm,
         document: Document,
-    ) -> Result<usize, InvalidExpression> {
-        let dnf = DisjunctiveNormalForm::try_from(expr)
-            .map_err(|e| InvalidExpression(e.to_string()))?;
-
+    ) -> usize {
         let doc_id = self.documents.len();
         self.documents.push(document);
         let count = dnf.len();
@@ -54,7 +62,7 @@ impl Engine for DnfEngine {
             debug_assert_eq!(conj_id, self.owners.len());
             self.owners.push(doc_id);
         }
-        Ok(count)
+        count
     }
 
     fn match_(&self, assignment: &Assignment<'_>) -> Vec<&Document> {

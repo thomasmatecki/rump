@@ -16,33 +16,46 @@ use crate::core::expr::ast::BooleanExpr;
 pub use dnf::DnfEngine;
 
 /// Stores documents under boolean expressions and finds the ones an
-/// assignment satisfies. Implement [`insert`](Self::insert) and
-/// [`match_`](Self::match_); [`execute_insert`](Self::execute_insert) and
+/// assignment satisfies. Implement [`prepare`](Self::prepare),
+/// [`insert`](Self::insert) and [`match_`](Self::match_);
+/// [`execute_insert`](Self::execute_insert) and
 /// [`execute_match`](Self::execute_match) turn a parsed command into calls
 /// to them, so command handling doesn't depend on the engine.
+///
+/// An insert has two steps, so the costly one doesn't block matches: a
+/// space runs [`prepare`](Self::prepare) under a read lock, alongside
+/// `MATCH`es, and only [`insert`](Self::insert) under the write lock.
 pub trait Engine {
-    /// Stores `document` under `expr`. Returns how many entries the
-    /// expression added to the index, which is engine-defined: for
-    /// [`DnfEngine`], its conjunctions. Fails if the engine can't index
-    /// `expr`.
-    fn insert(
-        &mut self,
+    /// An expression in the form this engine indexes: for [`DnfEngine`],
+    /// its DNF.
+    type Prepared;
+
+    /// Turns `expr` into the form [`insert`](Self::insert) takes. Fails if
+    /// the engine can't index it. Other inserts may run between this and
+    /// `insert`, so the result mustn't depend on what they change.
+    fn prepare(
+        &self,
         expr: BooleanExpr,
-        document: Document,
-    ) -> Result<usize, InvalidExpression>;
+    ) -> Result<Self::Prepared, InvalidExpression>;
+
+    /// Stores `document` under `prepared`. Returns how many entries the
+    /// expression added to the index, which is engine-defined: for
+    /// [`DnfEngine`], its conjunctions.
+    fn insert(&mut self, prepared: Self::Prepared, document: Document)
+    -> usize;
 
     /// Every stored document whose expression `assignment` satisfies, in
     /// insertion order, each at most once. An attribute may repeat in
     /// `assignment`, giving it several values.
     fn match_(&self, assignment: &Assignment<'_>) -> Vec<&Document>;
 
-    /// An `INSERT`. Fails if the engine rejects its expression.
+    /// An `INSERT`, once its expression is [`prepare`](Self::prepare)d.
     fn execute_insert(
         &mut self,
-        expr: BooleanExpr,
+        prepared: Self::Prepared,
         document: Document,
-    ) -> Result<Response<'_>, InvalidExpression> {
-        Ok(Response::Inserted(self.insert(expr, document)?))
+    ) -> Response<'_> {
+        Response::Inserted(self.insert(prepared, document))
     }
 
     /// A `MATCH`. Takes `&self`, so matches can share the engine.

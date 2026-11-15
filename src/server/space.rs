@@ -4,27 +4,29 @@
 use std::sync::RwLock;
 
 use crate::core::commands::ast::Command;
+use crate::core::expr::ast::BooleanExpr;
 use crate::core::schema::{Schema, TypeError};
 
-use super::engine::{Engine, InvalidExpression, Response};
+use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
 
-/// A named space: its schema and the engine indexing its expressions,
-/// behind one read-write lock, so `MATCH`es run together and an `INSERT`
-/// runs alone.
+/// A named space: its schema, and the engine `E` indexing its expressions.
+///
+/// Each has its own read-write lock, and a command never holds two at once.
+/// `MATCH`es share the engine's read lock. An `INSERT` checks its
+/// expression against the schema, has the engine
+/// [`prepare`](Engine::prepare) it under the read lock, alongside
+/// `MATCH`es, and takes the write lock only to [`insert`](Engine::insert)
+/// it.
 ///
 /// The schema gives each attribute one type. It starts empty and grows with
-/// each `INSERT`, whose expression may not compare an attribute with values
-/// of two types, or of a type other than the schema's.
-pub struct Space {
+/// each `INSERT` whose expression names new attributes, which it may not
+/// compare with values of two types, or of a type other than the schema's.
+/// An attribute stays in the schema even if the engine then rejects the
+/// expression that added it.
+pub struct Space<E: Engine = DnfEngine> {
     pub name: String,
-    store: RwLock<Store>,
-}
-
-/// What a space holds in memory. One lock covers both, so the schema always
-/// describes what the engine has stored.
-struct Store {
-    schema: Schema,
-    engine: Box<dyn Engine + Send + Sync>,
+    schema: RwLock<Schema>,
+    engine: RwLock<E>,
 }
 
 /// Why a command didn't run.
@@ -38,29 +40,19 @@ pub enum ExecuteError {
     Engine(#[from] InvalidExpression),
 }
 
-impl Space {
+impl<E: Engine> Space<E> {
     /// An empty space, indexed by `engine`.
-    pub fn new(
-        name: impl Into<String>,
-        engine: impl Engine + Send + Sync + 'static,
-    ) -> Self {
+    pub fn new(name: impl Into<String>, engine: E) -> Self {
         Space {
             name: name.into(),
-            store: RwLock::new(Store {
-                schema: Schema::default(),
-                engine: Box::new(engine),
-            }),
+            schema: RwLock::default(),
+            engine: RwLock::new(engine),
         }
     }
 
-    /// Runs `command` under the lock it needs, a read lock for a `MATCH` and a
-    /// write lock for an `INSERT`, and passes the result to `f`. The response
-    /// borrows the engine, so `f` runs before the lock is released.  A panic
-    /// while another session held the lock doesn't poison it for the rest.
-    ///
-    /// An `INSERT` fails if its expression conflicts with the schema, and
-    /// adds its new attributes to the schema only once the engine has
-    /// stored it.
+    /// Runs `command` and passes the result to `f`. The response borrows the
+    /// engine, so `f` runs while the engine is still locked. A panic while
+    /// another session held a lock doesn't poison it for the rest.
     pub fn execute<R>(
         &self,
         command: Command,
@@ -68,25 +60,38 @@ impl Space {
     ) -> R {
         match command {
             Command::Insert { expr, document } => {
-                let mut store =
-                    self.store.write().unwrap_or_else(|e| e.into_inner());
-                let Store { schema, engine } = &mut *store;
-                let new = match schema.additions(expr.terms()) {
-                    Ok(new) => new,
-                    Err(e) => return f(Err(e.into())),
+                let prepared = match self.prepare(expr) {
+                    Ok(prepared) => prepared,
+                    Err(e) => return f(Err(e)),
                 };
-                let response = engine.execute_insert(expr, document);
-                if response.is_ok() {
-                    schema.add(new);
-                }
-                f(response.map_err(Into::into))
+                let mut engine =
+                    self.engine.write().unwrap_or_else(|e| e.into_inner());
+                f(Ok(engine.execute_insert(prepared, document)))
             }
             Command::Match { assignment } => {
-                let store =
-                    self.store.read().unwrap_or_else(|e| e.into_inner());
-                f(Ok(store.engine.execute_match(&assignment)))
+                let engine =
+                    self.engine.read().unwrap_or_else(|e| e.into_inner());
+                f(Ok(engine.execute_match(&assignment)))
             }
         }
+    }
+
+    /// Checks `expr` against the schema, adding the attributes it names
+    /// that the schema doesn't have yet, then has the engine prepare it.
+    /// Takes the schema's write lock only if there are new attributes, and
+    /// only the engine's read lock.
+    fn prepare(&self, expr: BooleanExpr) -> Result<E::Prepared, ExecuteError> {
+        let attributes = expr.attributes()?;
+        let schema = self.schema.read().unwrap_or_else(|e| e.into_inner());
+        let new = schema.additions(&attributes)?;
+        drop(schema);
+        if !new.is_empty() {
+            let mut schema =
+                self.schema.write().unwrap_or_else(|e| e.into_inner());
+            schema.add(&new)?;
+        }
+        let engine = self.engine.read().unwrap_or_else(|e| e.into_inner());
+        Ok(engine.prepare(expr)?)
     }
 }
 

@@ -1,5 +1,9 @@
 //! The expression tree, shared by the grammar and normalization.
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+
+use crate::core::schema::{Type, TypeError};
 use crate::core::term::Term;
 
 /// An expression as parsed. The tree is private to
@@ -122,6 +126,35 @@ impl BooleanExpr {
             _ => None,
         })
     }
+
+    /// The type of each attribute the terms compare with values, by name,
+    /// borrowed from the terms. An attribute compared only with `{}` gets no
+    /// type and isn't included. Fails on the first value whose type differs
+    /// from an earlier value's for the same attribute, in one term or across
+    /// terms.
+    pub fn attributes(&self) -> Result<BTreeMap<&str, Type>, TypeError> {
+        let mut attributes = BTreeMap::new();
+        for term in self.terms() {
+            let mismatch = |expected, actual| TypeError::Mismatch {
+                attribute: term.key.clone(),
+                expected,
+                actual,
+            };
+            let ty = Type::of(&term.values)
+                .map_err(|d| mismatch(d.first, d.other))?;
+            let Some(ty) = ty else { continue };
+            match attributes.entry(term.key.as_str()) {
+                Entry::Vacant(e) => {
+                    e.insert(ty);
+                }
+                Entry::Occupied(e) if *e.get() != ty => {
+                    return Err(mismatch(*e.get(), ty));
+                }
+                Entry::Occupied(_) => {}
+            }
+        }
+        Ok(attributes)
+    }
 }
 
 /// An expression as a nested tree, for tests to write expected values and
@@ -207,6 +240,51 @@ mod tests {
                 leaf("c"),
                 Op::Or(2)
             ]
+        );
+    }
+
+    fn leaf(key: &str, values: Vec<Value>) -> Tree {
+        Tree::Term(Term::is_in(key, values))
+    }
+
+    #[test]
+    fn attributes_are_typed_once_each_by_name() {
+        let expr = BooleanExpr::from(Tree::Or(vec![
+            Tree::Not(Box::new(Tree::And(vec![
+                leaf("state", vec![Value::from("NY")]),
+                term("age"),
+            ]))),
+            term("age"),
+            leaf("tag", vec![]),
+        ]));
+        assert_eq!(
+            expr.attributes(),
+            Ok(BTreeMap::from([
+                ("age", Type::Integer),
+                ("state", Type::String),
+            ]))
+        );
+    }
+
+    #[test]
+    fn an_attribute_of_two_types_is_an_error() {
+        let mismatch = |expected, actual| {
+            Err(TypeError::Mismatch {
+                attribute: "a".to_string(),
+                expected,
+                actual,
+            })
+        };
+        let across =
+            Tree::Or(vec![term("a"), leaf("a", vec![Value::from("x")])]);
+        assert_eq!(
+            BooleanExpr::from(across).attributes(),
+            mismatch(Type::Integer, Type::String)
+        );
+        let within = leaf("a", vec![Value::from("x"), Value::Integer(1)]);
+        assert_eq!(
+            BooleanExpr::from(within).attributes(),
+            mismatch(Type::String, Type::Integer)
         );
     }
 }
