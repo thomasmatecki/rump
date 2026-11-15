@@ -8,19 +8,23 @@ use crate::core::schema::{Schema, TypeError};
 
 use super::engine::{Engine, InvalidExpression, Response};
 
-/// A named space on the server's one engine. Every space shares that
-/// engine, behind a read-write lock: `MATCH`es run together, and an
-/// `INSERT` runs alone.
+/// A named space: its schema and the engine indexing its expressions,
+/// behind one read-write lock, so `MATCH`es run together and an `INSERT`
+/// runs alone.
 ///
-/// The space's schema gives each attribute one type. It starts empty and
-/// grows with each `INSERT`, whose expression may not compare an attribute
-/// with values of two types, or of a type other than the schema's.
-pub struct Space<'e> {
+/// The schema gives each attribute one type. It starts empty and grows with
+/// each `INSERT`, whose expression may not compare an attribute with values
+/// of two types, or of a type other than the schema's.
+pub struct Space {
     pub name: String,
-    // TODO(#31): every space shares this engine but has its own schema, so
-    // spaces aren't separate yet. Each should own its engine.
-    pub engine: &'e RwLock<dyn Engine + 'e>,
-    schema: RwLock<Schema>,
+    store: RwLock<Store>,
+}
+
+/// What a space holds in memory. One lock covers both, so the schema always
+/// describes what the engine has stored.
+struct Store {
+    schema: Schema,
+    engine: Box<dyn Engine + Send + Sync>,
 }
 
 /// Why a command didn't run.
@@ -34,15 +38,18 @@ pub enum ExecuteError {
     Engine(#[from] InvalidExpression),
 }
 
-impl<'e> Space<'e> {
+impl Space {
+    /// An empty space, indexed by `engine`.
     pub fn new(
         name: impl Into<String>,
-        engine: &'e RwLock<dyn Engine + 'e>,
+        engine: impl Engine + Send + Sync + 'static,
     ) -> Self {
         Space {
             name: name.into(),
-            engine,
-            schema: RwLock::default(),
+            store: RwLock::new(Store {
+                schema: Schema::default(),
+                engine: Box::new(engine),
+            }),
         }
     }
 
@@ -53,7 +60,7 @@ impl<'e> Space<'e> {
     ///
     /// An `INSERT` fails if its expression conflicts with the schema, and
     /// adds its new attributes to the schema only once the engine has
-    /// stored it. It locks the schema before the engine.
+    /// stored it.
     pub fn execute<R>(
         &self,
         command: Command,
@@ -61,14 +68,13 @@ impl<'e> Space<'e> {
     ) -> R {
         match command {
             Command::Insert { expr, document } => {
-                let mut schema =
-                    self.schema.write().unwrap_or_else(|e| e.into_inner());
+                let mut store =
+                    self.store.write().unwrap_or_else(|e| e.into_inner());
+                let Store { schema, engine } = &mut *store;
                 let new = match schema.additions(expr.terms()) {
                     Ok(new) => new,
                     Err(e) => return f(Err(e.into())),
                 };
-                let mut engine =
-                    self.engine.write().unwrap_or_else(|e| e.into_inner());
                 let response = engine.execute_insert(expr, document);
                 if response.is_ok() {
                     schema.add(new);
@@ -76,10 +82,40 @@ impl<'e> Space<'e> {
                 f(response.map_err(Into::into))
             }
             Command::Match { assignment } => {
-                let engine =
-                    self.engine.read().unwrap_or_else(|e| e.into_inner());
-                f(Ok(engine.execute_match(&assignment)))
+                let store =
+                    self.store.read().unwrap_or_else(|e| e.into_inner());
+                f(Ok(store.engine.execute_match(&assignment)))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::commands::grammar::CommandParser;
+    use crate::server::engine::DnfEngine;
+
+    /// Runs `text` in `space` and prints the result, as the console would.
+    fn run(space: &Space, text: &str) -> String {
+        let command = CommandParser::new().parse_str(text).unwrap();
+        space.execute(command, |result| match result {
+            Ok(response) => response.to_string(),
+            Err(error) => format!("error: {error}"),
+        })
+    }
+
+    /// Each space has its own index and schema: an `INSERT` in one neither
+    /// matches in the other nor types its attributes there.
+    #[test]
+    fn spaces_are_separate() {
+        let a = Space::new("a", DnfEngine::new());
+        let b = Space::new("b", DnfEngine::new());
+        run(&a, "INSERT age=1 MATCHING {id=1}");
+        assert_eq!(run(&b, "MATCH {age=1}"), "<<[\n]");
+        assert_eq!(
+            run(&b, "INSERT age='x' MATCHING {id=2}"),
+            "<<inserted 1 conjunction(s)"
+        );
     }
 }

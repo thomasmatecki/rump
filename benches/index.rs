@@ -18,7 +18,6 @@
 //! for the microsecond-scale `hot/1000` and `skewed` cases.
 
 use std::hint::black_box;
-use std::sync::RwLock;
 
 use criterion::{
     BatchSize, BenchmarkId, Criterion, Throughput, criterion_group,
@@ -272,8 +271,7 @@ fn engine(c: &mut Criterion) {
         assignments().iter().map(|a| match_text(a)).collect();
 
     let parser = CommandParser::new();
-    let engine = RwLock::new(DnfEngine::new());
-    let space = Space::new("bench", &engine);
+    let space = Space::new("bench", DnfEngine::new());
     for text in &inserts {
         execute(&space, &parser, text);
     }
@@ -288,19 +286,17 @@ fn engine(c: &mut Criterion) {
         })
     });
 
-    // The first 1k, into a fresh engine each time.
+    // The first 1k, into a fresh space each time.
     let inserts = &inserts[..1_000];
     group.throughput(Throughput::Elements(inserts.len() as u64));
     group.bench_function(BenchmarkId::new("insert", inserts.len()), |b| {
         b.iter_batched(
-            DnfEngine::new,
-            |engine| {
-                let engine = RwLock::new(engine);
-                let space = Space::new("bench", &engine);
+            || Space::new("bench", DnfEngine::new()),
+            |space| {
                 for text in inserts {
                     execute(&space, &parser, text);
                 }
-                engine
+                space
             },
             BatchSize::LargeInput,
         )

@@ -11,18 +11,18 @@ pub const DEFAULT_SPACE: &str = "default";
 /// One connection to the server: a network client, or the `--console`.
 pub struct Session<'a> {
     /// The space this session's commands run against.
-    space: &'a Space<'a>,
+    space: &'a Space,
 }
 
 impl<'a> Session<'a> {
     /// A session using `space`; the server starts sessions on
     /// [`DEFAULT_SPACE`].
-    pub fn new(space: &'a Space<'a>) -> Self {
+    pub fn new(space: &'a Space) -> Self {
         Session { space }
     }
 
     /// The space this session uses.
-    pub fn space(&self) -> &'a Space<'a> {
+    pub fn space(&self) -> &'a Space {
         self.space
     }
 }

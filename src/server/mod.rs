@@ -8,7 +8,6 @@ pub mod session;
 pub mod space;
 
 use std::io::{self, IsTerminal};
-use std::sync::RwLock;
 
 use clap::Parser;
 
@@ -26,11 +25,10 @@ pub struct Args {
     pub console: bool,
 }
 
-/// One engine, a [`DnfEngine`], for the life of the process, whichever mode
-/// serves it. Its spaces share it; for now there is one, `default`.
+/// One space, `default`, indexed by a [`DnfEngine`], for the life of the
+/// process, whichever mode serves it.
 pub fn run(args: Args) -> io::Result<()> {
-    let engine = RwLock::new(DnfEngine::new());
-    let space = Space::new(DEFAULT_SPACE, &engine);
+    let space = Space::new(DEFAULT_SPACE, DnfEngine::new());
     let session = Session::new(&space);
 
     if args.console && io::stdin().is_terminal() {
@@ -38,6 +36,6 @@ pub fn run(args: Args) -> io::Result<()> {
     } else if args.console {
         console::run(&session, io::stdin().lock(), io::stdout().lock())
     } else {
-        network::serve(&engine)
+        network::serve(&space)
     }
 }

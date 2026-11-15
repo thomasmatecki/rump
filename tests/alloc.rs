@@ -3,7 +3,6 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::RwLock;
 
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
@@ -180,10 +179,9 @@ fn execute<R>(
     space.execute(command, f)
 }
 
-/// An engine holding `n` documents, all matched by `MATCH {a=1}`.
-fn engine_matching_all(n: usize) -> RwLock<DnfEngine> {
-    let engine = RwLock::new(DnfEngine::new());
-    let space = Space::new("test", &engine);
+/// A space holding `n` documents, all matched by `MATCH {a=1}`.
+fn space_matching_all(n: usize) -> Space {
+    let space = Space::new("test", DnfEngine::new());
     for i in 0..n {
         let insert =
             format!("INSERT a IN {{1}} MATCHING {{id={i} name='doc{i}'}}");
@@ -191,7 +189,7 @@ fn engine_matching_all(n: usize) -> RwLock<DnfEngine> {
             r.expect("valid INSERT");
         });
     }
-    engine
+    space
 }
 
 /// Without a projection, a `MATCH` borrows the documents it returns (#26):
@@ -199,13 +197,12 @@ fn engine_matching_all(n: usize) -> RwLock<DnfEngine> {
 /// that grow by doubling, not one or more per document.
 #[test]
 fn engine_match_does_not_allocate_per_document() {
-    let few_docs = engine_matching_all(10);
-    let many_docs = engine_matching_all(1000);
+    let few_docs = space_matching_all(10);
+    let many_docs = space_matching_all(1000);
 
-    let run = |engine: &RwLock<DnfEngine>, expected: usize| {
-        let space = Space::new("test", engine);
+    let run = |space: &Space, expected: usize| {
         allocations(|| {
-            execute(&space, "MATCH {a=1}", |result| match result {
+            execute(space, "MATCH {a=1}", |result| match result {
                 Ok(Response::Documents(docs)) => {
                     assert_eq!(docs.len(), expected)
                 }
@@ -226,8 +223,7 @@ fn engine_match_does_not_allocate_per_document() {
 /// (#15), so string values cost no more allocations than integers.
 #[test]
 fn engine_match_does_not_copy_strings_from_the_command() {
-    let engine = engine_matching_all(1);
-    let space = Space::new("test", &engine);
+    let space = space_matching_all(1);
     let run = |text: &str| {
         allocations(|| {
             execute(&space, text, |r| {
