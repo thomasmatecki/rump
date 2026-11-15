@@ -4,6 +4,7 @@
 pub mod console;
 pub mod engine;
 pub mod network;
+pub mod registry;
 pub mod session;
 pub mod space;
 
@@ -11,9 +12,8 @@ use std::io::{self, IsTerminal};
 
 use clap::Parser;
 
-use crate::server::engine::DnfEngine;
+use crate::server::registry::Registry;
 use crate::server::session::{DEFAULT_SPACE, Session};
-use crate::server::space::Space;
 
 /// RUMP is a boolean expression database: a queryable map from boolean
 /// expressions to documents.
@@ -25,17 +25,18 @@ pub struct Args {
     pub console: bool,
 }
 
-/// One space, `default`, indexed by a [`DnfEngine`], for the life of the
-/// process, whichever mode serves it.
+/// One [`Registry`] of spaces for the life of the process, whichever mode
+/// serves it. The console is one session, on [`DEFAULT_SPACE`].
 pub fn run(args: Args) -> io::Result<()> {
-    let space = Space::new(DEFAULT_SPACE, DnfEngine::new());
-    let session = Session::new(&space);
+    let registry = Registry::default();
 
-    if args.console && io::stdin().is_terminal() {
+    if !args.console {
+        return network::serve(&registry);
+    }
+    let session = Session::new(registry.open(DEFAULT_SPACE));
+    if io::stdin().is_terminal() {
         console::run_interactive(&session)
-    } else if args.console {
-        console::run(&session, io::stdin().lock(), io::stdout().lock())
     } else {
-        network::serve(&space)
+        console::run(&session, io::stdin().lock(), io::stdout().lock())
     }
 }

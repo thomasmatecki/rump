@@ -2,14 +2,14 @@
 
 use rump::server::console;
 
-use rump::server::engine::DnfEngine;
+use rump::server::registry::Registry;
 use rump::server::session::{DEFAULT_SPACE, Session};
-use rump::server::space::Space;
 
 fn session(input: &str) -> String {
-    let space = Space::new(DEFAULT_SPACE, DnfEngine::new());
+    let registry = Registry::default();
+    let session = Session::new(registry.open(DEFAULT_SPACE));
     let mut output = Vec::new();
-    console::run(&Session::new(&space), input.as_bytes(), &mut output)
+    console::run(&session, input.as_bytes(), &mut output)
         .expect("console runs");
     String::from_utf8(output).expect("output is UTF-8")
 }

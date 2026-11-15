@@ -2,12 +2,13 @@
 
 use std::io;
 
-use super::space::Space;
+use super::registry::Registry;
 
-/// Serves commands against `space`.
+/// Serves commands, each connection a session opening spaces from
+/// `registry`.
 ///
 /// TODO(#18): listen and serve; for now it fails straight away.
-pub fn serve(_space: &Space) -> io::Result<()> {
+pub fn serve(_registry: &Registry) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "network mode is not implemented yet (#18); use --console",
