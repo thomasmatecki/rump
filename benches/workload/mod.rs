@@ -13,7 +13,7 @@
 
 use std::hint::black_box;
 
-use rump::core::assignment::OwnedKeyValue;
+use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::{ConjunctionIndex, Key};
 use rump::core::schema::FieldId;
@@ -139,7 +139,7 @@ pub fn repeated_conjunctions(n: usize) -> Vec<Conjunction<FieldId>> {
 /// of it.
 pub fn assignments<K: Clone>(
     key: impl Fn(usize) -> K,
-) -> Vec<Vec<OwnedKeyValue<K>>> {
+) -> Vec<Vec<KeyValue<'static, K>>> {
     let mut rng = Rng(0x5eed_0002);
     (0..ASSIGNMENTS)
         .map(|_| {
@@ -148,9 +148,8 @@ pub fn assignments<K: Clone>(
                 .enumerate()
                 .flat_map(|(i, &k)| {
                     let n = if i < 2 { 2 + rng.below(2) } else { 1 };
-                    rng.values(n)
-                        .into_iter()
-                        .map(|v| OwnedKeyValue::from_parts(key(k), v))
+                    (0..n)
+                        .map(|_| KeyValue::new(key(k), rng.value()))
                         .collect::<Vec<_>>()
                 })
                 .collect()
@@ -159,22 +158,19 @@ pub fn assignments<K: Clone>(
 }
 
 /// Every key at its most common values, so every line is a long list.
-pub fn hot_assignment() -> Vec<OwnedKeyValue<FieldId>> {
+pub fn hot_assignment() -> Vec<KeyValue<'static, FieldId>> {
     (0..8)
-        .flat_map(|k| {
-            [0, 1]
-                .map(|v| OwnedKeyValue::from_parts(field(k), Value::Integer(v)))
-        })
+        .flat_map(|k| [0, 1].map(|v| KeyValue::new(field(k), v)))
         .collect()
 }
 
 /// One key at its most common value, one at its rarest. In bucket 2 the
 /// long list keeps skipping ahead to the short one, which is where seeking
 /// beats stepping.
-pub fn skewed_assignment() -> Vec<OwnedKeyValue<FieldId>> {
+pub fn skewed_assignment() -> Vec<KeyValue<'static, FieldId>> {
     vec![
-        OwnedKeyValue::from_parts(field(0), Value::Integer(0)),
-        OwnedKeyValue::from_parts(field(1), Value::Integer(VALUES as i64 - 1)),
+        KeyValue::new(field(0), 0),
+        KeyValue::new(field(1), VALUES as i64 - 1),
     ]
 }
 
@@ -208,10 +204,10 @@ pub fn insert_text(i: usize, c: &Conjunction<String>) -> String {
 }
 
 /// `MATCH {k3=1 k3=5 k7=2}`.
-pub fn match_text(a: &[OwnedKeyValue<String>]) -> String {
+pub fn match_text(a: &[KeyValue<'_, String>]) -> String {
     let fields: Vec<String> = a
         .iter()
-        .map(|kv| format!("{}={}", kv.key(), kv.value()))
+        .map(|kv| format!("{}={}", kv.key, kv.value))
         .collect();
     format!("MATCH {{{}}}", fields.join(" "))
 }
