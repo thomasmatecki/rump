@@ -10,57 +10,6 @@ use crate::core::term::Term;
 use crate::core::value::Value;
 
 #[test]
-fn parse_num() {
-    assert!(grammar::IntParser::new().parse_str("22").is_ok());
-}
-
-#[test]
-fn parse_str() {
-    assert!(grammar::StrParser::new().parse_str("'foo'").is_ok());
-}
-
-#[test]
-fn parse_str_value() {
-    assert_eq!(
-        grammar::ValueParser::new().parse_str("'foo'"),
-        Ok(Value::String("foo".to_string()))
-    );
-}
-
-#[test]
-fn parse_num_set() {
-    assert_eq!(
-        grammar::ValueSetParser::new().parse_str("{22}"),
-        Ok(vec![Value::Integer(22)])
-    );
-}
-
-#[test]
-fn parse_str_set() {
-    assert_eq!(
-        grammar::ValueSetParser::new().parse_str("{'foo'}"),
-        Ok(vec![Value::from("foo")])
-    );
-}
-
-#[test]
-fn parse_str_set_multiple() {
-    assert_eq!(
-        grammar::ValueSetParser::new().parse_str("{'foo', 'bar'}"),
-        Ok(vec![Value::from("foo"), Value::from("bar")])
-    );
-}
-
-#[test]
-fn parse_field() {
-    let s = grammar::FieldParser::new().parse_str("foo");
-    assert!(s.is_ok());
-
-    let s = s.unwrap();
-    assert_eq!(s, "foo".to_string());
-}
-
-#[test]
 fn parse_in_set_clause() {
     assert_eq!(
         grammar::ClauseParser::new().parse_str("age IN {1,2,3}"),

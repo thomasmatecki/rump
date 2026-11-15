@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::core::value::{Value, ValueRef};
+use crate::core::value::Value;
 
 /// Field order is kept as written, for display. Keys are unique.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,11 +24,6 @@ impl Document {
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.fields.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
-
-    /// In the order written.
-    pub fn fields(&self) -> &[(String, Value)] {
-        &self.fields
-    }
 }
 
 /// A document repeats a field; holds its key.
@@ -39,24 +34,15 @@ pub struct DuplicateField(pub String);
 /// Renders in query syntax: `{id=3, city='NYC'}`.
 impl fmt::Display for Document {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let fields = self.fields.iter().map(|(k, v)| (k.as_str(), v.as_ref()));
-        write_fields(f, fields)
-    }
-}
-
-/// A document's fields in query syntax.
-pub(crate) fn write_fields<'a>(
-    f: &mut fmt::Formatter<'_>,
-    fields: impl IntoIterator<Item = (&'a str, ValueRef<'a>)>,
-) -> fmt::Result {
-    write!(f, "{{")?;
-    for (i, (key, value)) in fields.into_iter().enumerate() {
-        if i > 0 {
-            write!(f, ", ")?;
+        write!(f, "{{")?;
+        for (i, (key, value)) in self.fields.iter().enumerate() {
+            if i > 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{key}={value}")?;
         }
-        write!(f, "{key}={value}")?;
+        write!(f, "}}")
     }
-    write!(f, "}}")
 }
 
 /// A `MATCH`'s result: `<<[`, one document per line, `]`. Shared by the
@@ -70,9 +56,4 @@ pub(crate) fn write_documents<D: fmt::Display>(
         writeln!(f, "    {doc}")?;
     }
     write!(f, "]")
-}
-
-/// An `INSERT`'s result.
-pub(crate) fn write_inserted(f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    write!(f, "<<inserted")
 }

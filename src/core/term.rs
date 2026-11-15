@@ -6,10 +6,10 @@ use std::fmt;
 use crate::core::value::Value;
 
 /// A membership predicate on a single key: `key ∈ values`, or `key ∉ values`
-/// when `negated` is set.
+/// when `negated` is set. Keys are field names unless `K` says otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Term {
-    pub key: String,
+pub struct Term<K = String> {
+    pub key: K,
     pub negated: bool,
     pub values: Vec<Value>,
 }
@@ -41,7 +41,7 @@ impl Term {
 }
 
 /// e.g. `age ∉ {3, 4}`.
-impl fmt::Display for Term {
+impl<K: fmt::Display> fmt::Display for Term<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let op = if self.negated { "∉" } else { "∈" };
         let values: Vec<String> =
@@ -55,12 +55,12 @@ impl fmt::Display for Term {
 /// Always in [simplified](Self::simplify) form, which is its only
 /// constructor, so the index can post one as is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Conjunction {
-    terms: Vec<Term>,
+pub struct Conjunction<K = String> {
+    terms: Vec<Term<K>>,
 }
 
-impl Conjunction {
-    pub fn terms(&self) -> &[Term] {
+impl<K: Ord + Clone> Conjunction<K> {
+    pub fn terms(&self) -> &[Term<K>] {
         &self.terms
     }
 
@@ -78,16 +78,19 @@ impl Conjunction {
     /// multi-valued attributes, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by
     /// `{a, b}`.
     pub fn simplify<'a>(
-        terms: impl IntoIterator<Item = &'a Term>,
-    ) -> Option<Conjunction> {
-        let (negative, positive): (Vec<&Term>, Vec<&Term>) =
+        terms: impl IntoIterator<Item = &'a Term<K>>,
+    ) -> Option<Conjunction<K>>
+    where
+        K: 'a,
+    {
+        let (negative, positive): (Vec<&Term<K>>, Vec<&Term<K>>) =
             terms.into_iter().partition(|t| t.negated);
 
         // At most one `∉` term per key, sorted by key.
         let excluded = merge_exclusions(negative);
-        let excluded_for = |key: &str| {
+        let excluded_for = |key: &K| {
             excluded
-                .binary_search_by(|t| t.key.as_str().cmp(key))
+                .binary_search_by(|t| t.key.cmp(key))
                 .map_or(&[][..], |i| &excluded[i].values)
         };
 
@@ -102,12 +105,11 @@ impl Conjunction {
         Some(Conjunction { terms: out })
     }
 
-    // TODO(#20): two `∈` terms on one key that `simplify` can't merge count
-    // twice here, but the query side makes one match line per attribute, so
-    // the conjunction never matches.
     /// Number of positive terms. This is the `k` bucket the conjunction is
     /// filed under. Negated terms don't count because they can only
-    /// disqualify a match. An all-negative conjunction has size 0.
+    /// disqualify a match. An all-negative conjunction has size 0. Two `∈`
+    /// terms on one key count twice: the index gives each its own match
+    /// line.
     pub fn size(&self) -> usize {
         self.terms.iter().filter(|t| !t.negated).count()
     }
@@ -126,13 +128,19 @@ fn canonical(mut values: Vec<Value>) -> Vec<Value> {
 /// ```text
 /// b ∉ {3}, a ∉ {2}, b ∉ {1, 3}, c ∉ {}  →  a ∉ {2}, b ∉ {1, 3}
 /// ```
-fn merge_exclusions(mut negative: Vec<&Term>) -> Vec<Term> {
+fn merge_exclusions<K: Ord + Clone>(
+    mut negative: Vec<&Term<K>>,
+) -> Vec<Term<K>> {
     negative.sort_by(|a, b| a.key.cmp(&b.key));
     negative
         .chunk_by(|a, b| a.key == b.key)
         .map(|same_key| {
             let values = same_key.iter().flat_map(|t| &t.values).cloned();
-            Term::not_in(&same_key[0].key, canonical(values.collect()))
+            Term {
+                key: same_key[0].key.clone(),
+                negated: true,
+                values: canonical(values.collect()),
+            }
         })
         .filter(|t| !t.values.is_empty())
         .collect()
@@ -145,14 +153,18 @@ fn merge_exclusions(mut negative: Vec<&Term>) -> Vec<Term> {
 /// age ∈ {5, 3, 4, 3}  →  Some(age ∈ {3, 5})
 /// age ∈ {4}           →  None
 /// ```
-fn without(t: &Term, excluded: &[Value]) -> Option<Term> {
+fn without<K: Clone>(t: &Term<K>, excluded: &[Value]) -> Option<Term<K>> {
     let values: Vec<Value> = t
         .values
         .iter()
         .filter(|v| excluded.binary_search(v).is_err())
         .cloned()
         .collect();
-    (!values.is_empty()).then(|| Term::is_in(&t.key, canonical(values)))
+    (!values.is_empty()).then(|| Term {
+        key: t.key.clone(),
+        negated: false,
+        values: canonical(values),
+    })
 }
 
 /// Drops each `∈` term implied by a smaller one on its key (`A ⊆ B`).
@@ -164,11 +176,11 @@ fn without(t: &Term, excluded: &[Value]) -> Option<Term> {
 /// ```
 ///
 /// `{a}` and `{b}` are incomparable, so both `tag` terms stay.
-fn drop_implied(mut terms: Vec<Term>) -> Vec<Term> {
+fn drop_implied<K: Ord>(mut terms: Vec<Term<K>>) -> Vec<Term<K>> {
     terms.sort_by(|a, b| {
         (&a.key, a.values.len()).cmp(&(&b.key, b.values.len()))
     });
-    let mut kept: Vec<Term> = Vec::with_capacity(terms.len());
+    let mut kept: Vec<Term<K>> = Vec::with_capacity(terms.len());
     for t in terms {
         let implied = kept.iter().any(|k| {
             k.key == t.key && k.values.iter().all(|v| t.values.contains(v))
@@ -181,7 +193,7 @@ fn drop_implied(mut terms: Vec<Term>) -> Vec<Term> {
 }
 
 /// Terms joined by `∧`; an empty conjunction prints as `true`.
-impl fmt::Display for Conjunction {
+impl<K: fmt::Display> fmt::Display for Conjunction<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.terms.is_empty() {
             return f.write_str("true");
@@ -189,15 +201,5 @@ impl fmt::Display for Conjunction {
         let terms: Vec<String> =
             self.terms.iter().map(ToString::to_string).collect();
         f.write_str(&terms.join(" ∧ "))
-    }
-}
-
-impl IntoIterator for Conjunction {
-    type Item = Term;
-
-    type IntoIter = std::vec::IntoIter<Term>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.terms.into_iter()
     }
 }

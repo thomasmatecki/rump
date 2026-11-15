@@ -4,7 +4,7 @@ use std::vec::Vec;
 use lalrpop_util::ParseError;
 
 use crate::core::lexer::Tok;
-use crate::core::assignment::{AssignmentBuf, KeyValueRef};
+use crate::core::assignment::BorrowedKeyValue;
 use crate::core::value::{Value, ValueRef};
 use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
@@ -79,7 +79,7 @@ Describe: Command<'input> = "DESCRIBE" <space:Ident?> =>
 /// The expression is lexed here, with the command keywords, and `Insert`
 /// parses it. Lexing is what lets a string like `'MATCHING'` appear inside
 /// it without ending it.
-pub ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
+ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
 
 /// Everything an expression may contain, a superset of what the expression
 /// grammar accepts today, which rejects the rest. Ordering operators and `-`
@@ -99,7 +99,7 @@ Document: Document = "{" <fields:Fields<OwnedField>> "}" =>? Document::new(field
 /// ::= "{" Fields "}". Unlike a document's fields, an attribute may repeat,
 /// giving it several values. Borrowed from the input, since a `MATCH` only
 /// looks its values up.
-Assignment: AssignmentBuf<'input> = "{" <Fields<FieldValue>> "}";
+Assignment: Vec<BorrowedKeyValue<'input>> = "{" <Fields<FieldValue>> "}";
 
 /// ::= (Field "=" Value ","?)*
 ///
@@ -107,8 +107,8 @@ Assignment: AssignmentBuf<'input> = "{" <Fields<FieldValue>> "}";
 /// `{city='NYC' age=25}`.
 Fields<F>: Vec<F> = (<F> ","?)*;
 
-FieldValue: KeyValueRef<'input> = <key:Field> "=" <value:Value> =>
-    KeyValueRef { key, value };
+FieldValue: BorrowedKeyValue<'input> = <key:Field> "=" <value:Value> =>
+    BorrowedKeyValue { key, value };
 
 OwnedField: (String, Value) = <key:Field> "=" <value:Value> =>
     (key.to_string(), value.to_owned());

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::fmt;
 
 use crate::core::schema::{Type, TypeError};
 use crate::core::term::Term;
@@ -45,17 +46,27 @@ use crate::core::term::Term;
 /// `Term`, so the field is likely free. Then a subtree is
 /// `ops[root + 1 - len..=root]`. An operator's operands still aren't
 /// delimited from one another without the walk or those lengths.
-#[derive(Debug, Default, PartialEq, Eq, Clone)]
-pub struct BooleanExpr {
-    ops: Vec<Op>,
+///
+/// Keys are field names as parsed; a space maps them to ids with
+/// [`map_keys`](Self::map_keys) before an engine sees them.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct BooleanExpr<K = String> {
+    ops: Vec<Op<K>>,
+}
+
+// By hand: deriving would require `K: Default`.
+impl<K> Default for BooleanExpr<K> {
+    fn default() -> Self {
+        Self { ops: Vec::new() }
+    }
 }
 
 /// One node of a [`BooleanExpr`], in post-order. An operator's operands are
 /// the subtrees just before it. The grammar extends a chain like
 /// `a OR b OR c` into one n-ary `Or(3)`.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub(super) enum Op {
-    Term(Term),
+pub(super) enum Op<K = String> {
+    Term(Term<K>),
     /// Negates the subtree before it.
     Not,
     /// The conjunction of the subtrees before it.
@@ -64,13 +75,13 @@ pub(super) enum Op {
     Or(u32),
 }
 
-impl Op {
+impl<K: fmt::Debug> Op<K> {
     /// The term of an `Op::Term`.
     ///
     /// # Panics
     ///
     /// On any other op.
-    pub(super) fn term(&self) -> &Term {
+    pub(super) fn term(&self) -> &Term<K> {
         match self {
             Op::Term(term) => term,
             op => panic!("not a term: {op:?}"),
@@ -78,9 +89,9 @@ impl Op {
     }
 }
 
-impl BooleanExpr {
+impl<K> BooleanExpr<K> {
     /// Appends a leaf.
-    pub(super) fn push_term(&mut self, term: Term) {
+    pub(super) fn push_term(&mut self, term: Term<K>) {
         self.ops.push(Op::Term(term));
     }
 
@@ -106,27 +117,49 @@ impl BooleanExpr {
     }
 
     /// Takes the finished expression, leaving `self` empty for the next.
-    pub(super) fn finish(&mut self) -> BooleanExpr {
+    pub(super) fn finish(&mut self) -> BooleanExpr<K> {
         std::mem::take(self)
     }
 
-    pub(super) fn into_ops(self) -> Vec<Op> {
+    pub(super) fn into_ops(self) -> Vec<Op<K>> {
         self.ops
     }
 
     #[cfg(test)]
-    pub(super) fn ops(&self) -> &[Op] {
+    pub(super) fn ops(&self) -> &[Op<K>] {
         &self.ops
     }
 
     /// Every term, in the order written.
-    pub fn terms(&self) -> impl Iterator<Item = &Term> {
+    pub fn terms(&self) -> impl Iterator<Item = &Term<K>> {
         self.ops.iter().filter_map(|op| match op {
             Op::Term(term) => Some(term),
             _ => None,
         })
     }
 
+    /// The same expression with each term's key replaced by `f` of it, e.g.
+    /// field names by their ids.
+    pub fn map_keys<J>(self, mut f: impl FnMut(K) -> J) -> BooleanExpr<J> {
+        let ops = self.ops.into_iter().map(|op| match op {
+            Op::Term(Term {
+                key,
+                negated,
+                values,
+            }) => Op::Term(Term {
+                key: f(key),
+                negated,
+                values,
+            }),
+            Op::Not => Op::Not,
+            Op::And(n) => Op::And(n),
+            Op::Or(n) => Op::Or(n),
+        });
+        BooleanExpr { ops: ops.collect() }
+    }
+}
+
+impl BooleanExpr {
     /// The type of each attribute the terms compare with values, by name,
     /// borrowed from the terms. An attribute compared only with `{}` gets no
     /// type and isn't included. Fails on the first value whose type differs

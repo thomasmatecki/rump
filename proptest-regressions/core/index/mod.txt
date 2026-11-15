@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4d34e2badce069cc5cf04d3de2bd6f891cc329dceaf305be928b0033a534efd9 # shrinks to conjunctions = [[Term { key: "b", negated: false, values: [Integer(2)] }, Term { key: "b", negated: false, values: [Integer(3)] }]], assignment = [KeyValue { key: "b", value: Integer(3) }, KeyValue { key: "b", value: Integer(2) }]

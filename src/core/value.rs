@@ -13,8 +13,6 @@ use crate::core::schema::Type;
 pub enum Value {
     String(String),
     Integer(i64),
-    //    Float(f64),
-    //    Boolean(bool),
 }
 
 /// A borrowed [`Value`], e.g. one pointing into the text of a `MATCH`.

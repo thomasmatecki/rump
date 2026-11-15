@@ -1,30 +1,76 @@
 //! The input side of a match: attributes describing one event or document.
+//!
+//! A key-value pair comes owned or borrowed, as `std::os::fd` has `OwnedFd`
+//! and `BorrowedFd`, and [`AsKeyValue`] views either as borrowed. Keys are
+//! field names unless a type parameter says otherwise.
 
 use std::borrow::Borrow;
 use std::hash::{Hash, Hasher};
 
 use crate::core::value::{Value, ValueRef};
 
-/// An owned attribute; the key of a posting list. A parsed `MATCH` holds
-/// [`KeyValueRef`]s instead.
+/// Views a key-value pair, owned or borrowed, as a [`BorrowedKeyValue`].
+/// Queries take any `AsKeyValue` whose [`Key`](Self::Key) the index's key
+/// type borrows as, so an index keyed by `String` takes a parsed `MATCH`'s
+/// `&str` keys without copying them.
+pub trait AsKeyValue {
+    type Key: ?Sized;
+
+    fn as_key_value(&self) -> BorrowedKeyValue<'_, Self::Key>;
+}
+
+/// A key-value to look up in a map keyed by [`OwnedKeyValue<K>`], viewed
+/// with its key as a `Q` that `K` borrows as. The map's key borrows as a
+/// `dyn Probe<Q>`, so a lookup needn't allocate an `OwnedKeyValue`.
 ///
-/// Equality and hashing match [`AsKeyValue`]'s, so a map keyed by
-/// `KeyValue` can be searched with a [`KeyValueRef`] or a `(&str, &Value)`.
+/// Separate from [`AsKeyValue`] because an owned key-value must probe as
+/// every `Q` its key borrows as (`String` as `str`), while a query's pairs
+/// must name one `Key`, for the index to know which.
+pub(crate) trait Probe<Q: ?Sized> {
+    fn probe(&self) -> BorrowedKeyValue<'_, Q>;
+}
+
+// `Borrow` requires the owned and borrowed forms to compare and hash alike,
+// so these and `OwnedKeyValue`'s impls all compare and hash the key as the
+// borrowed form, then the value as a `ValueRef`.
+impl<Q: ?Sized + PartialEq> PartialEq for dyn Probe<Q> + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.probe() == other.probe()
+    }
+}
+
+impl<Q: ?Sized + Eq> Eq for dyn Probe<Q> + '_ {}
+
+impl<Q: ?Sized + Hash> Hash for dyn Probe<Q> + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.probe().hash(state);
+    }
+}
+
+/// An owned attribute; the key of a posting list. A parsed `MATCH` holds
+/// [`BorrowedKeyValue`]s instead.
+///
+/// Compares and hashes as its [`BorrowedKeyValue`], so a map keyed by
+/// `OwnedKeyValue<K>` can be searched with a borrowed one, through
+/// `Probe`.
 #[derive(Debug, Clone)]
-pub struct KeyValue {
-    key: String,
+pub struct OwnedKeyValue<K = String> {
+    key: K,
     value: Value,
 }
 
-impl KeyValue {
+impl OwnedKeyValue {
     pub fn new(key: &str, value: Value) -> Self {
-        Self {
-            key: key.to_string(),
-            value,
-        }
+        Self::from_parts(key.to_string(), value)
+    }
+}
+
+impl<K> OwnedKeyValue<K> {
+    pub fn from_parts(key: K, value: Value) -> Self {
+        Self { key, value }
     }
 
-    pub fn key(&self) -> &str {
+    pub fn key(&self) -> &K {
         &self.key
     }
 
@@ -33,99 +79,97 @@ impl KeyValue {
     }
 }
 
-/// A borrowed [`KeyValue`]: one attribute of a parsed `MATCH`, pointing
-/// into its text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeyValueRef<'a> {
-    pub key: &'a str,
-    pub value: ValueRef<'a>,
-}
+impl<K> AsKeyValue for OwnedKeyValue<K> {
+    type Key = K;
 
-/// A key-value pair, owned or borrowed. A map keyed by [`KeyValue`] can be
-/// searched with a `&dyn AsKeyValue`, so a lookup needn't allocate a
-/// `KeyValue` first. Queries take any `AsKeyValue`.
-pub trait AsKeyValue {
-    fn key(&self) -> &str;
-    fn value(&self) -> ValueRef<'_>;
-}
-
-impl AsKeyValue for KeyValue {
-    fn key(&self) -> &str {
-        &self.key
-    }
-
-    fn value(&self) -> ValueRef<'_> {
-        self.value.as_ref()
+    fn as_key_value(&self) -> BorrowedKeyValue<'_, K> {
+        BorrowedKeyValue {
+            key: &self.key,
+            value: self.value.as_ref(),
+        }
     }
 }
 
-impl AsKeyValue for KeyValueRef<'_> {
-    fn key(&self) -> &str {
-        self.key
-    }
-
-    fn value(&self) -> ValueRef<'_> {
-        self.value
-    }
-}
-
-impl AsKeyValue for (&str, &Value) {
-    fn key(&self) -> &str {
-        self.0
-    }
-
-    fn value(&self) -> ValueRef<'_> {
-        self.1.as_ref()
+impl<K: Borrow<Q>, Q: ?Sized> Probe<Q> for OwnedKeyValue<K> {
+    fn probe(&self) -> BorrowedKeyValue<'_, Q> {
+        BorrowedKeyValue {
+            key: self.key.borrow(),
+            value: self.value.as_ref(),
+        }
     }
 }
 
-impl<'a> Borrow<dyn AsKeyValue + 'a> for KeyValue {
-    fn borrow(&self) -> &(dyn AsKeyValue + 'a) {
+impl<'a, K, Q> Borrow<dyn Probe<Q> + 'a> for OwnedKeyValue<K>
+where
+    K: Borrow<Q> + 'a,
+    Q: ?Sized + 'a,
+{
+    fn borrow(&self) -> &(dyn Probe<Q> + 'a) {
         self
     }
 }
 
-// `Borrow` requires the owned and borrowed forms to compare and hash alike,
-// so these match `KeyValue`'s impls below.
-impl PartialEq for dyn AsKeyValue + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key() && self.value() == other.value()
-    }
-}
-
-impl Eq for dyn AsKeyValue + '_ {}
-
-impl Hash for dyn AsKeyValue + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key().hash(state);
-        self.value().hash(state);
-    }
-}
-
-impl PartialEq for KeyValue {
+impl<K: PartialEq> PartialEq for OwnedKeyValue<K> {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key && self.value == other.value
     }
 }
 
-impl Eq for KeyValue {}
+impl<K: Eq> Eq for OwnedKeyValue<K> {}
 
-impl Hash for KeyValue {
+/// As [`BorrowedKeyValue`]'s derived `Hash`, which `Borrow` relies on; `K`
+/// hashes as any `Q` it borrows as.
+impl<K: Hash> Hash for OwnedKeyValue<K> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key.as_str().hash(state);
-        self.value.hash(state);
+        self.key.hash(state);
+        self.value.as_ref().hash(state);
     }
 }
 
-/// The attributes a `MATCH` tests stored expressions against, borrowed from
-/// the command. An attribute may repeat with several values; the index
-/// merges them into one match line, so the attribute counts once.
-pub type Assignment<'a> = [KeyValueRef<'a>];
+/// A borrowed key-value pair: one attribute of a parsed `MATCH`, pointing
+/// into its text, or a view of an [`OwnedKeyValue`].
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct BorrowedKeyValue<'a, Q: ?Sized = str> {
+    pub key: &'a Q,
+    pub value: ValueRef<'a>,
+}
 
-/// An owned [`Assignment`], as `PathBuf` is to `Path`: what the command
-/// parser builds. It derefs to the slice, so `&AssignmentBuf` passes as
-/// `&Assignment`.
-pub type AssignmentBuf<'a> = Vec<KeyValueRef<'a>>;
+// By hand: deriving would require `Q: Clone`, which `str` isn't.
+impl<Q: ?Sized> Clone for BorrowedKeyValue<'_, Q> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Q: ?Sized> Copy for BorrowedKeyValue<'_, Q> {}
+
+impl<Q: ?Sized> AsKeyValue for BorrowedKeyValue<'_, Q> {
+    type Key = Q;
+
+    fn as_key_value(&self) -> BorrowedKeyValue<'_, Q> {
+        *self
+    }
+}
+
+impl<Q: ?Sized> Probe<Q> for BorrowedKeyValue<'_, Q> {
+    fn probe(&self) -> BorrowedKeyValue<'_, Q> {
+        *self
+    }
+}
+
+/// A key held by value with a borrowed value, as a space builds when it
+/// replaces a parsed `MATCH`'s field names with ids, which have nothing to
+/// borrow from.
+impl<K> AsKeyValue for (K, ValueRef<'_>) {
+    type Key = K;
+
+    fn as_key_value(&self) -> BorrowedKeyValue<'_, K> {
+        BorrowedKeyValue {
+            key: &self.0,
+            value: self.1,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -138,19 +182,18 @@ mod tests {
     fn borrowed_key_value_hashes_and_compares_like_owned() {
         let hasher = foldhash::fast::FixedState::default();
         let value = Value::String("NY".to_string());
-        let owned = KeyValue::new("state", value.clone());
-        let borrowed: &dyn AsKeyValue = &("state", &value);
+        let owned = OwnedKeyValue::new("state", value.clone());
+        let borrowed: &dyn Probe<str> = &BorrowedKeyValue {
+            key: "state",
+            value: value.as_ref(),
+        };
 
         assert_eq!(hasher.hash_one(&owned), hasher.hash_one(borrowed));
-        assert!(Borrow::<dyn AsKeyValue>::borrow(&owned) == borrowed);
-        let other: &dyn AsKeyValue = &("state", &Value::Integer(1));
-        assert!(Borrow::<dyn AsKeyValue>::borrow(&owned) != other);
-
-        let parsed: &dyn AsKeyValue = &KeyValueRef {
+        assert!(Borrow::<dyn Probe<str>>::borrow(&owned) == borrowed);
+        let other: &dyn Probe<str> = &BorrowedKeyValue {
             key: "state",
-            value: ValueRef::String("NY"),
+            value: ValueRef::Integer(1),
         };
-        assert_eq!(hasher.hash_one(&owned), hasher.hash_one(parsed));
-        assert!(Borrow::<dyn AsKeyValue>::borrow(&owned) == parsed);
+        assert!(Borrow::<dyn Probe<str>>::borrow(&owned) != other);
     }
 }

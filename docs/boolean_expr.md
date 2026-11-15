@@ -3,8 +3,7 @@
 This is the reference for the expression language defined in
 [`src/core/expr/grammar.lalrpop`](../src/core/expr/grammar.lalrpop).
 The grammar is compiled by [LALRPOP](https://github.com/lalrpop/lalrpop) into
-`grammar::ExprParser` (plus parsers for each `pub` sub-rule, used mainly in
-tests). The `INSERT` and `MATCH` commands have a separate grammar; see
+`grammar::ExprParser` (plus `grammar::ClauseParser`, for tests). The `INSERT` and `MATCH` commands have a separate grammar; see
 [Command Grammar][commands].
 
 ```rust,ignore

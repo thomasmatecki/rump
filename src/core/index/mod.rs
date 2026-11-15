@@ -5,13 +5,24 @@
 pub mod match_list;
 pub mod posting;
 
+use std::borrow::Borrow;
+use std::hash::Hash;
+
 use foldhash::HashMap;
 
-use crate::core::assignment::{AsKeyValue, KeyValue};
-use crate::core::term::{Conjunction, Term};
-use crate::core::value::Value;
+use crate::core::assignment::{
+    AsKeyValue, BorrowedKeyValue, OwnedKeyValue, Probe,
+};
+use crate::core::term::Conjunction;
 use match_list::{CursorPool, MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
+
+/// What the index needs of a key: to hash and compare it for lookups, to
+/// order a query's pairs into groups, and to copy it into the index. Field
+/// names (`String`) are one; any type with these is another.
+pub trait Key: Hash + Eq + Ord + Clone {}
+
+impl<T: Hash + Eq + Ord + Clone> Key for T {}
 
 /// An inverted index for conjunctions. This is used to quickly find candidate
 /// conjunctions that match a given assignment. Each key-value pair maps to
@@ -49,12 +60,19 @@ use posting::{ConjunctionId, PostingEntry, PostingList};
 ///   largest size it's posted at; sizes it skips hold empty lists.
 /// - Size-0 conjunctions are also listed positively in `zero` (`[(c4, ∈)]`
 ///   here); see the `zero` field.
-pub struct ConjunctionIndex {
-    /// Each key-value's posting lists, indexed by conjunction size. A query
-    /// looks each of its key-values up once, then reaches every size bucket
+/// - A conjunction may have several `∈` terms on one key, e.g.
+///   `tag ∈ {a} ∧ tag ∈ {b}`, which `{tag=a, tag=b}` satisfies. Each must be
+///   met by its own value, so each needs its own match line, but a query
+///   makes one line per key. So each term posts under its ordinal among the
+///   `∈` terms on its key, and a query makes one line per (key, ordinal);
+///   see the `index` field.
+pub struct ConjunctionIndex<K> {
+    /// Each key-value's posting lists, by the ordinal of the term on its
+    /// key, then by conjunction size; see [`Postings`]. A query looks each
+    /// of its key-values up once, then reaches every ordinal and size bucket
     /// by indexing. A [`MatchList`] borrows these lists, so queries copy
     /// nothing.
-    index: HashMap<KeyValue, Vec<PostingList>>,
+    index: HashMap<OwnedKeyValue<K>, Postings>,
     /// The largest size posted, so queries know which buckets exist.
     max_size: usize,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
@@ -67,7 +85,47 @@ pub struct ConjunctionIndex {
     inserted: usize,
 }
 
-impl ConjunctionIndex {
+/// A key-value's posting lists, each indexed by conjunction size: one set
+/// for each `∈` term on the key, by the term's ordinal among them.
+///
+/// `tag ∈ {a, b} ∧ tag ∈ {b, c}` posts its first term in `first` of
+/// `(tag, a)` and `(tag, b)`, and its second in `later[0]` of `(tag, b)` and
+/// `(tag, c)`. A query matching `tag=b` gets a line from each, as the
+/// conjunction's size, 2, requires.
+#[derive(Default)]
+struct Postings {
+    /// The first `∈` term on the key, and every `∉` term.
+    first: Vec<PostingList>,
+    /// `later[i]` holds the `∈` terms that are `i + 1`th on their key.
+    /// Empty, and not allocated, unless a conjunction repeats the key.
+    later: Vec<Vec<PostingList>>,
+}
+
+impl Postings {
+    /// The lists for terms that are `ordinal`th on their key, from 0,
+    /// grown on demand.
+    fn by_size_mut(&mut self, ordinal: usize) -> &mut Vec<PostingList> {
+        if ordinal == 0 {
+            return &mut self.first;
+        }
+        if self.later.len() < ordinal {
+            self.later.resize_with(ordinal, Vec::new);
+        }
+        &mut self.later[ordinal - 1]
+    }
+
+    /// Each ordinal's lists, with the ordinal, skipping ordinals with none.
+    /// Tests read the layout through it; queries push lists directly.
+    #[cfg(test)]
+    fn by_ordinal(&self) -> impl Iterator<Item = (usize, &[PostingList])> {
+        std::iter::once(self.first.as_slice())
+            .chain(self.later.iter().map(Vec::as_slice))
+            .enumerate()
+            .filter(|(_, by_size)| !by_size.is_empty())
+    }
+}
+
+impl<K: Key> ConjunctionIndex<K> {
     pub fn new() -> Self {
         Self {
             index: HashMap::default(),
@@ -81,8 +139,9 @@ impl ConjunctionIndex {
     /// sorted.
     ///
     /// A [`Conjunction`] is always [simplified](Conjunction::simplify), which
-    /// the match algorithm needs: at most one entry per (key, value,
-    /// conjunction), and no `∈` value also excluded. Posted as is, `c ∉ {2} ∧
+    /// the match algorithm needs: at most one `∉` term per key, no `∈` value
+    /// also excluded, and so, with each `∈` term on its own key, at most one
+    /// entry per (key, value, conjunction). Posted as is, `c ∉ {2} ∧
     /// c ∈ {2}` would match: `step_off` would advance past its negative entry
     /// onto the positive one in the same line.
     ///
@@ -91,7 +150,7 @@ impl ConjunctionIndex {
     ///
     /// Panics once ids pass [`PostingEntry::MAX_CONJ_ID`] (about 2.1 billion
     /// conjunctions), the most a packed entry can hold.
-    pub fn insert(&mut self, conjunction: Conjunction) -> ConjunctionId {
+    pub fn insert(&mut self, conjunction: Conjunction<K>) -> ConjunctionId {
         let id = self.inserted;
         self.inserted += 1;
         self.post(id, &conjunction);
@@ -100,7 +159,7 @@ impl ConjunctionIndex {
 
     /// Adds `conjunction`'s entries to the posting lists of its size bucket,
     /// and to `zero` if it has no positive terms.
-    fn post(&mut self, id: ConjunctionId, conjunction: &Conjunction) {
+    fn post(&mut self, id: ConjunctionId, conjunction: &Conjunction<K>) {
         let size = conjunction.size();
 
         if size == 0 {
@@ -110,24 +169,75 @@ impl ConjunctionIndex {
 
         let terms = conjunction.terms();
         for (i, term) in terms.iter().enumerate() {
+            // Terms are sorted by key, then `∈` before `∉`, so the `∈` terms
+            // just before this one on its key are its earlier siblings. A
+            // `∉` term posts with the first.
+            let ordinal = if term.negated {
+                0
+            } else {
+                terms[..i]
+                    .iter()
+                    .rev()
+                    .take_while(|t| t.key == term.key)
+                    .count()
+            };
             for value in &term.values {
-                if posted_earlier(&terms[..i], term, value) {
-                    continue;
-                }
                 let entry = PostingEntry::new(id, term.negated);
-                let pair: &dyn AsKeyValue = &(term.key.as_str(), value);
+                let pair: &dyn Probe<K> = &BorrowedKeyValue {
+                    key: &term.key,
+                    value: value.as_ref(),
+                };
                 // Look up by reference first: most key-values already have
-                // lists, so only a new one pays for an owned `KeyValue`.
-                if let Some(by_size) = self.index.get_mut(pair) {
-                    push_at(by_size, size, entry);
-                } else {
-                    let key_value = KeyValue::new(&term.key, value.clone());
-                    push_at(
-                        self.index.entry(key_value).or_default(),
-                        size,
-                        entry,
-                    );
-                }
+                // lists, so only a new one pays for an `OwnedKeyValue`.
+                let postings = match self.index.get_mut(pair) {
+                    Some(postings) => postings,
+                    None => self
+                        .index
+                        .entry(OwnedKeyValue::from_parts(
+                            term.key.clone(),
+                            value.clone(),
+                        ))
+                        .or_default(),
+                };
+                push_at(postings.by_size_mut(ordinal), size, entry);
+            }
+        }
+    }
+
+    /// Pushes `kv`'s posting lists onto `out`, one [`KeyPostings`] per
+    /// ordinal, or nothing if nothing posts under it. The key is the index's
+    /// copy, so the result outlives `kv`.
+    ///
+    /// Pushes directly rather than through `by_ordinal`: this runs for every
+    /// pair of every query, and `later` is almost always empty.
+    fn push_postings<'a, Q>(
+        &'a self,
+        kv: BorrowedKeyValue<'_, Q>,
+        out: &mut Vec<KeyPostings<'a, K>>,
+    ) where
+        K: Borrow<Q>,
+        Q: ?Sized + Hash + Eq,
+    {
+        let Some((kv, postings)) =
+            self.index.get_key_value(&kv as &dyn Probe<Q>)
+        else {
+            return;
+        };
+        let key = kv.key();
+        if !postings.first.is_empty() {
+            out.push(KeyPostings {
+                key,
+                ordinal: 0,
+                by_size: &postings.first,
+            });
+        }
+        for (i, by_size) in postings.later.iter().enumerate() {
+            if !by_size.is_empty() {
+                out.push(KeyPostings {
+                    key,
+                    ordinal: i + 1,
+                    by_size,
+                });
             }
         }
     }
@@ -136,24 +246,31 @@ impl ConjunctionIndex {
     /// conjunction that needs more attributes than the assignment has can't
     /// match.
     ///
-    /// Takes owned or borrowed key-values, e.g. a parsed `MATCH`'s
-    /// [`Assignment`](crate::core::assignment::Assignment) or a
-    /// `Vec<KeyValue>`. The result borrows only the index, not the
+    /// Takes owned or borrowed key-values whose keys `K` borrows as, e.g.
+    /// a parsed `MATCH`'s `BorrowedKeyValue`s (`&str` keys) or a
+    /// `Vec<OwnedKeyValue>`. The result borrows only the index, not the
     /// assignment.
-    pub fn match_iter(&self, assignment: &[impl AsKeyValue]) -> MatchIter<'_> {
+    pub fn match_iter<A>(&self, assignment: &[A]) -> MatchIter<'_, K>
+    where
+        A: AsKeyValue,
+        A::Key: Hash + Eq,
+        K: Borrow<A::Key>,
+    {
         MatchIter::new(self, assignment)
     }
 }
 
-impl Default for ConjunctionIndex {
+impl<K: Key> Default for ConjunctionIndex<K> {
     fn default() -> Self {
         Self::new()
     }
 }
-/// One key-value of the assignment that the index contains: its key, and
-/// its posting lists by conjunction size.
-struct KeyPostings<'a> {
-    key: &'a str,
+/// One key-value of the assignment that the index contains: its key, the
+/// ordinal of the `∈` terms these lists are for, and their posting lists by
+/// conjunction size.
+struct KeyPostings<'a, K> {
+    key: &'a K,
+    ordinal: usize,
     by_size: &'a [PostingList],
 }
 
@@ -169,39 +286,37 @@ struct KeyPostings<'a> {
 ///
 /// [`new`](Self::new) makes the groups one time for each query. It does all
 /// the hash lookups of the query.
-struct KeyGroups<'a>(Vec<KeyPostings<'a>>);
+struct KeyGroups<'a, K>(Vec<KeyPostings<'a, K>>);
 
-impl<'a> KeyGroups<'a> {
+impl<'a, K: Key> KeyGroups<'a, K> {
     /// The keys are borrowed from the index's copy, so the groups live as
     /// long as the index, not the assignment.
-    fn new(
-        index: &'a ConjunctionIndex,
-        assignment: &[impl AsKeyValue],
-    ) -> Self {
-        // Sized for every key-value, so dropping unknown ones never grows it.
+    fn new<A>(index: &'a ConjunctionIndex<K>, assignment: &[A]) -> Self
+    where
+        A: AsKeyValue,
+        A::Key: Hash + Eq,
+        K: Borrow<A::Key>,
+    {
+        // Sized for every key-value, so dropping unknown ones never grows it,
+        // unless repeated terms on a key add more.
         let mut kvs = Vec::with_capacity(assignment.len());
-        kvs.extend(
-            assignment
-                .iter()
-                .filter_map(|kv| {
-                    index.index.get_key_value(kv as &dyn AsKeyValue)
-                })
-                .map(|(kv, by_size)| KeyPostings {
-                    key: kv.key(),
-                    by_size,
-                }),
-        );
+        for kv in assignment {
+            index.push_postings(kv.as_key_value(), &mut kvs);
+        }
         // Stable, so an attribute's values keep their order.
-        kvs.sort_by_key(|p| p.key);
+        kvs.sort_by_key(|p| (p.key, p.ordinal));
         Self(kvs)
     }
 
-    /// One slice per attribute.
-    fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a>]> {
-        self.0.chunk_by(|a, b| a.key == b.key)
+    /// One slice per (attribute, ordinal): each `∈` term on a key gets its
+    /// own line.
+    fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a, K>]> {
+        self.0
+            .chunk_by(|a, b| (a.key, a.ordinal) == (b.key, b.ordinal))
     }
 
-    /// Number of distinct attributes.
+    /// Number of groups: distinct attributes, counting each `∈` term on a
+    /// repeated key.
     fn len(&self) -> usize {
         self.iter().count()
     }
@@ -210,14 +325,14 @@ impl<'a> KeyGroups<'a> {
 /// An interator over matching Conjections' Ids. Returned by
 /// [`ConjunctionIndex::match_iter`]. Scans the buckets in order, one
 /// [`MatchList`] at a time, refilling the same buffers for each.
-pub struct MatchIter<'a> {
+pub struct MatchIter<'a, K> {
     /// The index being queried. Borrowed for the whole query, so it can't
     /// change until the iterator is dropped. Read for its `zero` list.
-    index: &'a ConjunctionIndex,
+    index: &'a ConjunctionIndex<K>,
     /// The assignment's attributes that the index knows, each with its
     /// posting lists by size. Built once in `new`, by the query's only hash
     /// lookups; every bucket reads it again.
-    groups: KeyGroups<'a>,
+    groups: KeyGroups<'a, K>,
     /// The bucket `next` starts once `current` runs out.
     next_size: usize,
     /// The last bucket to scan: the smaller of the number of attributes and
@@ -241,12 +356,14 @@ pub struct MatchIter<'a> {
     current: MatchList<'a>,
 }
 
-impl<'a> MatchIter<'a> {
+impl<'a, K: Key> MatchIter<'a, K> {
     /// Does the query's hash lookups; the buckets are scanned lazily.
-    fn new(
-        index: &'a ConjunctionIndex,
-        assignment: &[impl AsKeyValue],
-    ) -> Self {
+    fn new<A>(index: &'a ConjunctionIndex<K>, assignment: &[A]) -> Self
+    where
+        A: AsKeyValue,
+        A::Key: Hash + Eq,
+        K: Borrow<A::Key>,
+    {
         let groups = KeyGroups::new(index, assignment);
         let keys = groups.len();
         Self {
@@ -336,7 +453,7 @@ impl<'a> MatchIter<'a> {
     }
 }
 
-impl Iterator for MatchIter<'_> {
+impl<K: Key> Iterator for MatchIter<'_, K> {
     type Item = ConjunctionId;
 
     fn next(&mut self) -> Option<ConjunctionId> {
@@ -366,34 +483,21 @@ fn push_at(by_size: &mut Vec<PostingList>, size: usize, entry: PostingEntry) {
     by_size[size].push(entry);
 }
 
-/// Whether one of `earlier` already posted `(term.key, value)`. A simplified
-/// conjunction can still repeat a value across `∈` terms on one key when
-/// neither implies the other, e.g. `tag ∈ {a, b} ∧ tag ∈ {b, c}`. Its terms
-/// are sorted by key with sorted values, so this checks only the terms just
-/// before on the same key, by binary search.
-fn posted_earlier(earlier: &[Term], term: &Term, value: &Value) -> bool {
-    earlier
-        .iter()
-        .rev()
-        .take_while(|t| t.key == term.key)
-        .any(|t| t.values.binary_search(value).is_ok())
-}
-
 #[cfg(test)]
 mod tests {
 
     use super::*;
+    use crate::core::term::Term;
+    use crate::core::value::Value;
 
     use test_case::test_case;
 
-    use lazy_static::lazy_static;
-
-    impl ConjunctionIndex {
+    impl ConjunctionIndex<String> {
         /// A [`MatchList`] over the size-`size` bucket for `assignment`, to
         /// check one bucket; queries scan every bucket through `match_iter`.
         fn match_lists_for(
             &self,
-            assignment: &[impl AsKeyValue],
+            assignment: &[impl AsKeyValue<Key = String>],
             size: usize,
         ) -> MatchList<'_> {
             let mut iter = MatchIter::new(self, assignment);
@@ -405,7 +509,11 @@ mod tests {
         /// ones included. Used to assert that queries do not mutate the
         /// index. See #3.
         fn posting_list_count(&self) -> usize {
-            self.index.values().map(Vec::len).sum()
+            self.index
+                .values()
+                .flat_map(|p| p.by_ordinal())
+                .map(|(_, by_size)| by_size.len())
+                .sum()
         }
     }
 
@@ -414,48 +522,58 @@ mod tests {
         Conjunction::simplify(&terms).expect("satisfiable")
     }
 
-    lazy_static! {
+    /// age ∈ {3}
+    fn c0() -> Vec<Term> {
+        vec![Term::is_in("age", vec![Value::Integer(3)])]
+    }
 
-        // age ∈ {3}
-        static ref C0: Vec<Term> = vec![Term::is_in("age", vec![Value::Integer(3)],
-        )];
-
-        // age ∈ {3} ∧ state ∈ {NY}
-        static ref C1: Vec<Term> = vec![
+    /// age ∈ {3} ∧ state ∈ {NY}
+    fn c1() -> Vec<Term> {
+        vec![
             Term::is_in("age", vec![Value::Integer(3)]),
-            Term::is_in("state", vec![Value::String("NY".to_string())]),
-        ];
+            Term::is_in("state", vec![Value::from("NY")]),
+        ]
+    }
 
-        // age ∈ {3} ∧ gender ∈ {F}
-        static ref C2: Vec<Term> = vec![
+    /// age ∈ {3} ∧ gender ∈ {F}
+    fn c2() -> Vec<Term> {
+        vec![
             Term::is_in("age", vec![Value::Integer(3)]),
-            Term::is_in("gender", vec![Value::String("F".to_string())]),
-        ];
+            Term::is_in("gender", vec![Value::from("F")]),
+        ]
+    }
 
-        // age ∈ {3} ∧ gender ∈ {M} ∧ state /∈ {CA} 2
-        static ref C3: Vec<Term> = vec![
+    /// age ∈ {3} ∧ gender ∈ {M} ∧ state ∉ {CA}
+    fn c3() -> Vec<Term> {
+        vec![
             Term::is_in("age", vec![Value::Integer(3)]),
-            Term::is_in("gender", vec![Value::String("M".to_string())]),
-            Term::not_in("state", vec![Value::String("CA".to_string())],
-            ),
-        ];
+            Term::is_in("gender", vec![Value::from("M")]),
+            Term::not_in("state", vec![Value::from("CA")]),
+        ]
+    }
 
-        // state ∈ {CA} ∧ gender ∈ {M}
-        static ref C4: Vec<Term> = vec![
-            Term::is_in("state", vec![Value::String("CA".to_string())]),
-            Term::is_in("gender", vec![Value::String("M".to_string())]),
-        ];
+    /// state ∈ {CA} ∧ gender ∈ {M}
+    fn c4() -> Vec<Term> {
+        vec![
+            Term::is_in("state", vec![Value::from("CA")]),
+            Term::is_in("gender", vec![Value::from("M")]),
+        ]
+    }
 
-        // age ∈ {3, 4}
-        static ref C5: Vec<Term> = vec![Term::is_in("age", vec![Value::Integer(3), Value::Integer(4)],
-        )];
+    /// age ∈ {3, 4}
+    fn c5() -> Vec<Term> {
+        vec![Term::is_in(
+            "age",
+            vec![Value::Integer(3), Value::Integer(4)],
+        )]
+    }
 
-        //  state /∈ {CA, NY}
-        static ref C6: Vec<Term> = vec![Term::not_in("state", vec![
-                Value::String("CA".to_string()),
-                Value::String("NY".to_string()),
-            ],
-        )];
+    /// state ∉ {CA, NY}
+    fn c6() -> Vec<Term> {
+        vec![Term::not_in(
+            "state",
+            vec![Value::from("CA"), Value::from("NY")],
+        )]
     }
 
     #[test_case(0, 0 ; "no match k=0")]
@@ -467,9 +585,9 @@ mod tests {
     ) {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C0.clone()));
+        inverted_index.insert(conj(c0()));
 
-        let assignment = vec![KeyValue::new("age", Value::Integer(3))];
+        let assignment = vec![OwnedKeyValue::new("age", Value::Integer(3))];
 
         let match_list = inverted_index.match_lists_for(&assignment, k);
         assert_eq!(match_list.size(), expected);
@@ -487,13 +605,13 @@ mod tests {
     ) {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C0.clone()));
+        inverted_index.insert(conj(c0()));
 
         let assignment = vec![
-            KeyValue::new("age", Value::Integer(3)),
-            KeyValue::new("state", Value::String("CA".to_string())),
-            KeyValue::new("gender", Value::String("M".to_string())),
-            KeyValue::new("income", Value::String("High".to_string())),
+            OwnedKeyValue::new("age", Value::Integer(3)),
+            OwnedKeyValue::new("state", Value::String("CA".to_string())),
+            OwnedKeyValue::new("gender", Value::String("M".to_string())),
+            OwnedKeyValue::new("income", Value::String("High".to_string())),
         ];
 
         let match_list = inverted_index.match_lists_for(&assignment, k);
@@ -512,11 +630,11 @@ mod tests {
     ) {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C1.clone()));
+        inverted_index.insert(conj(c1()));
 
         let assignment = vec![
-            KeyValue::new("age", Value::Integer(3)),
-            KeyValue::new("state", Value::String("NY".to_string())),
+            OwnedKeyValue::new("age", Value::Integer(3)),
+            OwnedKeyValue::new("state", Value::String("NY".to_string())),
         ];
 
         let match_list = inverted_index.match_lists_for(&assignment, k);
@@ -544,17 +662,17 @@ mod tests {
         // |   | (state, CA) | (3, /∈) (4, ∈)         |
         // |   | (gender, M) | (3, ∈)  (4, ∈)         |
         // |---+-------------+------------------------+
-        inverted_index.insert(conj(C1.clone()));
-        inverted_index.insert(conj(C2.clone()));
-        inverted_index.insert(conj(C3.clone()));
-        inverted_index.insert(conj(C4.clone()));
-        inverted_index.insert(conj(C5.clone()));
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c1()));
+        inverted_index.insert(conj(c2()));
+        inverted_index.insert(conj(c3()));
+        inverted_index.insert(conj(c4()));
+        inverted_index.insert(conj(c5()));
+        inverted_index.insert(conj(c6()));
 
         let assignment = vec![
-            KeyValue::new("age", Value::Integer(3)),
-            KeyValue::new("state", Value::String("CA".to_string())),
-            KeyValue::new("gender", Value::String("M".to_string())),
+            OwnedKeyValue::new("age", Value::Integer(3)),
+            OwnedKeyValue::new("state", Value::String("CA".to_string())),
+            OwnedKeyValue::new("gender", Value::String("M".to_string())),
         ];
 
         let match_list = inverted_index.match_lists_for(&assignment, k);
@@ -562,28 +680,28 @@ mod tests {
         assert_eq!(match_list.size(), expected);
     }
 
-    #[test_case(C0.clone() ; "single term match")]
-    #[test_case(C4.clone() ; "double term match")]
-    #[test_case(C5.clone() ; "single two item term match")]
+    #[test_case(c0() ; "single term match")]
+    #[test_case(c4() ; "double term match")]
+    #[test_case(c5() ; "single two item term match")]
     fn conjunction_index_match_iter_matches_assignment(conjunction: Vec<Term>) {
         let mut inverted_index = ConjunctionIndex::new();
         inverted_index.insert(conj(conjunction));
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[
-                KeyValue::new("age", Value::Integer(3)),
-                KeyValue::new("state", Value::String("CA".to_string())),
-                KeyValue::new("gender", Value::String("M".to_string())),
+                OwnedKeyValue::new("age", Value::Integer(3)),
+                OwnedKeyValue::new("state", Value::String("CA".to_string())),
+                OwnedKeyValue::new("gender", Value::String("M".to_string())),
             ])
             .collect();
 
         assert_eq!(matches, vec![0]);
     }
 
-    #[test_case(C1.clone() ; "one of two terms match 1")]
-    #[test_case(C2.clone() ; "one of two terms match 2")]
-    #[test_case(C3.clone() ; "one of three terms not match")]
-    #[test_case(C6.clone() ; "one item one term not match")]
+    #[test_case(c1() ; "one of two terms match 1")]
+    #[test_case(c2() ; "one of two terms match 2")]
+    #[test_case(c3() ; "one of three terms not match")]
+    #[test_case(c6() ; "one item one term not match")]
     fn conjunction_index_match_iter_mismatches_assignment(
         conjunction: Vec<Term>,
     ) {
@@ -592,9 +710,9 @@ mod tests {
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[
-                KeyValue::new("age", Value::Integer(3)),
-                KeyValue::new("state", Value::String("CA".to_string())),
-                KeyValue::new("gender", Value::String("M".to_string())),
+                OwnedKeyValue::new("age", Value::Integer(3)),
+                OwnedKeyValue::new("state", Value::String("CA".to_string())),
+                OwnedKeyValue::new("gender", Value::String("M".to_string())),
             ])
             .collect();
         assert_eq!(matches.len(), 0);
@@ -604,19 +722,19 @@ mod tests {
     fn conjunction_index_match_iter_multi_term_assignment() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C0.clone()));
-        inverted_index.insert(conj(C1.clone()));
-        inverted_index.insert(conj(C2.clone()));
-        inverted_index.insert(conj(C3.clone()));
-        inverted_index.insert(conj(C4.clone()));
-        inverted_index.insert(conj(C5.clone()));
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c0()));
+        inverted_index.insert(conj(c1()));
+        inverted_index.insert(conj(c2()));
+        inverted_index.insert(conj(c3()));
+        inverted_index.insert(conj(c4()));
+        inverted_index.insert(conj(c5()));
+        inverted_index.insert(conj(c6()));
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[
-                KeyValue::new("age", Value::Integer(3)),
-                KeyValue::new("state", Value::String("CA".to_string())),
-                KeyValue::new("gender", Value::String("M".to_string())),
+                OwnedKeyValue::new("age", Value::Integer(3)),
+                OwnedKeyValue::new("state", Value::String("CA".to_string())),
+                OwnedKeyValue::new("gender", Value::String("M".to_string())),
             ])
             .collect();
 
@@ -640,8 +758,8 @@ mod tests {
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[
-                KeyValue::new("tag", Value::String("a".to_string())),
-                KeyValue::new("tag", Value::String("b".to_string())),
+                OwnedKeyValue::new("tag", Value::String("a".to_string())),
+                OwnedKeyValue::new("tag", Value::String("b".to_string())),
             ])
             .collect();
 
@@ -666,16 +784,18 @@ mod tests {
         ]));
 
         let tags = vec![
-            KeyValue::new("tag", Value::String("a".to_string())),
-            KeyValue::new("tag", Value::String("b".to_string())),
+            OwnedKeyValue::new("tag", Value::String("a".to_string())),
+            OwnedKeyValue::new("tag", Value::String("b".to_string())),
         ];
         let matches: Vec<ConjunctionId> =
             inverted_index.match_iter(&tags).collect();
         assert!(matches.is_empty(), "color is absent, got {:?}", matches);
 
         let mut with_color = tags.clone();
-        with_color
-            .push(KeyValue::new("color", Value::String("red".to_string())));
+        with_color.push(OwnedKeyValue::new(
+            "color",
+            Value::String("red".to_string()),
+        ));
         let matches: Vec<ConjunctionId> =
             inverted_index.match_iter(&with_color).collect();
         assert_eq!(matches, vec![0]);
@@ -694,8 +814,8 @@ mod tests {
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[
-                KeyValue::new("tag", Value::String("a".to_string())),
-                KeyValue::new("tag", Value::String("b".to_string())),
+                OwnedKeyValue::new("tag", Value::String("a".to_string())),
+                OwnedKeyValue::new("tag", Value::String("b".to_string())),
             ])
             .collect();
         assert!(matches.is_empty(), "tag = b is excluded, got {:?}", matches);
@@ -709,10 +829,10 @@ mod tests {
     fn conjunction_index_match_iter_all_negative_conjunction_matches() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c6()));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[KeyValue::new(
+            .match_iter(&[OwnedKeyValue::new(
                 "state",
                 Value::String("TX".to_string()),
             )])
@@ -727,10 +847,10 @@ mod tests {
     fn conjunction_index_match_iter_all_negative_conjunction_key_absent() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c6()));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[KeyValue::new("age", Value::Integer(3))])
+            .match_iter(&[OwnedKeyValue::new("age", Value::Integer(3))])
             .collect();
 
         assert_eq!(matches, vec![0]);
@@ -742,7 +862,7 @@ mod tests {
     fn conjunction_index_match_iter_all_negative_conjunction_excluded() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C6.clone()));
+        inverted_index.insert(conj(c6()));
         inverted_index
             .insert(conj(vec![Term::not_in("age", vec![Value::Integer(3)])]));
         inverted_index
@@ -750,14 +870,14 @@ mod tests {
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[
-                KeyValue::new("state", Value::String("CA".to_string())),
-                KeyValue::new("age", Value::Integer(4)),
+                OwnedKeyValue::new("state", Value::String("CA".to_string())),
+                OwnedKeyValue::new("age", Value::Integer(4)),
             ])
             .collect();
         assert_eq!(matches, vec![1]);
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[KeyValue::new("age", Value::Integer(3))])
+            .match_iter(&[OwnedKeyValue::new("age", Value::Integer(3))])
             .collect();
         assert_eq!(matches, vec![0, 2]);
     }
@@ -773,7 +893,7 @@ mod tests {
         )]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[KeyValue::new("age", Value::Integer(3))])
+            .match_iter(&[OwnedKeyValue::new("age", Value::Integer(3))])
             .collect();
 
         assert_eq!(matches, vec![0]);
@@ -792,16 +912,17 @@ mod tests {
         ]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[KeyValue::new("b", Value::Integer(2))])
+            .match_iter(&[OwnedKeyValue::new("b", Value::Integer(2))])
             .collect();
 
         assert_eq!(matches, vec![0]);
     }
 
-    /// `tag ∈ {a, b} ∧ tag ∈ {b, c}` survives simplification, but `(tag, b)`
-    /// still gets one entry, not one per term.
+    /// `tag ∈ {a, b} ∧ tag ∈ {b, c}` survives simplification. Its first
+    /// term posts at ordinal 0 and its second at ordinal 1, so `b` gets one
+    /// entry at each.
     #[test]
-    fn conjunction_index_posts_a_value_shared_by_two_terms_once() {
+    fn conjunction_index_posts_each_positive_term_on_a_key_under_its_own() {
         let mut inverted_index = ConjunctionIndex::new();
         let s = |v: &str| Value::String(v.to_string());
 
@@ -810,22 +931,23 @@ mod tests {
             Term::is_in("tag", vec![s("b"), s("c")]),
         ]));
 
-        let lists = |v| &inverted_index.index[&KeyValue::new("tag", s(v))][2];
-        assert_eq!(lists("a").len(), 1);
-        assert_eq!(lists("b").len(), 1);
-        assert_eq!(lists("c").len(), 1);
+        let size_2 = |ordinal, v| {
+            let postings =
+                &inverted_index.index[&OwnedKeyValue::new("tag", s(v))];
+            postings
+                .by_ordinal()
+                .find(|&(o, _)| o == ordinal)
+                .map_or(0, |(_, by_size)| by_size[2].len())
+        };
+        assert_eq!([size_2(0, "a"), size_2(0, "b")], [1, 1]);
+        assert_eq!(size_2(0, "c"), 0);
+        assert_eq!([size_2(1, "b"), size_2(1, "c")], [1, 1]);
+        assert_eq!(size_2(1, "a"), 0);
     }
 
-    // ---- Known defects ----------------------------------------------------
-    //
-    // The tests below assert the *correct* behaviour and currently FAIL, so
-    // they are `#[ignore]`d; run them with `cargo test -- --ignored`. Each is
-    // paired with a `TODO(#N)` comment at the site that needs fixing.
-
-    /// TODO(#20): `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by `{tag=a, tag=b}`,
-    /// but its size is 2 and attribute `tag` makes only one match line.
+    /// `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by `{tag=a, tag=b}`: each term
+    /// gets its own match line (#20).
     #[test]
-    #[ignore = "#20"]
     fn conjunction_index_match_iter_incomparable_positive_terms_on_one_key() {
         let mut inverted_index = ConjunctionIndex::new();
 
@@ -836,23 +958,116 @@ mod tests {
 
         let matches: Vec<ConjunctionId> = inverted_index
             .match_iter(&[
-                KeyValue::new("tag", Value::String("a".to_string())),
-                KeyValue::new("tag", Value::String("b".to_string())),
+                OwnedKeyValue::new("tag", Value::String("a".to_string())),
+                OwnedKeyValue::new("tag", Value::String("b".to_string())),
             ])
             .collect();
 
         assert_eq!(matches, vec![0]);
     }
 
+    fn strings(key: &str, values: &[&str]) -> Term {
+        Term::is_in(key, values.iter().map(|&v| Value::from(v)).collect())
+    }
+
+    fn matches(
+        index: &ConjunctionIndex<String>,
+        tags: &[&str],
+    ) -> Vec<ConjunctionId> {
+        let assignment: Vec<_> = tags
+            .iter()
+            .map(|&v| OwnedKeyValue::new("tag", Value::from(v)))
+            .collect();
+        index.match_iter(&assignment).collect()
+    }
+
+    /// Each `∈` term on `tag` needs a value of its own, or one value that
+    /// meets both, as `b` does for `{a, b}` and `{b, c}`.
+    #[test]
+    fn conjunction_index_repeated_positive_terms_each_need_a_value() {
+        let mut index = ConjunctionIndex::new();
+        index
+            .insert(conj(vec![strings("tag", &["a"]), strings("tag", &["b"])]));
+        index.insert(conj(vec![
+            strings("tag", &["a", "b"]),
+            strings("tag", &["b", "c"]),
+        ]));
+        index.insert(conj(vec![
+            strings("tag", &["a"]),
+            strings("tag", &["b"]),
+            strings("tag", &["c"]),
+        ]));
+
+        assert_eq!(matches(&index, &["a"]), Vec::<ConjunctionId>::new());
+        assert_eq!(matches(&index, &["b"]), vec![1]);
+        assert_eq!(matches(&index, &["a", "c"]), vec![1]);
+        assert_eq!(matches(&index, &["a", "b"]), vec![0, 1]);
+        assert_eq!(matches(&index, &["a", "b", "c"]), vec![0, 1, 2]);
+    }
+
+    /// A `∉` term on the key still disqualifies, with the `∈` terms on
+    /// their own lines.
+    #[test]
+    fn conjunction_index_repeated_positive_terms_with_an_exclusion() {
+        let mut index = ConjunctionIndex::new();
+        index.insert(conj(vec![
+            strings("tag", &["a"]),
+            strings("tag", &["b"]),
+            Term::not_in("tag", vec![Value::from("x")]),
+        ]));
+
+        assert_eq!(matches(&index, &["a", "b"]), vec![0]);
+        assert_eq!(
+            matches(&index, &["a", "b", "x"]),
+            Vec::<ConjunctionId>::new()
+        );
+    }
+
     /// `match_iter` borrows the index immutably, so several queries can be in
     /// flight at once.
+    /// The index takes any [`Key`], not just field names: here, integer
+    /// ids, with a repeated key and an exclusion.
+    #[test]
+    fn conjunction_index_keyed_by_integers() {
+        let term = |key: u32, negated, values: &[i64]| Term {
+            key,
+            negated,
+            values: values.iter().map(|&v| Value::Integer(v)).collect(),
+        };
+        let mut index = ConjunctionIndex::<u32>::new();
+        let both = index.insert(
+            Conjunction::simplify(&[
+                term(7, false, &[1]),
+                term(7, false, &[2]),
+            ])
+            .unwrap(),
+        );
+        let not_3 = index.insert(
+            Conjunction::simplify(&[term(7, false, &[1]), term(9, true, &[3])])
+                .unwrap(),
+        );
+        let matches = |pairs: &[(u32, i64)]| {
+            let assignment: Vec<_> = pairs
+                .iter()
+                .map(|&(k, v)| OwnedKeyValue::from_parts(k, Value::Integer(v)))
+                .collect();
+            let mut ids: Vec<_> = index.match_iter(&assignment).collect();
+            ids.sort_unstable();
+            ids
+        };
+
+        assert_eq!(matches(&[(7, 1), (7, 2)]), [both, not_3]);
+        assert_eq!(matches(&[(7, 1)]), [not_3]);
+        assert_eq!(matches(&[(7, 1), (7, 2), (9, 3)]), [both]);
+    }
+
     #[test]
     fn conjunction_index_match_iter_takes_shared_borrow() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C0.clone()));
+        inverted_index.insert(conj(c0()));
 
-        let assignment = vec![KeyValue::new("age", Value::Integer(3))];
+        let assignment = vec![OwnedKeyValue::new("age", Value::Integer(3))];
         let first = inverted_index.match_iter(&assignment);
         let second = inverted_index.match_iter(&assignment);
 
@@ -864,12 +1079,92 @@ mod tests {
     fn conjunction_index_query_does_not_mutate_the_index() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(C1.clone()));
+        inverted_index.insert(conj(c1()));
         let before = inverted_index.posting_list_count();
 
-        let assignment = vec![KeyValue::new("age", Value::Integer(3))];
+        let assignment = vec![OwnedKeyValue::new("age", Value::Integer(3))];
         let _ = inverted_index.match_lists_for(&assignment, 0);
 
         assert_eq!(inverted_index.posting_list_count(), before);
+    }
+
+    mod brute_force {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        const KEYS: [&str; 2] = ["a", "b"];
+
+        /// A term on one of two keys with values from `1..=3`, often
+        /// repeating a key so conjunctions get several terms on one.
+        fn arb_term() -> impl Strategy<Value = Term> {
+            (
+                0..KEYS.len(),
+                any::<bool>(),
+                prop::collection::vec(1i64..=3, 0..=2),
+            )
+                .prop_map(|(k, negated, values)| {
+                    let values =
+                        values.into_iter().map(Value::Integer).collect();
+                    Term::new(KEYS[k], negated, values)
+                })
+        }
+
+        /// Each key with zero to three values.
+        fn arb_assignment() -> impl Strategy<Value = Vec<OwnedKeyValue>> {
+            prop::collection::vec(prop::collection::vec(1i64..=3, 0..=3), 2)
+                .prop_map(|per_key| {
+                    KEYS.iter()
+                        .zip(per_key)
+                        .flat_map(|(key, values)| {
+                            values.into_iter().map(move |v| {
+                                OwnedKeyValue::new(key, Value::Integer(v))
+                            })
+                        })
+                        .collect()
+                })
+        }
+
+        /// `∈`: some assigned value of the key is in the set. `∉`: none is.
+        fn holds(
+            conjunction: &Conjunction,
+            assignment: &[OwnedKeyValue],
+        ) -> bool {
+            conjunction.terms().iter().all(|t| {
+                let hit = assignment.iter().any(|kv| {
+                    *kv.key() == t.key && t.values.contains(kv.value())
+                });
+                hit != t.negated
+            })
+        }
+
+        proptest! {
+            /// The index returns exactly the conjunctions an assignment
+            /// satisfies, repeated keys included (#20).
+            #[test]
+            fn match_iter_agrees_with_evaluation(
+                conjunctions in prop::collection::vec(
+                    prop::collection::vec(arb_term(), 1..=4), 1..=8),
+                assignment in arb_assignment(),
+            ) {
+                let conjunctions: Vec<Conjunction> = conjunctions
+                    .iter()
+                    .filter_map(Conjunction::simplify)
+                    .collect();
+                let mut index = ConjunctionIndex::new();
+                for c in &conjunctions {
+                    index.insert(c.clone());
+                }
+                let expected: Vec<ConjunctionId> = conjunctions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| holds(c, &assignment))
+                    .map(|(id, _)| id)
+                    .collect();
+                let mut found: Vec<_> = index.match_iter(&assignment).collect();
+                found.sort_unstable();
+                prop_assert_eq!(found, expected);
+            }
+        }
     }
 }

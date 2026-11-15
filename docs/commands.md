@@ -3,8 +3,7 @@
 This is the reference for the command language defined in
 [`src/core/commands/grammar.lalrpop`](../src/core/commands/grammar.lalrpop).
 The grammar is compiled by [LALRPOP](https://github.com/lalrpop/lalrpop) into
-`grammar::CommandParser` (plus `grammar::ExprSourceParser`, used mainly in
-tests).
+`grammar::CommandParser`.
 
 ```rust,ignore
 let command = grammar::CommandParser::new()
@@ -235,7 +234,7 @@ The parts map as follows:
 |---------------|-------------------------------------------------------------------|
 | `expr_source` | its exact source text, from the first token to the last           |
 | `document`    | `Document`, fields in the order written                           |
-| `assignment`  | `Vec<KeyValue>`, fields in the order written                      |
+| `assignment`  | `Vec<BorrowedKeyValue>`, fields in the order written              |
 | `int`         | `Value::Integer`                                                  |
 | `str`         | `Value::String`, without the quotes                               |
 

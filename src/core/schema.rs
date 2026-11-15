@@ -63,21 +63,52 @@ pub struct DifferingTypes {
     pub other: Type,
 }
 
-/// The type of each attribute a space has accepted.
+/// A field's number in its space's [`Schema`], which an engine indexes in
+/// place of its name: smaller to store, and quicker to hash and compare.
+/// Numbered from 0 in the order the schema added them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FieldId(u32);
+
+impl FieldId {
+    /// Field `n`, for code that indexes ids without a schema, such as tests
+    /// and benchmarks. A space's ids come from its [`Schema`].
+    pub const fn new(n: u32) -> Self {
+        FieldId(n)
+    }
+
+    /// For a name the schema doesn't have because nothing typed it: one
+    /// compared only with `{}`. Normalization drops such terms (`k ∈ {}`
+    /// can't hold, `k ∉ {}` always does), so this never reaches an index.
+    pub const UNTYPED: FieldId = FieldId(u32::MAX);
+}
+
+/// The type and id of each attribute a space has accepted.
 #[derive(Debug, Default)]
 pub struct Schema {
-    types: BTreeMap<String, Type>,
+    fields: BTreeMap<String, Field>,
+}
+
+/// What a [`Schema`] holds for one attribute.
+#[derive(Debug, Clone, Copy)]
+struct Field {
+    id: FieldId,
+    ty: Type,
 }
 
 impl Schema {
     /// Each attribute and its type, by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, Type)> {
-        self.types.iter().map(|(name, &ty)| (name.as_str(), ty))
+        self.fields.iter().map(|(name, f)| (name.as_str(), f.ty))
     }
 
     /// The type of `name`, if the schema has it.
     pub fn get(&self, name: &str) -> Option<Type> {
-        self.types.get(name).copied()
+        self.fields.get(name).map(|f| f.ty)
+    }
+
+    /// The id of `name`, if the schema has it.
+    pub fn id(&self, name: &str) -> Option<FieldId> {
+        self.fields.get(name).map(|f| f.id)
     }
 
     /// Those of `attributes` the schema doesn't have yet, to
@@ -105,8 +136,13 @@ impl Schema {
             self.knows(name, ty)?;
         }
         for &(name, ty) in new {
-            if !self.types.contains_key(name) {
-                self.types.insert(name.to_string(), ty);
+            if !self.fields.contains_key(name) {
+                let id = u32::try_from(self.fields.len())
+                    .ok()
+                    .filter(|&n| n != FieldId::UNTYPED.0)
+                    .expect("fewer than u32::MAX fields");
+                let id = FieldId(id);
+                self.fields.insert(name.to_string(), Field { id, ty });
             }
         }
         Ok(())
@@ -196,6 +232,18 @@ mod tests {
         assert_eq!(new, [("state", Type::String)]);
         schema.add(&new).unwrap();
         assert_eq!(schema.get("state"), Some(Type::String));
+    }
+
+    #[test]
+    fn fields_are_numbered_in_the_order_added() {
+        let mut schema = Schema::default();
+        schema.add(&[("state", Type::String)]).unwrap();
+        schema
+            .add(&[("age", Type::Integer), ("state", Type::String)])
+            .unwrap();
+        assert_eq!(schema.id("state"), Some(FieldId(0)));
+        assert_eq!(schema.id("age"), Some(FieldId(1)));
+        assert_eq!(schema.id("city"), None);
     }
 
     #[test]
