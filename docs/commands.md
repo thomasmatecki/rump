@@ -235,7 +235,7 @@ The parts map as follows:
 |---------------|-------------------------------------------------------------------|
 | `expr_source` | its exact source text, from the first token to the last           |
 | `document`    | `Document`, fields in the order written                           |
-| `assignment`  | `Vec<KeyValue>`, fields in the order written                      |
+| `assignment`  | `Vec<BorrowedKeyValue>`, fields in the order written              |
 | `int`         | `Value::Integer`                                                  |
 | `str`         | `Value::String`, without the quotes                               |
 

@@ -23,7 +23,7 @@ use criterion::{
     BatchSize, BenchmarkId, Criterion, Throughput, criterion_group,
     criterion_main,
 };
-use rump::core::assignment::KeyValue;
+use rump::core::assignment::OwnedKeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::term::{Conjunction, Term};
@@ -109,7 +109,7 @@ fn conjunctions(n: usize) -> Vec<Conjunction> {
 }
 
 /// 8 keys each, two of them with 2–3 values.
-fn assignments() -> Vec<Vec<KeyValue>> {
+fn assignments() -> Vec<Vec<OwnedKeyValue>> {
     let mut rng = Rng(0x5eed_0002);
     (0..ASSIGNMENTS)
         .map(|_| {
@@ -120,7 +120,7 @@ fn assignments() -> Vec<Vec<KeyValue>> {
                     let n = if i < 2 { 2 + rng.below(2) } else { 1 };
                     rng.values(n)
                         .into_iter()
-                        .map(|v| KeyValue::new(key, v))
+                        .map(|v| OwnedKeyValue::new(key, v))
                         .collect::<Vec<_>>()
                 })
                 .collect()
@@ -129,11 +129,11 @@ fn assignments() -> Vec<Vec<KeyValue>> {
 }
 
 /// Every key at its most common values, so every line is a long list.
-fn hot_assignment() -> Vec<KeyValue> {
+fn hot_assignment() -> Vec<OwnedKeyValue> {
     (0..8)
         .flat_map(|k| {
             let key = format!("k{k}");
-            [0, 1].map(|v| KeyValue::new(&key, Value::Integer(v)))
+            [0, 1].map(|v| OwnedKeyValue::new(&key, Value::Integer(v)))
         })
         .collect()
 }
@@ -141,10 +141,10 @@ fn hot_assignment() -> Vec<KeyValue> {
 /// One key at its most common value, one at its rarest. In bucket 2 the
 /// long list keeps skipping ahead to the short one, which is where seeking
 /// beats stepping.
-fn skewed_assignment() -> Vec<KeyValue> {
+fn skewed_assignment() -> Vec<OwnedKeyValue> {
     vec![
-        KeyValue::new("k0", Value::Integer(0)),
-        KeyValue::new("k1", Value::Integer(VALUES as i64 - 1)),
+        OwnedKeyValue::new("k0", Value::Integer(0)),
+        OwnedKeyValue::new("k1", Value::Integer(VALUES as i64 - 1)),
     ]
 }
 
@@ -242,7 +242,7 @@ fn insert_text(i: usize, c: &Conjunction) -> String {
 }
 
 /// `MATCH {k3=1 k3=5 k7=2}`.
-fn match_text(a: &[KeyValue]) -> String {
+fn match_text(a: &[OwnedKeyValue]) -> String {
     let fields: Vec<String> = a
         .iter()
         .map(|kv| format!("{}={}", kv.key(), kv.value()))

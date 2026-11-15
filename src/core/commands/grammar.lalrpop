@@ -4,7 +4,7 @@ use std::vec::Vec;
 use lalrpop_util::ParseError;
 
 use crate::core::lexer::Tok;
-use crate::core::assignment::{AssignmentBuf, KeyValueRef};
+use crate::core::assignment::{AssignmentBuf, BorrowedKeyValue};
 use crate::core::value::{Value, ValueRef};
 use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
@@ -107,8 +107,8 @@ Assignment: AssignmentBuf<'input> = "{" <Fields<FieldValue>> "}";
 /// `{city='NYC' age=25}`.
 Fields<F>: Vec<F> = (<F> ","?)*;
 
-FieldValue: KeyValueRef<'input> = <key:Field> "=" <value:Value> =>
-    KeyValueRef { key, value };
+FieldValue: BorrowedKeyValue<'input> = <key:Field> "=" <value:Value> =>
+    BorrowedKeyValue { key, value };
 
 OwnedField: (String, Value) = <key:Field> "=" <value:Value> =>
     (key.to_string(), value.to_owned());

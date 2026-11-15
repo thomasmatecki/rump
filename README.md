@@ -43,7 +43,3 @@ targeting> DESCRIBE;
     }
 }
 ```
-
-```python
-Targeting.value(id=3).insert(city="NYC", age__gte=3)
-```

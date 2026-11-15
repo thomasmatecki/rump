@@ -3,7 +3,7 @@
 
 use lalrpop_util::ParseError;
 
-use crate::core::assignment::KeyValueRef;
+use crate::core::assignment::BorrowedKeyValue;
 use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
@@ -11,8 +11,8 @@ use crate::core::document::{Document, DuplicateField};
 use crate::core::expr::grammar::ExprParser;
 use crate::core::value::{Value, ValueRef};
 
-fn kv<'a>(key: &'a str, value: impl Into<ValueRef<'a>>) -> KeyValueRef<'a> {
-    KeyValueRef {
+fn kv<'a>(key: &'a str, value: impl Into<ValueRef<'a>>) -> BorrowedKeyValue<'a> {
+    BorrowedKeyValue {
         key,
         value: value.into(),
     }
