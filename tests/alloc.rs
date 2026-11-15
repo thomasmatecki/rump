@@ -4,7 +4,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use rump::core::assignment::OwnedKeyValue;
+use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::expr::grammar::ExprParser;
 use rump::core::index::ConjunctionIndex;
@@ -92,10 +92,8 @@ fn index_with_buckets(sizes: usize) -> ConjunctionIndex<FieldId> {
 }
 
 /// `k0 … k5` at value 1, so every bucket up to 6 is scanned.
-fn assignment() -> Vec<OwnedKeyValue<FieldId>> {
-    (0..6)
-        .map(|i| OwnedKeyValue::from_parts(key(i), Value::Integer(1)))
-        .collect()
+fn assignment() -> Vec<KeyValue<'static, FieldId>> {
+    (0..6).map(|i| KeyValue::new(key(i), 1)).collect()
 }
 
 /// Buffers are reused across buckets, so scanning more of them costs no
@@ -150,11 +148,9 @@ fn two_valued_index(
 }
 
 /// `k0 … k5` at values 1 and 2, so every key gets a merged line.
-fn two_valued_assignment() -> Vec<OwnedKeyValue<FieldId>> {
+fn two_valued_assignment() -> Vec<KeyValue<'static, FieldId>> {
     (0..6)
-        .flat_map(|i| {
-            [1, 2].map(|v| OwnedKeyValue::from_parts(key(i), Value::Integer(v)))
-        })
+        .flat_map(|i| [1, 2].map(|v| KeyValue::new(key(i), v)))
         .collect()
 }
 

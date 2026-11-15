@@ -8,10 +8,10 @@ mod dnf;
 
 use std::fmt;
 
+use crate::core::assignment::KeyValue;
 use crate::core::document::{Document, write_documents};
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::schema::{FieldId, Schema};
-use crate::core::value::ValueRef;
 
 pub use dnf::DnfEngine;
 
@@ -50,7 +50,7 @@ pub trait Engine {
 /// A `MATCH`'s attributes, by field id, values borrowed from the command.
 /// A space leaves out the attributes its schema doesn't have: no stored
 /// expression tests them.
-pub type FieldAssignment<'a> = [(FieldId, ValueRef<'a>)];
+pub type FieldAssignment<'a> = [KeyValue<'a, FieldId>];
 
 /// Why the engine can't index an `INSERT`'s expression: for [`DnfEngine`],
 /// it expands to too many conjunctions. Parse errors come from the command

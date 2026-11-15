@@ -3,11 +3,10 @@
 
 use std::sync::RwLock;
 
-use crate::core::assignment::BorrowedKeyValue;
+use crate::core::assignment::KeyValue;
 use crate::core::commands::ast::Command;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::schema::{FieldId, Schema, TypeMismatch};
-use crate::core::value::ValueRef;
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
 use super::{read, write};
@@ -112,12 +111,12 @@ impl<E: Engine> Space<E> {
     /// the names the schema doesn't have: no stored expression tests them.
     fn resolve<'a>(
         &self,
-        assignment: &[BorrowedKeyValue<'a>],
-    ) -> Vec<(FieldId, ValueRef<'a>)> {
+        assignment: &[KeyValue<'a, &str>],
+    ) -> Vec<KeyValue<'a, FieldId>> {
         let schema = read(&self.schema);
         assignment
             .iter()
-            .filter_map(|kv| Some((schema.id(kv.key)?, kv.value)))
+            .filter_map(|kv| Some(KeyValue::new(schema.id(kv.key)?, kv.value)))
             .collect()
     }
 }

@@ -2,7 +2,7 @@
 //! command text; an `INSERT` owns its expression and document, which the
 //! server stores.
 
-use crate::core::assignment::BorrowedKeyValue;
+use crate::core::assignment::KeyValue;
 use crate::core::document::Document;
 use crate::core::expr::ast::BooleanExpr;
 
@@ -16,7 +16,7 @@ pub enum Command<'a> {
     /// `MATCH <assignment>`: every document whose expression `assignment`
     /// satisfies. An attribute may repeat, giving it several values.
     Match {
-        assignment: Vec<BorrowedKeyValue<'a>>,
+        assignment: Vec<KeyValue<'a, &'a str>>,
     },
     /// `DESCRIBE [<space>]`: the schema of `space`, or of the session's
     /// space when it's `None`.

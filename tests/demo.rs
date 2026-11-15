@@ -1,6 +1,7 @@
 //! End to end through the core: parse an expression, normalize it to DNF,
 //! index it, and match assignments parsed from `MATCH` commands.
 
+use rump::core::assignment::KeyValue;
 use rump::core::commands::{self, ast::Command};
 use rump::core::expr::{self, normalize::DisjunctiveNormalForm};
 use rump::core::index::ConjunctionIndex;
@@ -51,6 +52,12 @@ fn expression_matches_expected_assignments() {
         else {
             unreachable!("only MATCH commands here");
         };
+        // The index is keyed by `String` here; a server's is keyed by
+        // `FieldId`, which a space looks up for each name.
+        let assignment: Vec<_> = assignment
+            .iter()
+            .map(|kv| KeyValue::new(kv.key.to_string(), kv.value))
+            .collect();
         let hits: Vec<_> = index.match_iter(&assignment).collect();
         let matched = !hits.is_empty();
         println!(

@@ -3,7 +3,7 @@
 
 use lalrpop_util::ParseError;
 
-use crate::core::assignment::BorrowedKeyValue;
+use crate::core::assignment::KeyValue;
 use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
@@ -14,11 +14,8 @@ use crate::core::value::{Value, ValueRef};
 fn kv<'a>(
     key: &'a str,
     value: impl Into<ValueRef<'a>>,
-) -> BorrowedKeyValue<'a> {
-    BorrowedKeyValue {
-        key,
-        value: value.into(),
-    }
+) -> KeyValue<'a, &'a str> {
+    KeyValue::new(key, value)
 }
 
 #[test]

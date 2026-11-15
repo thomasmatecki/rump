@@ -25,7 +25,7 @@ mod workload;
 use std::hint::black_box;
 
 use gungraun::{library_benchmark, library_benchmark_group, main};
-use rump::core::assignment::OwnedKeyValue;
+use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::core::schema::FieldId;
@@ -38,8 +38,8 @@ use workload::{
 };
 
 type Index = ConjunctionIndex<FieldId>;
-type Assignment = [OwnedKeyValue<FieldId>];
-type Assignments = [Vec<OwnedKeyValue<FieldId>>];
+type Assignment = [KeyValue<'static, FieldId>];
+type Assignments = [Vec<KeyValue<'static, FieldId>>];
 
 /// Each benchmark runs in a process of its own, so what setup builds is
 /// leaked rather than dropped: a drop inside the benchmark function would
