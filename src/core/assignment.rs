@@ -4,10 +4,6 @@
 //! and `BorrowedFd`, and [`AsKeyValue`] views either as borrowed. Keys are
 //! field names unless a type parameter says otherwise.
 
-use std::borrow::Borrow;
-
-use hashbrown::Equivalent;
-
 use crate::core::value::{Value, ValueRef};
 
 /// Views a key-value pair, owned or borrowed, as a [`BorrowedKeyValue`].
@@ -20,13 +16,8 @@ pub trait AsKeyValue {
     fn as_key_value(&self) -> BorrowedKeyValue<'_, Self::Key>;
 }
 
-/// An owned attribute; the key of a posting list. A parsed `MATCH` holds
-/// [`BorrowedKeyValue`]s instead.
-///
-/// Hashes as its [`BorrowedKeyValue`]: the key hashes as whatever it
-/// borrows as (`Borrow`'s contract), and a [`Value`] hashes as its
-/// [`ValueRef`]. That is what lets a map keyed by `OwnedKeyValue` be
-/// searched with a borrowed pair; see the [`Equivalent`] impl below.
+/// An owned attribute. A parsed `MATCH` holds [`BorrowedKeyValue`]s
+/// instead.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OwnedKeyValue<K = String> {
     key: K,
@@ -89,18 +80,6 @@ impl<Q: ?Sized> AsKeyValue for BorrowedKeyValue<'_, Q> {
     }
 }
 
-/// Lets a `hashbrown` map keyed by `OwnedKeyValue<K>` be searched with a
-/// borrowed pair whose key is any `Q` that `K` borrows as (`String` as
-/// `str`), so a lookup allocates nothing. Equal pairs must hash alike,
-/// which [`OwnedKeyValue`]'s `Hash` arranges.
-impl<K: Borrow<Q>, Q: ?Sized + Eq> Equivalent<OwnedKeyValue<K>>
-    for BorrowedKeyValue<'_, Q>
-{
-    fn equivalent(&self, owned: &OwnedKeyValue<K>) -> bool {
-        self.key == owned.key.borrow() && self.value == owned.value.as_ref()
-    }
-}
-
 /// A key held by value with a borrowed value, as a space builds when it
 /// replaces a parsed `MATCH`'s field names with ids, which have nothing to
 /// borrow from.
@@ -112,33 +91,5 @@ impl<K> AsKeyValue for (K, ValueRef<'_>) {
             key: &self.0,
             value: self.1,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::hash::BuildHasher;
-
-    use super::*;
-
-    /// A map lookup through `Equivalent` only works if both forms hash and
-    /// compare alike.
-    #[test]
-    fn borrowed_key_value_hashes_and_compares_like_owned() {
-        let hasher = foldhash::fast::FixedState::default();
-        let value = Value::String("NY".to_string());
-        let owned = OwnedKeyValue::new("state", value.clone());
-        let borrowed = BorrowedKeyValue {
-            key: "state",
-            value: value.as_ref(),
-        };
-
-        assert_eq!(hasher.hash_one(&owned), hasher.hash_one(borrowed));
-        assert!(borrowed.equivalent(&owned));
-        let other = BorrowedKeyValue {
-            key: "state",
-            value: ValueRef::Integer(1),
-        };
-        assert!(!other.equivalent(&owned));
     }
 }

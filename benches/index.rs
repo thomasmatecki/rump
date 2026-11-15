@@ -123,6 +123,31 @@ fn conjunctions<K: Key>(
         .collect()
 }
 
+/// `conjunctions`, keyed by field, but one in four also has a second `∈`
+/// term on its first positive key, so the index holds repeated keys (#20).
+/// A second term implied by the first is simplified away, so somewhat
+/// fewer than a quarter repeat.
+fn repeated_conjunctions(n: usize) -> Vec<Conjunction<FieldId>> {
+    let mut rng = Rng(0x5eed_0003);
+    conjunctions(n, field)
+        .into_iter()
+        .map(|c| {
+            let first = c.terms().iter().find(|t| !t.negated).cloned();
+            let Some(first) = first.filter(|_| rng.chance(25)) else {
+                return c;
+            };
+            let mut terms = c.terms().to_vec();
+            let n = 1 + rng.below(3);
+            terms.push(Term {
+                key: first.key,
+                negated: false,
+                values: rng.values(n),
+            });
+            Conjunction::simplify(&terms).unwrap_or(c)
+        })
+        .collect()
+}
+
 /// 8 keys each, two of them with 2–3 values. Each key number becomes `key`
 /// of it.
 fn assignments<K: Clone>(
@@ -211,6 +236,21 @@ fn match_iter(c: &mut Criterion) {
             BenchmarkId::new("skewed", n),
             &index,
             |b, index| b.iter(|| index.match_iter(black_box(&skewed)).count()),
+        );
+
+        let repeated = index_of(&repeated_conjunctions(n));
+        group.throughput(Throughput::Elements(ASSIGNMENTS as u64));
+        group.bench_with_input(
+            BenchmarkId::new("repeated", n),
+            &repeated,
+            |b, index| {
+                b.iter(|| {
+                    assignments
+                        .iter()
+                        .map(|a| index.match_iter(black_box(a)).count())
+                        .sum::<usize>()
+                })
+            },
         );
     }
     group.finish();
