@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
 
-use crate::core::schema::{Type, TypeError};
+use crate::core::schema::{Type, TypeMismatch};
 use crate::core::term::Term;
 
 /// An expression as parsed. The tree is private to
@@ -165,10 +165,10 @@ impl BooleanExpr {
     /// type and isn't included. Fails on the first value whose type differs
     /// from an earlier value's for the same attribute, in one term or across
     /// terms.
-    pub fn attributes(&self) -> Result<BTreeMap<&str, Type>, TypeError> {
+    pub fn attributes(&self) -> Result<BTreeMap<&str, Type>, TypeMismatch> {
         let mut attributes = BTreeMap::new();
         for term in self.terms() {
-            let mismatch = |expected, actual| TypeError::Mismatch {
+            let mismatch = |expected, actual| TypeMismatch {
                 attribute: term.key.clone(),
                 expected,
                 actual,
@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn an_attribute_of_two_types_is_an_error() {
         let mismatch = |expected, actual| {
-            Err(TypeError::Mismatch {
+            Err(TypeMismatch {
                 attribute: "a".to_string(),
                 expected,
                 actual,

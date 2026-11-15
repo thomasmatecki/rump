@@ -8,12 +8,11 @@ pub mod posting;
 use std::borrow::Borrow;
 use std::hash::Hash;
 
-use foldhash::HashMap;
+use hashbrown::Equivalent;
 
-use crate::core::assignment::{
-    AsKeyValue, BorrowedKeyValue, OwnedKeyValue, Probe,
-};
+use crate::core::assignment::{AsKeyValue, BorrowedKeyValue};
 use crate::core::term::Conjunction;
+use crate::core::value::{Value, ValueRef};
 use match_list::{CursorPool, MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
 
@@ -67,12 +66,19 @@ impl<T: Hash + Eq + Ord + Clone> Key for T {}
 ///   `∈` terms on its key, and a query makes one line per (key, ordinal);
 ///   see the `index` field.
 pub struct ConjunctionIndex<K> {
-    /// Each key-value's posting lists, by the ordinal of the term on its
-    /// key, then by conjunction size; see [`Postings`]. A query looks each
-    /// of its key-values up once, then reaches every ordinal and size bucket
-    /// by indexing. A [`MatchList`] borrows these lists, so queries copy
-    /// nothing.
-    index: HashMap<OwnedKeyValue<K>, Postings>,
+    /// Each posting key's lists, by conjunction size. A query looks each of
+    /// its key-values up at every ordinal to `max_ordinal`, by a borrowed
+    /// [`PostingRef`], then reaches each size bucket by indexing. A
+    /// [`MatchList`] borrows these lists, so queries copy nothing.
+    index: hashbrown::HashMap<
+        PostingKey<K>,
+        Vec<PostingList>,
+        foldhash::fast::RandomState,
+    >,
+    /// The largest ordinal posted: 0 unless a conjunction repeats a key.
+    /// A query looks each key-value up once per ordinal to this, so a
+    /// conjunction with many `∈` terms on one key slows every query.
+    max_ordinal: u32,
     /// The largest size posted, so queries know which buckets exist.
     max_size: usize,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
@@ -85,50 +91,11 @@ pub struct ConjunctionIndex<K> {
     inserted: usize,
 }
 
-/// A key-value's posting lists, each indexed by conjunction size: one set
-/// for each `∈` term on the key, by the term's ordinal among them.
-///
-/// `tag ∈ {a, b} ∧ tag ∈ {b, c}` posts its first term in `first` of
-/// `(tag, a)` and `(tag, b)`, and its second in `later[0]` of `(tag, b)` and
-/// `(tag, c)`. A query matching `tag=b` gets a line from each, as the
-/// conjunction's size, 2, requires.
-#[derive(Default)]
-struct Postings {
-    /// The first `∈` term on the key, and every `∉` term.
-    first: Vec<PostingList>,
-    /// `later[i]` holds the `∈` terms that are `i + 1`th on their key.
-    /// Empty, and not allocated, unless a conjunction repeats the key.
-    later: Vec<Vec<PostingList>>,
-}
-
-impl Postings {
-    /// The lists for terms that are `ordinal`th on their key, from 0,
-    /// grown on demand.
-    fn by_size_mut(&mut self, ordinal: usize) -> &mut Vec<PostingList> {
-        if ordinal == 0 {
-            return &mut self.first;
-        }
-        if self.later.len() < ordinal {
-            self.later.resize_with(ordinal, Vec::new);
-        }
-        &mut self.later[ordinal - 1]
-    }
-
-    /// Each ordinal's lists, with the ordinal, skipping ordinals with none.
-    /// Tests read the layout through it; queries push lists directly.
-    #[cfg(test)]
-    fn by_ordinal(&self) -> impl Iterator<Item = (usize, &[PostingList])> {
-        std::iter::once(self.first.as_slice())
-            .chain(self.later.iter().map(Vec::as_slice))
-            .enumerate()
-            .filter(|(_, by_size)| !by_size.is_empty())
-    }
-}
-
 impl<K: Key> ConjunctionIndex<K> {
     pub fn new() -> Self {
         Self {
-            index: HashMap::default(),
+            index: hashbrown::HashMap::default(),
+            max_ordinal: 0,
             max_size: 0,
             zero: PostingList::new(),
             inserted: 0,
@@ -149,7 +116,8 @@ impl<K: Key> ConjunctionIndex<K> {
     /// index: drop the result first.
     ///
     /// Panics once ids pass [`PostingEntry::MAX_CONJ_ID`] (about 2.1 billion
-    /// conjunctions), the most a packed entry can hold.
+    /// conjunctions), the most a packed entry can hold, or if a conjunction
+    /// has more than `u32::MAX` `∈` terms on one key.
     pub fn insert(&mut self, conjunction: Conjunction<K>) -> ConjunctionId {
         let id = self.inserted;
         self.inserted += 1;
@@ -181,35 +149,37 @@ impl<K: Key> ConjunctionIndex<K> {
                     .take_while(|t| t.key == term.key)
                     .count()
             };
+            let ordinal =
+                u32::try_from(ordinal).expect("u32::MAX `∈` terms on one key");
+            self.max_ordinal = self.max_ordinal.max(ordinal);
             for value in &term.values {
                 let entry = PostingEntry::new(id, term.negated);
-                let pair: &dyn Probe<K> = &BorrowedKeyValue {
+                let probe = PostingRef {
                     key: &term.key,
+                    ordinal,
                     value: value.as_ref(),
                 };
-                // Look up by reference first: most key-values already have
-                // lists, so only a new one pays for an `OwnedKeyValue`.
-                let postings = match self.index.get_mut(pair) {
-                    Some(postings) => postings,
+                // Look up by reference first: most posting keys already have
+                // lists, so only a new one pays for a `PostingKey`.
+                let by_size = match self.index.get_mut(&probe) {
+                    Some(by_size) => by_size,
                     None => self
                         .index
-                        .entry(OwnedKeyValue::from_parts(
-                            term.key.clone(),
-                            value.clone(),
-                        ))
+                        .entry(PostingKey {
+                            key: term.key.clone(),
+                            ordinal,
+                            value: value.clone(),
+                        })
                         .or_default(),
                 };
-                push_at(postings.by_size_mut(ordinal), size, entry);
+                push_at(by_size, size, entry);
             }
         }
     }
 
-    /// Pushes `kv`'s posting lists onto `out`, one [`KeyPostings`] per
-    /// ordinal, or nothing if nothing posts under it. The key is the index's
+    /// Pushes `kv`'s posting lists to `out`, one [`KeyPostings`] per
+    /// ordinal posted under it: none if nothing is. The key is the index's
     /// copy, so the result outlives `kv`.
-    ///
-    /// Pushes directly rather than through `by_ordinal`: this runs for every
-    /// pair of every query, and `later` is almost always empty.
     fn push_postings<'a, Q>(
         &'a self,
         kv: BorrowedKeyValue<'_, Q>,
@@ -218,24 +188,20 @@ impl<K: Key> ConjunctionIndex<K> {
         K: Borrow<Q>,
         Q: ?Sized + Hash + Eq,
     {
-        let Some((kv, postings)) =
-            self.index.get_key_value(&kv as &dyn Probe<Q>)
-        else {
-            return;
-        };
-        let key = kv.key();
-        if !postings.first.is_empty() {
-            out.push(KeyPostings {
-                key,
-                ordinal: 0,
-                by_size: &postings.first,
-            });
-        }
-        for (i, by_size) in postings.later.iter().enumerate() {
-            if !by_size.is_empty() {
+        // An ordinal can be missing below one that isn't: `tag ∈ {a} ∧
+        // tag ∈ {b}` posts `b` only at 1. So try each.
+        for ordinal in 0..=self.max_ordinal {
+            let probe = PostingRef {
+                key: kv.key,
+                ordinal,
+                value: kv.value,
+            };
+            if let Some((posting_key, by_size)) =
+                self.index.get_key_value(&probe)
+            {
                 out.push(KeyPostings {
-                    key,
-                    ordinal: i + 1,
+                    key: &posting_key.key,
+                    ordinal,
                     by_size,
                 });
             }
@@ -265,12 +231,55 @@ impl<K: Key> Default for ConjunctionIndex<K> {
         Self::new()
     }
 }
+
+/// The key of a posting list: a key-value, and the ordinal of the `∈`
+/// terms posted under it among those on their key, from 0. `∉` terms post
+/// at 0.
+///
+/// `tag ∈ {a, b} ∧ tag ∈ {b, c}` posts its first term under `(tag, 0, a)`
+/// and `(tag, 0, b)`, and its second under `(tag, 1, b)` and `(tag, 1, c)`.
+/// A query matching `tag=b` gets a line from each, as the conjunction's
+/// size, 2, requires.
+///
+/// The ordinal is part of the key, not an index into the entry, so an entry
+/// stays small (56 B with a [`FieldId`](crate::core::schema::FieldId) key)
+/// and the common case, a key no conjunction repeats, takes one lookup.
+///
+/// Hashes as its [`PostingRef`]: the fields hash in the same order, the key
+/// as whatever it borrows as (`Borrow`'s contract), and a [`Value`] as its
+/// [`ValueRef`].
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct PostingKey<K> {
+    key: K,
+    ordinal: u32,
+    value: Value,
+}
+
+/// A borrowed [`PostingKey`], to look one up without copying its key or
+/// value. Its key is any `Q` the index's key borrows as (`String` as `str`).
+#[derive(Hash)]
+struct PostingRef<'a, Q: ?Sized> {
+    key: &'a Q,
+    ordinal: u32,
+    value: ValueRef<'a>,
+}
+
+impl<K: Borrow<Q>, Q: ?Sized + Eq> Equivalent<PostingKey<K>>
+    for PostingRef<'_, Q>
+{
+    fn equivalent(&self, owned: &PostingKey<K>) -> bool {
+        self.key == owned.key.borrow()
+            && self.ordinal == owned.ordinal
+            && self.value == owned.value.as_ref()
+    }
+}
+
 /// One key-value of the assignment that the index contains: its key, the
 /// ordinal of the `∈` terms these lists are for, and their posting lists by
 /// conjunction size.
 struct KeyPostings<'a, K> {
     key: &'a K,
-    ordinal: usize,
+    ordinal: u32,
     by_size: &'a [PostingList],
 }
 
@@ -487,8 +496,8 @@ fn push_at(by_size: &mut Vec<PostingList>, size: usize, entry: PostingEntry) {
 mod tests {
 
     use super::*;
+    use crate::core::assignment::OwnedKeyValue;
     use crate::core::term::Term;
-    use crate::core::value::Value;
 
     use test_case::test_case;
 
@@ -509,11 +518,7 @@ mod tests {
         /// ones included. Used to assert that queries do not mutate the
         /// index. See #3.
         fn posting_list_count(&self) -> usize {
-            self.index
-                .values()
-                .flat_map(|p| p.by_ordinal())
-                .map(|(_, by_size)| by_size.len())
-                .sum()
+            self.index.values().map(Vec::len).sum()
         }
     }
 
@@ -932,12 +937,15 @@ mod tests {
         ]));
 
         let size_2 = |ordinal, v| {
-            let postings =
-                &inverted_index.index[&OwnedKeyValue::new("tag", s(v))];
-            postings
-                .by_ordinal()
-                .find(|&(o, _)| o == ordinal)
-                .map_or(0, |(_, by_size)| by_size[2].len())
+            let probe = PostingRef {
+                key: "tag",
+                ordinal,
+                value: ValueRef::String(v),
+            };
+            inverted_index
+                .index
+                .get(&probe)
+                .map_or(0, |by_size| by_size[2].len())
         };
         assert_eq!([size_2(0, "a"), size_2(0, "b")], [1, 1]);
         assert_eq!(size_2(0, "c"), 0);
