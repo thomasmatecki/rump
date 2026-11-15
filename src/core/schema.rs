@@ -5,17 +5,14 @@ use std::fmt;
 
 use crate::core::value::Value;
 
-/// An attribute compared with values of a type other than the one it has.
+/// An attribute compared with values of a type other than the one it has:
+/// `expected` is the type the attribute already has, `actual` the one given.
 #[derive(Debug, PartialEq, thiserror::Error)]
-pub enum TypeError {
-    /// `expected` is the type the attribute already has, `actual` the one
-    /// given.
-    #[error("attribute {attribute} is {expected}, not {actual}")]
-    Mismatch {
-        attribute: String,
-        expected: Type,
-        actual: Type,
-    },
+#[error("attribute {attribute} is {expected}, not {actual}")]
+pub struct TypeMismatch {
+    pub attribute: String,
+    pub expected: Type,
+    pub actual: Type,
 }
 
 /// The type of an attribute's values. A space's schema gives each attribute
@@ -117,7 +114,7 @@ impl Schema {
     pub fn additions<'a>(
         &self,
         attributes: &BTreeMap<&'a str, Type>,
-    ) -> Result<Vec<(&'a str, Type)>, TypeError> {
+    ) -> Result<Vec<(&'a str, Type)>, TypeMismatch> {
         let mut new = Vec::new();
         for (&name, &ty) in attributes {
             if !self.knows(name, ty)? {
@@ -131,18 +128,19 @@ impl Schema {
     /// them conflicts. Checks them again: between a space's read lock for
     /// `additions` and its write lock for `add`, another `INSERT` may have
     /// added one, possibly with another type.
-    pub fn add(&mut self, new: &[(&str, Type)]) -> Result<(), TypeError> {
+    pub fn add(&mut self, new: &[(&str, Type)]) -> Result<(), TypeMismatch> {
         for &(name, ty) in new {
             self.knows(name, ty)?;
         }
         for &(name, ty) in new {
             if !self.fields.contains_key(name) {
-                let id = u32::try_from(self.fields.len())
-                    .ok()
-                    .filter(|&n| n != FieldId::UNTYPED.0)
-                    .expect("fewer than u32::MAX fields");
-                let id = FieldId(id);
-                self.fields.insert(name.to_string(), Field { id, ty });
+                let id = self.fields.len() as u32;
+                assert!(id < FieldId::UNTYPED.0, "too many fields");
+                let field = Field {
+                    id: FieldId(id),
+                    ty,
+                };
+                self.fields.insert(name.to_string(), field);
             }
         }
         Ok(())
@@ -150,11 +148,11 @@ impl Schema {
 
     /// Whether the schema has `name`. Fails if it has it with a type other
     /// than `ty`.
-    fn knows(&self, name: &str, ty: Type) -> Result<bool, TypeError> {
+    fn knows(&self, name: &str, ty: Type) -> Result<bool, TypeMismatch> {
         match self.get(name) {
             None => Ok(false),
             Some(expected) if expected == ty => Ok(true),
-            Some(expected) => Err(TypeError::Mismatch {
+            Some(expected) => Err(TypeMismatch {
                 attribute: name.to_string(),
                 expected,
                 actual: ty,
@@ -189,8 +187,8 @@ impl fmt::Display for Schema {
 mod tests {
     use super::*;
 
-    fn mismatch(attribute: &str, expected: Type, actual: Type) -> TypeError {
-        TypeError::Mismatch {
+    fn mismatch(attribute: &str, expected: Type, actual: Type) -> TypeMismatch {
+        TypeMismatch {
             attribute: attribute.to_string(),
             expected,
             actual,

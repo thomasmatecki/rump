@@ -6,7 +6,7 @@ use std::sync::RwLock;
 use crate::core::assignment::BorrowedKeyValue;
 use crate::core::commands::ast::Command;
 use crate::core::expr::ast::BooleanExpr;
-use crate::core::schema::{FieldId, Schema, TypeError};
+use crate::core::schema::{FieldId, Schema, TypeMismatch};
 use crate::core::value::ValueRef;
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
@@ -37,7 +37,7 @@ pub struct Space<E: Engine = DnfEngine> {
 pub enum ExecuteError {
     /// An `INSERT` named an attribute with a type other than the space's.
     #[error(transparent)]
-    Schema(#[from] TypeError),
+    Schema(#[from] TypeMismatch),
     /// The engine can't index the expression.
     #[error(transparent)]
     Engine(#[from] InvalidExpression),
