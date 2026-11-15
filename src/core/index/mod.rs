@@ -8,11 +8,7 @@ pub mod posting;
 use std::borrow::Borrow;
 use std::hash::Hash;
 
-use foldhash::HashMap;
-
-use crate::core::assignment::{
-    AsKeyValue, BorrowedKeyValue, OwnedKeyValue, Probe,
-};
+use crate::core::assignment::{AsKeyValue, BorrowedKeyValue, OwnedKeyValue};
 use crate::core::term::Conjunction;
 use match_list::{CursorPool, MatchLine, MatchList};
 use posting::{ConjunctionId, PostingEntry, PostingList};
@@ -69,10 +65,15 @@ impl<T: Hash + Eq + Ord + Clone> Key for T {}
 pub struct ConjunctionIndex<K> {
     /// Each key-value's posting lists, by the ordinal of the term on its
     /// key, then by conjunction size; see [`Postings`]. A query looks each
-    /// of its key-values up once, then reaches every ordinal and size bucket
-    /// by indexing. A [`MatchList`] borrows these lists, so queries copy
-    /// nothing.
-    index: HashMap<OwnedKeyValue<K>, Postings>,
+    /// of its key-values up once, by a borrowed pair (see
+    /// [`BorrowedKeyValue`]'s `Equivalent` impl), then reaches every ordinal
+    /// and size bucket by indexing. A [`MatchList`] borrows these lists, so
+    /// queries copy nothing.
+    index: hashbrown::HashMap<
+        OwnedKeyValue<K>,
+        Postings,
+        foldhash::fast::RandomState,
+    >,
     /// The largest size posted, so queries know which buckets exist.
     max_size: usize,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
@@ -126,7 +127,7 @@ impl Postings {
 impl<K: Key> ConjunctionIndex<K> {
     pub fn new() -> Self {
         Self {
-            index: HashMap::default(),
+            index: hashbrown::HashMap::default(),
             max_size: 0,
             zero: PostingList::new(),
             inserted: 0,
@@ -181,13 +182,13 @@ impl<K: Key> ConjunctionIndex<K> {
             };
             for value in &term.values {
                 let entry = PostingEntry::new(id, term.negated);
-                let pair: &dyn Probe<K> = &BorrowedKeyValue {
+                let pair = BorrowedKeyValue {
                     key: &term.key,
                     value: value.as_ref(),
                 };
                 // Look up by reference first: most key-values already have
                 // lists, so only a new one pays for an `OwnedKeyValue`.
-                let postings = match self.index.get_mut(pair) {
+                let postings = match self.index.get_mut(&pair) {
                     Some(postings) => postings,
                     None => self
                         .index
@@ -214,7 +215,7 @@ impl<K: Key> ConjunctionIndex<K> {
         Q: ?Sized + Hash + Eq,
     {
         self.index
-            .get_key_value(&kv as &dyn Probe<Q>)
+            .get_key_value(&kv)
             .into_iter()
             .flat_map(|(kv, postings)| {
                 postings.by_ordinal().map(|(ordinal, by_size)| KeyPostings {
