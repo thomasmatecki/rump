@@ -1,0 +1,100 @@
+name: Instructions
+# Counts the instructions the index workload executes, under callgrind, for
+# the base and head of each pull request, and for each push to main against
+# the commit before it. A count doesn't depend on the runner, so base and
+# head are compared directly: no repeated runs, no noise column. Head failing
+# a 5% limit on any benchmark fails the job. Wall-clock times are the other
+# workflows' job: an instruction is not a nanosecond.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Commit, branch or tag to compare against
+        required: true
+        default: main
+      head:
+        description: Commit, branch or tag to measure
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  GUNGRAUN_COLOR: never
+  # One target dir and one gungraun home, so the base run's baseline is
+  # where the head run looks for it.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target-shared
+  GUNGRAUN_HOME: ${{ github.workspace }}/target-shared/gungraun
+
+jobs:
+  instructions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@cargo-binstall
+
+      - name: Install valgrind and the runner matching the gungraun crate
+        run: |
+          sudo apt-get -y update && sudo apt-get -y install valgrind
+          version=$(cargo metadata --format-version=1 --locked | jq -r '.packages[] | select(.name == "gungraun") | .version')
+          cargo binstall --no-confirm "gungraun-runner@$version"
+          valgrind --version && gungraun-runner --version
+
+      - name: Resolve base and head
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          INPUT_BASE: ${{ inputs.base }}
+          INPUT_HEAD: ${{ inputs.head }}
+        run: |
+          git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
+          resolve() { git rev-parse --verify "$1^{commit}" 2>/dev/null || git rev-parse --verify "origin/$1^{commit}"; }
+          case "$EVENT" in
+            pull_request) base=$PR_BASE; head=$GITHUB_SHA ;;
+            push) base=$(resolve "$PUSH_BEFORE" || resolve "$GITHUB_SHA~1"); head=$GITHUB_SHA ;;
+            *) base=$(resolve "$INPUT_BASE"); head=$(resolve "$INPUT_HEAD") ;;
+          esac
+          echo "base=$base" >> "$GITHUB_ENV"; echo "head=$head" >> "$GITHUB_ENV"
+          echo "base $base"; echo "head $head"
+
+      # Base saves a baseline; head is compared against it. A base that
+      # predates the bench has nothing to compare to, so head runs alone.
+      - name: Measure base
+        run: |
+          git worktree add --detach ../base "$base"
+          if [ -f ../base/benches/instructions.rs ]; then
+            (cd ../base && cargo bench --bench instructions -- --save-baseline=base)
+          else
+            echo "::notice::$base has no instructions bench; head is measured without a baseline"
+          fi
+
+      - name: Measure head
+        run: |
+          git worktree add --detach ../head "$head"
+          cd ../head
+          if [ -f ../base/benches/instructions.rs ]; then
+            cargo bench --bench instructions -- --baseline=base --callgrind-limits='ir=5%' 2>&1 | tee "$GITHUB_WORKSPACE/instructions.log"
+          else
+            cargo bench --bench instructions 2>&1 | tee "$GITHUB_WORKSPACE/instructions.log"
+          fi
+
+      - name: Summarize
+        if: always()
+        run: |
+          {
+            echo "Head \`${head:0:7}\` vs base \`${base:0:7}\`: instructions, and the cache simulation's hits and estimated cycles. The second column is base."
+            echo
+            echo '```text'
+            grep -E '^instructions::|Instructions:|Estimated Cycles:|Gungraun result' instructions.log || cat instructions.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
