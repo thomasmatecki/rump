@@ -8,6 +8,7 @@ use crate::core::expr::ast::BooleanExpr;
 use crate::core::schema::{Schema, TypeError};
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
+use super::{read, write};
 
 /// A named space: its schema, and the engine `E` indexing its expressions.
 ///
@@ -67,19 +68,16 @@ impl<E: Engine> Space<E> {
                     Ok(prepared) => prepared,
                     Err(e) => return f(Err(e)),
                 };
-                let mut engine =
-                    self.engine.write().unwrap_or_else(|e| e.into_inner());
+                let mut engine = write(&self.engine);
                 f(Ok(engine.execute_insert(prepared, document)))
             }
             Command::Match { assignment } => {
-                let engine =
-                    self.engine.read().unwrap_or_else(|e| e.into_inner());
+                let engine = read(&self.engine);
                 f(Ok(engine.execute_match(&assignment)))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
             Command::Describe { .. } => {
-                let schema =
-                    self.schema.read().unwrap_or_else(|e| e.into_inner());
+                let schema = read(&self.schema);
                 f(Ok(Response::Schema(&schema)))
             }
         }
@@ -91,15 +89,14 @@ impl<E: Engine> Space<E> {
     /// only the engine's read lock.
     fn prepare(&self, expr: BooleanExpr) -> Result<E::Prepared, ExecuteError> {
         let attributes = expr.attributes()?;
-        let schema = self.schema.read().unwrap_or_else(|e| e.into_inner());
+        let schema = read(&self.schema);
         let new = schema.additions(&attributes)?;
         drop(schema);
         if !new.is_empty() {
-            let mut schema =
-                self.schema.write().unwrap_or_else(|e| e.into_inner());
+            let mut schema = write(&self.schema);
             schema.add(&new)?;
         }
-        let engine = self.engine.read().unwrap_or_else(|e| e.into_inner());
+        let engine = read(&self.engine);
         Ok(engine.prepare(expr)?)
     }
 }

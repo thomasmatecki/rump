@@ -9,6 +9,9 @@ pub mod session;
 pub mod space;
 
 use std::io::{self, IsTerminal};
+use std::sync::{
+    Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+};
 
 use clap::Parser;
 
@@ -40,4 +43,23 @@ pub fn run(args: Args) -> io::Result<()> {
     } else {
         console::run(&session, io::stdin().lock(), io::stdout().lock())
     }
+}
+
+// The server's locks ignore poisoning: a command that panics leaves what it
+// guards as it was at the panic, possibly half-updated, and later commands
+// use it anyway rather than failing every one after it.
+
+/// Takes `lock`'s read lock, even if a holder of the write lock panicked.
+fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Takes `lock`'s write lock, even if a holder panicked.
+fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Locks `mutex`, even if a holder panicked.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use super::engine::DnfEngine;
+use super::lock;
 use super::space::Space;
 
 /// Owns every open [`Space`], keyed by name. Sessions share them: opening a
@@ -20,7 +21,7 @@ impl Registry {
     /// yet, so a space that isn't open starts empty, indexed by a
     /// [`DnfEngine`].
     pub fn open(&self, name: &str) -> Arc<Space> {
-        let mut spaces = self.spaces.lock().unwrap_or_else(|e| e.into_inner());
+        let mut spaces = lock(&self.spaces);
         let space = spaces
             .entry(name.to_string())
             .or_insert_with(|| Arc::new(Space::new(name, DnfEngine::new())));
@@ -30,7 +31,7 @@ impl Registry {
     /// The space `name`, if it's open. Unlike [`open`](Self::open), never
     /// creates one.
     pub fn get(&self, name: &str) -> Option<Arc<Space>> {
-        let spaces = self.spaces.lock().unwrap_or_else(|e| e.into_inner());
+        let spaces = lock(&self.spaces);
         spaces.get(name).cloned()
     }
 }
