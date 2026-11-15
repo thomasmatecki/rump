@@ -72,16 +72,15 @@ pub struct LexError {
     pub at: usize,
 }
 
-/// Yields `(start, token, end)` byte spans, as lalrpop expects. `E` is the
-/// grammar's error type, which lexer errors are converted into.
-pub struct Lexer<'i, E> {
+/// Yields `(start, token, end)` byte spans, as lalrpop expects. A grammar
+/// maps the errors into its own error type.
+pub struct Lexer<'i> {
     input: &'i str,
     pos: usize,
     keywords: &'static [(&'static str, Tok<'static>)],
-    error: std::marker::PhantomData<E>,
 }
 
-impl<'i, E> Lexer<'i, E> {
+impl<'i> Lexer<'i> {
     pub fn new(
         input: &'i str,
         keywords: &'static [(&'static str, Tok<'static>)],
@@ -90,7 +89,6 @@ impl<'i, E> Lexer<'i, E> {
             input,
             pos: 0,
             keywords,
-            error: std::marker::PhantomData,
         }
     }
 
@@ -103,8 +101,8 @@ impl<'i, E> Lexer<'i, E> {
     }
 }
 
-impl<'i, E: From<LexError>> Iterator for Lexer<'i, E> {
-    type Item = Result<(usize, Tok<'i>, usize), E>;
+impl<'i> Iterator for Lexer<'i> {
+    type Item = Result<(usize, Tok<'i>, usize), LexError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.pos += self.run(self.pos, |b| b.is_ascii_whitespace());
@@ -129,7 +127,7 @@ impl<'i, E: From<LexError>> Iterator for Lexer<'i, E> {
                 Some(n) => {
                     (Tok::Str(&self.input[start + 1..start + 1 + n]), n + 2)
                 }
-                None => return Some(Err(LexError { at: start }.into())),
+                None => return Some(Err(LexError { at: start })),
             },
             b'!' if second == Some(b'=') => (Tok::NotEq, 2),
             b'<' if second == Some(b'=') => (Tok::Le, 2),
@@ -144,7 +142,7 @@ impl<'i, E: From<LexError>> Iterator for Lexer<'i, E> {
             b',' => (Tok::Comma, 1),
             b';' => (Tok::Semi, 1),
             b'-' => (Tok::Minus, 1),
-            _ => return Some(Err(LexError { at: start }.into())),
+            _ => return Some(Err(LexError { at: start })),
         };
         self.pos = start + len;
         Some(Ok((start, tok, self.pos)))
@@ -188,7 +186,7 @@ mod tests {
     use super::*;
 
     fn lex(input: &str) -> Result<Vec<Tok<'_>>, LexError> {
-        Lexer::<LexError>::new(input, COMMAND_KEYWORDS)
+        Lexer::new(input, COMMAND_KEYWORDS)
             .map(|r| r.map(|(_, t, _)| t))
             .collect()
     }
@@ -253,7 +251,7 @@ mod tests {
 
     #[test]
     fn spans_are_byte_offsets() {
-        let spans: Vec<_> = Lexer::<LexError>::new(" ab  'c' ", EXPR_KEYWORDS)
+        let spans: Vec<_> = Lexer::new(" ab  'c' ", EXPR_KEYWORDS)
             .map(|r| r.map(|(l, _, r)| (l, r)))
             .collect::<Result<_, _>>()
             .unwrap();
@@ -262,7 +260,7 @@ mod tests {
 
     #[test]
     fn match_is_a_field_in_expressions() {
-        let toks: Vec<_> = Lexer::<LexError>::new("MATCH IN", EXPR_KEYWORDS)
+        let toks: Vec<_> = Lexer::new("MATCH IN", EXPR_KEYWORDS)
             .map(|r| r.unwrap().1)
             .collect();
         assert_eq!(toks, vec![Tok::Ident("MATCH"), Tok::In]);
