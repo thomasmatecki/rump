@@ -4,7 +4,7 @@ set -euo pipefail
 sudo chown -R vscode:vscode /home/vscode/.claude
 
 sudo apt-get update
-sudo apt-get install -y tig tmux ripgrep
+sudo apt-get install -y tig tmux ripgrep valgrind
 
 ln -sf "$(dirname "$(realpath "$0")")/tmux.conf" ~/.tmux.conf
 if [ ! -d ~/.tmux/plugins/tpm ]; then
@@ -13,3 +13,7 @@ fi
 ~/.tmux/plugins/tpm/bin/install_plugins
 
 rustup component add rustfmt clippy
+
+# `cargo bench --bench instructions` needs the runner of the same version as
+# the gungraun crate in Cargo.lock.
+cargo install gungraun-runner --version "$(cargo metadata --format-version=1 --locked | jq -r '.packages[] | select(.name == "gungraun") | .version')"
