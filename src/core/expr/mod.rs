@@ -39,7 +39,9 @@ macro_rules! parse_str {
         impl grammar::$parser {
             pub fn parse_str<'i>(&self, input: &'i str) -> Result<$output, Error<'i>> {
                 let expr = RefCell::default();
-                self.parse(input, &expr, Lexer::new(input, EXPR_KEYWORDS))
+                let tokens = Lexer::new(input, EXPR_KEYWORDS)
+                    .map(|t| t.map_err(ExprError::from));
+                self.parse(input, &expr, tokens)
             }
         }
     )*};
