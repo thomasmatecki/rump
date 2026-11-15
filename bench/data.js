@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794775563044,
+  "lastUpdate": 1794779928409,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -2160,6 +2160,114 @@ window.BENCHMARK_DATA = {
             "value": 79.67,
             "unit": "% of baseline",
             "extra": "head 27.2 µs, baseline 34.1 µs, noise 1.8%, AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7e87e32c574bb3684f8ae8b787d3c68c5be15036",
+          "message": "Merge pull request #41 from thomasmatecki/index-doc-example",
+          "timestamp": "2026-11-15T16:49:23-05:00",
+          "tree_id": "0a139113360bf0d27cd2566d13d95f56445b9277",
+          "url": "https://github.com/thomasmatecki/rump/commit/7e87e32c574bb3684f8ae8b787d3c68c5be15036"
+        },
+        "date": 1794779927784,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 71.02,
+            "unit": "% of baseline",
+            "extra": "head 4,004.9 µs, baseline 5,638.8 µs, noise 0.7%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 58.97,
+            "unit": "% of baseline",
+            "extra": "head 4,062.3 µs, baseline 6,888.5 µs, noise 3.4%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "insert/1000",
+            "value": 28.72,
+            "unit": "% of baseline",
+            "extra": "head 361.9 µs, baseline 1,260.1 µs, noise 0.1%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "insert/10000",
+            "value": 19.96,
+            "unit": "% of baseline",
+            "extra": "head 2,467.5 µs, baseline 12,361.2 µs, noise 6.0%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "insert/100000",
+            "value": 18.45,
+            "unit": "% of baseline",
+            "extra": "head 22,989.5 µs, baseline 124,615.0 µs, noise 2.2%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 90.6,
+            "unit": "% of baseline",
+            "extra": "head 8.2 µs, baseline 9.1 µs, noise 0.0%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 91.74,
+            "unit": "% of baseline",
+            "extra": "head 129.9 µs, baseline 141.6 µs, noise 0.2%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 92.77,
+            "unit": "% of baseline",
+            "extra": "head 1,435.2 µs, baseline 1,547.1 µs, noise 1.7%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 86.81,
+            "unit": "% of baseline",
+            "extra": "head 402.7 µs, baseline 463.9 µs, noise 4.0%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 91.85,
+            "unit": "% of baseline",
+            "extra": "head 3,536.1 µs, baseline 3,849.7 µs, noise 1.6%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 89.91,
+            "unit": "% of baseline",
+            "extra": "head 30,422.0 µs, baseline 33,836.3 µs, noise 0.3%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 89.03,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.5 µs, noise 1.3%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 84.86,
+            "unit": "% of baseline",
+            "extra": "head 2.7 µs, baseline 3.1 µs, noise 0.8%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 86.99,
+            "unit": "% of baseline",
+            "extra": "head 26.2 µs, baseline 30.1 µs, noise 0.3%, INTEL(R) XEON(R) PLATINUM 8573C"
           }
         ]
       }
