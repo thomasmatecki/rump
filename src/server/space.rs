@@ -118,9 +118,6 @@ mod tests {
         let b = Space::new("b", DnfEngine::new());
         run(&a, "INSERT age=1 MATCHING {id=1}");
         assert_eq!(run(&b, "MATCH {age=1}"), "<<[\n]");
-        assert_eq!(
-            run(&b, "INSERT age='x' MATCHING {id=2}"),
-            "<<inserted 1 conjunction(s)"
-        );
+        assert_eq!(run(&b, "INSERT age='x' MATCHING {id=2}"), "<<inserted");
     }
 }

@@ -73,9 +73,6 @@ pub(crate) fn write_documents<D: fmt::Display>(
 }
 
 /// An `INSERT`'s result.
-pub(crate) fn write_inserted(
-    f: &mut fmt::Formatter<'_>,
-    conjunctions: impl fmt::Display,
-) -> fmt::Result {
-    write!(f, "<<inserted {conjunctions} conjunction(s)")
+pub(crate) fn write_inserted(f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    write!(f, "<<inserted")
 }

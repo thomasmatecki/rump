@@ -38,11 +38,8 @@ pub trait Engine {
         expr: BooleanExpr,
     ) -> Result<Self::Prepared, InvalidExpression>;
 
-    /// Stores `document` under `prepared`. Returns how many entries the
-    /// expression added to the index, which is engine-defined: for
-    /// [`DnfEngine`], its conjunctions.
-    fn insert(&mut self, prepared: Self::Prepared, document: Document)
-    -> usize;
+    /// Stores `document` under `prepared`.
+    fn insert(&mut self, prepared: Self::Prepared, document: Document);
 
     /// Every stored document whose expression `assignment` satisfies, in
     /// insertion order, each at most once. An attribute may repeat in
@@ -55,7 +52,8 @@ pub trait Engine {
         prepared: Self::Prepared,
         document: Document,
     ) -> Response<'_> {
-        Response::Inserted(self.insert(prepared, document))
+        self.insert(prepared, document);
+        Response::Inserted
     }
 
     /// A `MATCH`. Takes `&self`, so matches can share the engine.
@@ -75,9 +73,8 @@ pub struct InvalidExpression(pub String);
 /// [`execute_insert`](Engine::execute_insert).
 #[derive(Debug)]
 pub enum Response<'e> {
-    /// How many entries the expression added to the index; see
-    /// [`Engine::insert`].
-    Inserted(usize),
+    /// The document is stored.
+    Inserted,
     /// In insertion order, each document at most once. Borrowed from the
     /// engine, so a `MATCH` copies no documents.
     Documents(Vec<&'e Document>),
@@ -87,7 +84,7 @@ pub enum Response<'e> {
 impl fmt::Display for Response<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Response::Inserted(n) => write_inserted(f, n),
+            Response::Inserted => write_inserted(f),
             Response::Documents(docs) => write_documents(f, docs),
         }
     }

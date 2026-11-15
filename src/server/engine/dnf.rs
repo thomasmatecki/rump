@@ -48,21 +48,15 @@ impl Engine for DnfEngine {
             .map_err(|e| InvalidExpression(e.to_string()))
     }
 
-    /// Returns how many conjunctions the expression expanded to.
-    fn insert(
-        &mut self,
-        dnf: DisjunctiveNormalForm,
-        document: Document,
-    ) -> usize {
+    /// Indexes each conjunction of `dnf`, all pointing back at `document`.
+    fn insert(&mut self, dnf: DisjunctiveNormalForm, document: Document) {
         let doc_id = self.documents.len();
         self.documents.push(document);
-        let count = dnf.len();
         for conjunction in dnf {
             let conj_id = self.index.insert(conjunction);
             debug_assert_eq!(conj_id, self.owners.len());
             self.owners.push(doc_id);
         }
-        count
     }
 
     fn match_(&self, assignment: &Assignment<'_>) -> Vec<&Document> {
