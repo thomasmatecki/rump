@@ -144,7 +144,9 @@ fn two_valued_index(
 /// `k0 … k5` at values 1 and 2, so every key gets a merged line.
 fn two_valued_assignment() -> Vec<OwnedKeyValue> {
     (0..6)
-        .flat_map(|i| [1, 2].map(|v| OwnedKeyValue::new(&key(i), Value::Integer(v))))
+        .flat_map(|i| {
+            [1, 2].map(|v| OwnedKeyValue::new(&key(i), Value::Integer(v)))
+        })
         .collect()
 }
 

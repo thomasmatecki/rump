@@ -11,7 +11,10 @@ use crate::core::document::{Document, DuplicateField};
 use crate::core::expr::grammar::ExprParser;
 use crate::core::value::{Value, ValueRef};
 
-fn kv<'a>(key: &'a str, value: impl Into<ValueRef<'a>>) -> BorrowedKeyValue<'a> {
+fn kv<'a>(
+    key: &'a str,
+    value: impl Into<ValueRef<'a>>,
+) -> BorrowedKeyValue<'a> {
     BorrowedKeyValue {
         key,
         value: value.into(),

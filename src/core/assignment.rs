@@ -108,11 +108,6 @@ impl AsKeyValue for BorrowedKeyValue<'_> {
 /// merges them into one match line, so the attribute counts once.
 pub type Assignment<'a> = [BorrowedKeyValue<'a>];
 
-/// An owned [`Assignment`], as `PathBuf` is to `Path`: what the command
-/// parser builds. It derefs to the slice, so `&AssignmentBuf` passes as
-/// `&Assignment`.
-pub type AssignmentBuf<'a> = Vec<BorrowedKeyValue<'a>>;
-
 #[cfg(test)]
 mod tests {
     use std::hash::BuildHasher;
