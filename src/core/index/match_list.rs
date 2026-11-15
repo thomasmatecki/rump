@@ -214,8 +214,8 @@ impl<'a> CursorPool<'a> {
     }
 }
 
-/// Matchlist is the fundamental data structure for the conjunction algorithm.
-/// It is an iterator over conjunction ids that match a given assignment.
+/// An iterator over the conjunction ids in one size bucket that match an
+/// assignment; the core of the matching algorithm.
 ///
 /// Scans one size bucket. It yields a `conj_id` that sits on at least `k`
 /// lines and on no negated entry. It is single-pass: cursors only advance.
@@ -228,9 +228,10 @@ pub struct MatchList<'a> {
     j: usize,
     /// The lines, in the order given. They stay put; `order` is what gets
     /// sorted.
-    v: Vec<MatchLine<'a>>,
-    /// One slot per live line, kept sorted by key. Ordering took most of a query's time on `benches/index.rs` when it
-    /// moved whole `MatchLine`s, or compared them through their indices.
+    lines: Vec<MatchLine<'a>>,
+    /// One slot per live line, kept sorted by key. Ordering took most of a
+    /// query's time on `benches/index.rs` when it moved whole `MatchLine`s,
+    /// or compared them through their indices.
     /// Integer keys make each compare a single instruction and each move 16
     /// bytes. A key is refreshed only when its line moves, and exhausted
     /// lines are dropped from the end.
@@ -250,7 +251,7 @@ impl SortKey {
 
     /// The key for a line whose current entry is `entry`.
     #[inline]
-    fn from(entry: Option<PostingEntry>) -> Self {
+    fn of(entry: Option<PostingEntry>) -> Self {
         entry.map_or(Self::EXHAUSTED, Self)
     }
 
@@ -283,8 +284,8 @@ pub(super) struct Slot {
 
 impl<'a> MatchList<'a> {
     /// `k` is the size of the bucket being scanned, not a result count.
-    pub(super) fn new(k: usize, v: Vec<MatchLine<'a>>) -> Self {
-        Self::with_buffers(k, v, Vec::new())
+    pub(super) fn new(k: usize, lines: Vec<MatchLine<'a>>) -> Self {
+        Self::with_buffers(k, lines, Vec::new())
     }
 
     /// Like [`new`](Self::new), filling `order` after clearing it, so a caller
@@ -292,22 +293,21 @@ impl<'a> MatchList<'a> {
     /// [`into_buffers`](Self::into_buffers).
     pub(super) fn with_buffers(
         k: usize,
-        v: Vec<MatchLine<'a>>,
+        lines: Vec<MatchLine<'a>>,
         mut order: Vec<Slot>,
     ) -> Self {
-        // `k` Is is the number of matches needed to satisfy the assignment. The
-        // match list will return a conjunction id if and only if it is present
-        // in at least k of the match lines and the operations is not negated.
-        // k=0 also needs one line: bucket 0 comes with an always-satisfied
-        // line from `MatchIter::push_lines`.
+        // A conjunction id is yielded if and only if it is on at least `k`
+        // lines and none of them is negated on it. `k = 0` also needs one
+        // line: bucket 0 comes with an always-satisfied line from
+        // `MatchIter::push_lines`.
         let j = k.saturating_sub(1);
         order.clear();
-        order.extend(v.iter().enumerate().map(|(line, l)| Slot {
-            key: SortKey::from(l.current()),
+        order.extend(lines.iter().enumerate().map(|(line, l)| Slot {
+            key: SortKey::of(l.current()),
             line,
         }));
         order.sort_unstable_by_key(|s| s.key);
-        let mut m = Self { j, v, order };
+        let mut m = Self { j, lines, order };
         m.drop_exhausted();
         m
     }
@@ -370,7 +370,7 @@ impl<'a> MatchList<'a> {
         if slot.key.0.conj_id() >= conj_id {
             return;
         }
-        slot.key = SortKey::from(self.v[slot.line].skip_to(conj_id));
+        slot.key = SortKey::of(self.lines[slot.line].skip_to(conj_id));
     }
 
     /// Advances every line parked on `conj_id`, so no line yields it again,
@@ -385,7 +385,7 @@ impl<'a> MatchList<'a> {
             if !slot.key.is_on(conj_id) {
                 break;
             }
-            slot.key = SortKey::from(self.v[slot.line].advance_past(conj_id));
+            slot.key = SortKey::of(self.lines[slot.line].advance_past(conj_id));
             m += 1;
         }
         m
@@ -394,22 +394,20 @@ impl<'a> MatchList<'a> {
     /// Gives back the lines' and the order's buffers so the next bucket can
     /// reuse them.
     pub(super) fn into_buffers(self) -> (Vec<MatchLine<'a>>, Vec<Slot>) {
-        (self.v, self.order)
+        (self.lines, self.order)
     }
 
     /// Number of match lines, not number of matches. Test-only, and here
     /// rather than in a `tests` module because `index`'s tests use it and
-    /// only this module can read `v`.
+    /// only this module can read `lines`.
     #[cfg(test)]
     pub fn size(&self) -> usize {
-        self.v.len()
+        self.lines.len()
     }
 }
 
 impl Iterator for MatchList<'_> {
     type Item = ConjunctionId;
-    /// The meat and potatoes.
-    ///
     /// Returns the next conjunction id in this bucket that matches, in
     /// ascending id order, or `None` once no more can.
     ///
@@ -459,18 +457,13 @@ impl Iterator for MatchList<'_> {
             let first = self.line(0)?;
             if first.conj_id() == conj_j {
                 // Lines `0..=j` are all on `conj_j`: `k` attributes hit it.
-                if first.is_negated() {
-                    // Case 2: a negated entry sorts first, so one of the
-                    // attributes excludes `conj_j`. Move every line past it.
-                    let m = self.step_off(conj_j);
-                    self.resettle(m);
-                } else {
-                    // Case 3: a match. Advance every line parked on
-                    // `conj_j`, not just the first `k`, or the surplus would
-                    // yield it again.
-                    let m = self.step_off(conj_j);
-                    self.resettle(m);
-
+                // Either way, advance every line parked on `conj_j`, not
+                // just the first `k`, or the surplus would yield it again.
+                let m = self.step_off(conj_j);
+                self.resettle(m);
+                // Case 2: a negated entry sorts first, so one of the
+                // attributes excludes `conj_j`. Case 3: a match.
+                if !first.is_negated() {
                     return Some(conj_j);
                 }
             } else {
@@ -741,7 +734,7 @@ mod tests {
             let (la, lb) = (line(ea.into_iter().collect()), line(eb.into_iter().collect()));
             let expected = |e: Option<PostingEntry>| (e.is_none(), e);
             prop_assert_eq!(
-                SortKey::from(la.current()).cmp(&SortKey::from(lb.current())),
+                SortKey::of(la.current()).cmp(&SortKey::of(lb.current())),
                 expected(ea).cmp(&expected(eb))
             );
         }
