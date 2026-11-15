@@ -34,9 +34,6 @@ pub enum Tok<'i> {
     RParen,
     Comma,
     Semi,
-    Pipe,
-    Amp,
-    Dollar,
     Eq,
     NotEq,
     Lt,
@@ -146,9 +143,6 @@ impl<'i, E: From<LexError>> Iterator for Lexer<'i, E> {
             b')' => (Tok::RParen, 1),
             b',' => (Tok::Comma, 1),
             b';' => (Tok::Semi, 1),
-            b'|' => (Tok::Pipe, 1),
-            b'&' => (Tok::Amp, 1),
-            b'$' => (Tok::Dollar, 1),
             b'-' => (Tok::Minus, 1),
             _ => return Some(Err(LexError { at: start }.into())),
         };
@@ -177,9 +171,6 @@ impl fmt::Display for Tok<'_> {
             Tok::RParen => ")",
             Tok::Comma => ",",
             Tok::Semi => ";",
-            Tok::Pipe => "|",
-            Tok::Amp => "&",
-            Tok::Dollar => "$",
             Tok::Eq => "=",
             Tok::NotEq => "!=",
             Tok::Lt => "<",
@@ -220,7 +211,7 @@ mod tests {
     #[test]
     fn operators_strings_and_numbers() {
         assert_eq!(
-            lex("a!=1 b<=2 c>=3 d<4 e>5 f='x y' {1,2};|&$()").unwrap(),
+            lex("a!=1 b<=2 c>=3 d<4 e>5 f='x y' {1,2};()").unwrap(),
             vec![
                 Tok::Ident("a"),
                 Tok::NotEq,
@@ -246,9 +237,6 @@ mod tests {
                 Tok::Int("2"),
                 Tok::RBrace,
                 Tok::Semi,
-                Tok::Pipe,
-                Tok::Amp,
-                Tok::Dollar,
                 Tok::LParen,
                 Tok::RParen,
             ]
