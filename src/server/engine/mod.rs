@@ -67,7 +67,8 @@ pub trait Engine {
 /// Why the engine can't index an `INSERT`'s expression: for [`DnfEngine`],
 /// it expands to too many conjunctions. Parse errors come from the command
 /// parser instead.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("invalid expression: {0}")]
 pub struct InvalidExpression(pub String);
 
 /// Borrows the engine, so drop it before the next
@@ -91,11 +92,3 @@ impl fmt::Display for Response<'_> {
         }
     }
 }
-
-impl fmt::Display for InvalidExpression {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "invalid expression: {}", self.0)
-    }
-}
-
-impl std::error::Error for InvalidExpression {}

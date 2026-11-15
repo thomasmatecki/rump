@@ -7,7 +7,7 @@ use crate::core::assignment::KeyValueRef;
 use crate::core::commands::ast::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
-use crate::core::document::Document;
+use crate::core::document::{Document, DuplicateField};
 use crate::core::expr::grammar::ExprParser;
 use crate::core::value::{Value, ValueRef};
 
@@ -88,7 +88,9 @@ fn parse_insert_rejects_duplicate_document_field() {
     assert_eq!(
         c.unwrap_err(),
         ParseError::User {
-            error: CommandError::DuplicateField("id".to_string())
+            error: CommandError::DuplicateField(DuplicateField(
+                "id".to_string()
+            ))
         }
     );
 }

@@ -67,15 +67,10 @@ pub const COMMAND_KEYWORDS: &[(&str, Tok<'static>)] = &[
 
 /// A character that starts no token, or an unterminated string, at byte
 /// offset `at`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("invalid token at {at}")]
 pub struct LexError {
     pub at: usize,
-}
-
-impl fmt::Display for LexError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "invalid token at {}", self.at)
-    }
 }
 
 /// Yields `(start, token, end)` byte spans, as lalrpop expects. `E` is the
