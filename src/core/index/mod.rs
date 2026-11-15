@@ -72,6 +72,9 @@ impl<T: Hash + Eq + Ord + Clone> Key for T {}
 /// └────────────────┴───────────┴────────────────────┴────────────────────┘
 /// ```
 ///
+/// The test `conjunction_index_holds_its_doc_example` builds this example
+/// and checks the table row for row.
+///
 /// - A conjunction's size is its number of positive terms. All of its terms,
 ///   negated ones included, post only into that size's list. That is why
 ///   `(age, 3)` has separate lists for sizes 1 and 2.
@@ -612,6 +615,127 @@ mod tests {
             "state",
             vec![Value::from("CA"), Value::from("NY")],
         )]
+    }
+
+    /// The example in [`ConjunctionIndex`]'s doc comment, c0 to c5,
+    /// inserted in order.
+    fn doc_example() -> ConjunctionIndex<String> {
+        let i = Value::Integer;
+        let s = |v: &str| Value::from(v);
+        let mut index = ConjunctionIndex::new();
+        for terms in [
+            vec![Term::is_in("age", vec![i(3)])],
+            vec![
+                Term::is_in("age", vec![i(3)]),
+                Term::is_in("state", vec![s("NY")]),
+            ],
+            vec![
+                Term::is_in("age", vec![i(3)]),
+                Term::is_in("gender", vec![s("M")]),
+                Term::not_in("state", vec![s("CA")]),
+            ],
+            vec![Term::is_in("age", vec![i(3), i(4)])],
+            vec![Term::not_in("state", vec![s("CA"), s("NY")])],
+            vec![
+                Term::is_in("tag", vec![s("a"), s("b")]),
+                Term::is_in("tag", vec![s("b"), s("c")]),
+            ],
+        ] {
+            index.insert(conj(terms));
+        }
+        index
+    }
+
+    /// The example in [`ConjunctionIndex`]'s doc comment, row for row, so
+    /// the table can't drift from the code.
+    #[test]
+    fn conjunction_index_holds_its_doc_example() {
+        let i = Value::Integer;
+        let s = |v: &str| Value::from(v);
+        let index = doc_example();
+
+        // Each posting key's lists by size, as (id, negated) pairs.
+        let mut rows: Vec<_> = index
+            .index
+            .iter()
+            .map(|(key, by_size)| {
+                let by_size: Vec<Vec<_>> = by_size
+                    .iter()
+                    .map(|list| {
+                        list.iter()
+                            .map(|e| (e.conj_id(), e.is_negated()))
+                            .collect()
+                    })
+                    .collect();
+                ((key.key.as_str(), key.ordinal, key.value.clone()), by_size)
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+
+        let (yes, no) = (false, true);
+        let c5 = vec![vec![], vec![], vec![(5, yes)]];
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    ("age", 0, i(3)),
+                    vec![
+                        vec![],
+                        vec![(0, yes), (3, yes)],
+                        vec![(1, yes), (2, yes)]
+                    ]
+                ),
+                (("age", 0, i(4)), vec![vec![], vec![(3, yes)]]),
+                (("gender", 0, s("M")), vec![vec![], vec![], vec![(2, yes)]]),
+                (
+                    ("state", 0, s("CA")),
+                    vec![vec![(4, no)], vec![], vec![(2, no)]]
+                ),
+                (
+                    ("state", 0, s("NY")),
+                    vec![vec![(4, no)], vec![], vec![(1, yes)]]
+                ),
+                (("tag", 0, s("a")), c5.clone()),
+                (("tag", 0, s("b")), c5.clone()),
+                (("tag", 1, s("b")), c5.clone()),
+                (("tag", 1, s("c")), c5),
+            ]
+        );
+        assert_eq!(index.zero, vec![PostingEntry::new(4, false)]);
+        assert_eq!((index.max_size, index.max_ordinal), (2, 1));
+    }
+
+    /// The query the wiki's K-INDEX-WALKTHROUGH page traces step by step
+    /// over the doc example: each bucket's lines and what it yields.
+    #[test]
+    fn conjunction_index_doc_example_walkthrough() {
+        let index = doc_example();
+        let assignment = [
+            OwnedKeyValue::new("age", Value::Integer(3)),
+            OwnedKeyValue::new("gender", Value::from("M")),
+            OwnedKeyValue::new("state", Value::from("CA")),
+            OwnedKeyValue::new("tag", Value::from("b")),
+            OwnedKeyValue::new("tag", Value::from("c")),
+        ];
+
+        // (age, 0), (gender, 0), (state, 0), (tag, 0) and (tag, 1): five
+        // lines, so buckets up to min(5, max_size = 2) are scanned.
+        assert_eq!(KeyGroups::new(&index, &assignment).len(), 5);
+        let bucket = |k| {
+            let list = index.match_lists_for(&assignment, k);
+            (list.size(), list.collect::<Vec<_>>())
+        };
+        // Bucket 0: (state, 0) and `zero`; `state ∉ {CA, NY}` rejects c4.
+        assert_eq!(bucket(0), (2, vec![]));
+        // Bucket 1: (age, 0) alone.
+        assert_eq!(bucket(1), (1, vec![0, 3]));
+        // Bucket 2: c1 is on one line, c2 is rejected by `state ∉ {CA}`,
+        // and c5 is on both of tag's lines.
+        assert_eq!(bucket(2), (5, vec![5]));
+        assert_eq!(
+            index.match_iter(&assignment).collect::<Vec<_>>(),
+            [0, 3, 5]
+        );
     }
 
     #[test_case(0, 0 ; "no match k=0")]
