@@ -51,15 +51,16 @@ use posting::{ConjunctionId, PostingEntry, PostingList};
 /// - A conjunction may have several `∈` terms on one key, e.g.
 ///   `tag ∈ {a} ∧ tag ∈ {b}`, which `{tag=a, tag=b}` satisfies. Each must be
 ///   met by its own value, so each needs its own match line, but a query
-///   makes one line per key. So the second term posts under the extra key
-///   `tag#1`, a third under `tag#2`, and a query looks each assigned value
-///   of `tag` up under those too; see the `extra_keys` field.
+///   makes one line per key. So each term posts under its ordinal among the
+///   `∈` terms on its key, and a query makes one line per (key, ordinal);
+///   see the `index` field.
 pub struct ConjunctionIndex {
-    /// Each key-value's posting lists, indexed by conjunction size. A query
-    /// looks each of its key-values up once, then reaches every size bucket
+    /// Each key-value's posting lists, by the ordinal of the term on its
+    /// key, then by conjunction size; see [`Postings`]. A query looks each
+    /// of its key-values up once, then reaches every ordinal and size bucket
     /// by indexing. A [`MatchList`] borrows these lists, so queries copy
     /// nothing.
-    index: HashMap<OwnedKeyValue, Vec<PostingList>>,
+    index: HashMap<OwnedKeyValue, Postings>,
     /// The largest size posted, so queries know which buckets exist.
     max_size: usize,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
@@ -70,12 +71,44 @@ pub struct ConjunctionIndex {
     /// How many conjunctions have been inserted, which is the next id. The
     /// conjunctions themselves aren't kept: matching only needs postings.
     inserted: usize,
-    /// For each key some conjunction has several `∈` terms on, the extra
-    /// keys its later terms post under: `tag` → `[tag#1, tag#2]` for up to
-    /// three terms. `#` can't appear in a field name, so an extra key never
-    /// names a real attribute. Empty unless such a conjunction was inserted,
-    /// and then queries skip it.
-    extra_keys: HashMap<String, Vec<String>>,
+}
+
+/// A key-value's posting lists, each indexed by conjunction size: one set
+/// for each `∈` term on the key, by the term's ordinal among them.
+///
+/// `tag ∈ {a, b} ∧ tag ∈ {b, c}` posts its first term in `first` of
+/// `(tag, a)` and `(tag, b)`, and its second in `later[0]` of `(tag, b)` and
+/// `(tag, c)`. A query matching `tag=b` gets a line from each, as the
+/// conjunction's size, 2, requires.
+#[derive(Default)]
+struct Postings {
+    /// The first `∈` term on the key, and every `∉` term.
+    first: Vec<PostingList>,
+    /// `later[i]` holds the `∈` terms that are `i + 1`th on their key.
+    /// Empty, and not allocated, unless a conjunction repeats the key.
+    later: Vec<Vec<PostingList>>,
+}
+
+impl Postings {
+    /// The lists for terms that are `ordinal`th on their key, from 0,
+    /// grown on demand.
+    fn by_size_mut(&mut self, ordinal: usize) -> &mut Vec<PostingList> {
+        if ordinal == 0 {
+            return &mut self.first;
+        }
+        if self.later.len() < ordinal {
+            self.later.resize_with(ordinal, Vec::new);
+        }
+        &mut self.later[ordinal - 1]
+    }
+
+    /// Each ordinal's lists, with the ordinal, skipping ordinals with none.
+    fn by_ordinal(&self) -> impl Iterator<Item = (usize, &[PostingList])> {
+        std::iter::once(self.first.as_slice())
+            .chain(self.later.iter().map(Vec::as_slice))
+            .enumerate()
+            .filter(|(_, by_size)| !by_size.is_empty())
+    }
 }
 
 impl ConjunctionIndex {
@@ -85,7 +118,6 @@ impl ConjunctionIndex {
             max_size: 0,
             zero: PostingList::new(),
             inserted: 0,
-            extra_keys: HashMap::default(),
         }
     }
 
@@ -124,60 +156,54 @@ impl ConjunctionIndex {
         let terms = conjunction.terms();
         for (i, term) in terms.iter().enumerate() {
             // Terms are sorted by key, then `∈` before `∉`, so the `∈` terms
-            // just before this one on its key are its earlier siblings.
-            let ordinal = terms[..i]
-                .iter()
-                .rev()
-                .take_while(|t| t.key == term.key && !t.negated)
-                .count();
-            // Only an extra key is copied, to free `self` for the inserts.
-            let extra;
-            let key: &str = if term.negated || ordinal == 0 {
-                &term.key
+            // just before this one on its key are its earlier siblings. A
+            // `∉` term posts with the first.
+            let ordinal = if term.negated {
+                0
             } else {
-                extra = self.extra_key(&term.key, ordinal).to_string();
-                &extra
+                terms[..i]
+                    .iter()
+                    .rev()
+                    .take_while(|t| t.key == term.key)
+                    .count()
             };
             for value in &term.values {
                 let entry = PostingEntry::new(id, term.negated);
                 let pair: &dyn AsKeyValue = &BorrowedKeyValue {
-                    key,
+                    key: &term.key,
                     value: value.as_ref(),
                 };
                 // Look up by reference first: most key-values already have
                 // lists, so only a new one pays for an `OwnedKeyValue`.
-                if let Some(by_size) = self.index.get_mut(pair) {
-                    push_at(by_size, size, entry);
-                } else {
-                    let key_value = OwnedKeyValue::new(key, value.clone());
-                    push_at(
-                        self.index.entry(key_value).or_default(),
-                        size,
-                        entry,
-                    );
-                }
+                let postings = match self.index.get_mut(pair) {
+                    Some(postings) => postings,
+                    None => self
+                        .index
+                        .entry(OwnedKeyValue::new(&term.key, value.clone()))
+                        .or_default(),
+                };
+                push_at(postings.by_size_mut(ordinal), size, entry);
             }
         }
     }
 
-    /// The extra key the `ordinal`th `∈` term on `key` posts under, counting
-    /// from 0; `ordinal` is at least 1, since the first posts under `key`.
-    fn extra_key(&mut self, key: &str, ordinal: usize) -> &str {
-        let names = self.extra_keys.entry(key.to_string()).or_default();
-        while names.len() < ordinal {
-            names.push(format!("{key}#{}", names.len() + 1));
-        }
-        &names[ordinal - 1]
-    }
-
-    /// `kv`'s posting lists, or `None` if nothing posts under it. The key is
-    /// the index's copy, so the result outlives `kv`.
-    fn postings(&self, kv: &dyn AsKeyValue) -> Option<KeyPostings<'_>> {
-        let (kv, by_size) = self.index.get_key_value(kv)?;
-        Some(KeyPostings {
-            key: kv.key(),
-            by_size,
-        })
+    /// `kv`'s posting lists, one [`KeyPostings`] per ordinal, or none if
+    /// nothing posts under it. The key is the index's copy, so the result
+    /// outlives `kv`.
+    fn postings(
+        &self,
+        kv: &dyn AsKeyValue,
+    ) -> impl Iterator<Item = KeyPostings<'_>> {
+        self.index
+            .get_key_value(kv)
+            .into_iter()
+            .flat_map(|(kv, postings)| {
+                postings.by_ordinal().map(|(ordinal, by_size)| KeyPostings {
+                    key: kv.key(),
+                    ordinal,
+                    by_size,
+                })
+            })
     }
 
     /// Scans only buckets `0..=min(distinct attributes, largest size)`. A
@@ -198,10 +224,12 @@ impl Default for ConjunctionIndex {
         Self::new()
     }
 }
-/// One key-value of the assignment that the index contains: its key, and
-/// its posting lists by conjunction size.
+/// One key-value of the assignment that the index contains: its key, the
+/// ordinal of the `∈` terms these lists are for, and their posting lists by
+/// conjunction size.
 struct KeyPostings<'a> {
     key: &'a str,
+    ordinal: usize,
     by_size: &'a [PostingList],
 }
 
@@ -227,34 +255,25 @@ impl<'a> KeyGroups<'a> {
         assignment: &[impl AsKeyValue],
     ) -> Self {
         // Sized for every key-value, so dropping unknown ones never grows it,
-        // unless extra keys add more.
+        // unless repeated terms on a key add more.
         let mut kvs = Vec::with_capacity(assignment.len());
         for kv in assignment {
             kvs.extend(index.postings(kv));
-            let kv = kv.as_key_value();
-            if index.extra_keys.is_empty() {
-                continue;
-            }
-            // The value also meets later `∈` terms on its key, under their
-            // extra keys; each forms its own group.
-            for extra in index.extra_keys.get(kv.key).into_iter().flatten() {
-                kvs.extend(index.postings(&BorrowedKeyValue {
-                    key: extra,
-                    value: kv.value,
-                }));
-            }
         }
         // Stable, so an attribute's values keep their order.
-        kvs.sort_by_key(|p| p.key);
+        kvs.sort_by_key(|p| (p.key, p.ordinal));
         Self(kvs)
     }
 
-    /// One slice per attribute.
+    /// One slice per (attribute, ordinal): each `∈` term on a key gets its
+    /// own line.
     fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a>]> {
-        self.0.chunk_by(|a, b| a.key == b.key)
+        self.0
+            .chunk_by(|a, b| (a.key, a.ordinal) == (b.key, b.ordinal))
     }
 
-    /// Number of distinct attributes.
+    /// Number of groups: distinct attributes, counting each `∈` term on a
+    /// repeated key.
     fn len(&self) -> usize {
         self.iter().count()
     }
@@ -447,7 +466,11 @@ mod tests {
         /// ones included. Used to assert that queries do not mutate the
         /// index. See #3.
         fn posting_list_count(&self) -> usize {
-            self.index.values().map(Vec::len).sum()
+            self.index
+                .values()
+                .flat_map(|p| p.by_ordinal())
+                .map(|(_, by_size)| by_size.len())
+                .sum()
         }
     }
 
@@ -843,8 +866,8 @@ mod tests {
     }
 
     /// `tag ∈ {a, b} ∧ tag ∈ {b, c}` survives simplification. Its first
-    /// term posts under `tag` and its second under `tag#1`, so `b` gets one
-    /// entry under each key.
+    /// term posts at ordinal 0 and its second at ordinal 1, so `b` gets one
+    /// entry at each.
     #[test]
     fn conjunction_index_posts_each_positive_term_on_a_key_under_its_own() {
         let mut inverted_index = ConjunctionIndex::new();
@@ -855,16 +878,18 @@ mod tests {
             Term::is_in("tag", vec![s("b"), s("c")]),
         ]));
 
-        let size_2 = |key, v| {
-            inverted_index
-                .index
-                .get(&OwnedKeyValue::new(key, s(v)))
-                .map_or(0, |by_size| by_size[2].len())
+        let size_2 = |ordinal, v| {
+            let postings =
+                &inverted_index.index[&OwnedKeyValue::new("tag", s(v))];
+            postings
+                .by_ordinal()
+                .find(|&(o, _)| o == ordinal)
+                .map_or(0, |(_, by_size)| by_size[2].len())
         };
-        assert_eq!([size_2("tag", "a"), size_2("tag", "b")], [1, 1]);
-        assert_eq!(size_2("tag", "c"), 0);
-        assert_eq!([size_2("tag#1", "b"), size_2("tag#1", "c")], [1, 1]);
-        assert_eq!(size_2("tag#1", "a"), 0);
+        assert_eq!([size_2(0, "a"), size_2(0, "b")], [1, 1]);
+        assert_eq!(size_2(0, "c"), 0);
+        assert_eq!([size_2(1, "b"), size_2(1, "c")], [1, 1]);
+        assert_eq!(size_2(1, "a"), 0);
     }
 
     /// `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by `{tag=a, tag=b}`: each term
