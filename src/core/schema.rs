@@ -70,6 +70,12 @@ pub struct DifferingTypes {
 pub struct FieldId(u32);
 
 impl FieldId {
+    /// Field `n`, for code that indexes ids without a schema, such as tests
+    /// and benchmarks. A space's ids come from its [`Schema`].
+    pub const fn new(n: u32) -> Self {
+        FieldId(n)
+    }
+
     /// For a name the schema doesn't have because nothing typed it: one
     /// compared only with `{}`. Normalization drops such terms (`k ∈ {}`
     /// can't hold, `k ∉ {}` always does), so this never reaches an index.

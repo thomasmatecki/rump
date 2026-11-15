@@ -8,6 +8,7 @@ use rump::core::assignment::OwnedKeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::expr::grammar::ExprParser;
 use rump::core::index::ConjunctionIndex;
+use rump::core::schema::FieldId;
 use rump::core::term::{Conjunction, Term};
 use rump::core::value::Value;
 use rump::server::engine::{DnfEngine, Response};
@@ -57,23 +58,33 @@ fn allocations(f: impl FnOnce()) -> usize {
     ALLOCATIONS.with(Cell::get) - before
 }
 
-fn key(i: usize) -> String {
-    format!("k{i}")
+/// Field `ki`, by id, as a space's engine indexes it.
+fn key(i: usize) -> FieldId {
+    FieldId::new(i as u32)
+}
+
+/// `ki ∈ values`.
+fn is_in(i: usize, values: Vec<Value>) -> Term<FieldId> {
+    Term {
+        key: key(i),
+        negated: false,
+        values,
+    }
 }
 
 /// The simplified conjunction of `terms`, which must be satisfiable.
-fn conj(terms: Vec<Term>) -> Conjunction {
+fn conj(terms: Vec<Term<FieldId>>) -> Conjunction<FieldId> {
     Conjunction::simplify(&terms).expect("satisfiable")
 }
 
 /// One conjunction of each size `1..=sizes` over keys `k0, k1, …`, all at
 /// value 1, so the index has `sizes` buckets.
-fn index_with_buckets(sizes: usize) -> ConjunctionIndex {
+fn index_with_buckets(sizes: usize) -> ConjunctionIndex<FieldId> {
     let mut index = ConjunctionIndex::new();
     for size in 1..=sizes {
         index.insert(conj(
             (0..size)
-                .map(|i| Term::is_in(key(i), vec![Value::Integer(1)]))
+                .map(|i| is_in(i, vec![Value::Integer(1)]))
                 .collect(),
         ));
     }
@@ -81,9 +92,9 @@ fn index_with_buckets(sizes: usize) -> ConjunctionIndex {
 }
 
 /// `k0 … k5` at value 1, so every bucket up to 6 is scanned.
-fn assignment() -> Vec<OwnedKeyValue> {
+fn assignment() -> Vec<OwnedKeyValue<FieldId>> {
     (0..6)
-        .map(|i| OwnedKeyValue::new(&key(i), Value::Integer(1)))
+        .map(|i| OwnedKeyValue::from_parts(key(i), Value::Integer(1)))
         .collect()
 }
 
@@ -122,17 +133,14 @@ fn query_allocates_a_fixed_handful() {
 /// lists for all six keys and both values of each.
 fn two_valued_index(
     sizes: impl IntoIterator<Item = usize>,
-) -> ConjunctionIndex {
+) -> ConjunctionIndex<FieldId> {
     let mut index = ConjunctionIndex::new();
     for size in sizes {
         for start in 0..6 {
             index.insert(conj(
                 (start..start + size)
                     .map(|i| {
-                        Term::is_in(
-                            key(i % 6),
-                            vec![Value::Integer(1), Value::Integer(2)],
-                        )
+                        is_in(i % 6, vec![Value::Integer(1), Value::Integer(2)])
                     })
                     .collect(),
             ));
@@ -142,10 +150,10 @@ fn two_valued_index(
 }
 
 /// `k0 … k5` at values 1 and 2, so every key gets a merged line.
-fn two_valued_assignment() -> Vec<OwnedKeyValue> {
+fn two_valued_assignment() -> Vec<OwnedKeyValue<FieldId>> {
     (0..6)
         .flat_map(|i| {
-            [1, 2].map(|v| OwnedKeyValue::new(&key(i), Value::Integer(v)))
+            [1, 2].map(|v| OwnedKeyValue::from_parts(key(i), Value::Integer(v)))
         })
         .collect()
 }

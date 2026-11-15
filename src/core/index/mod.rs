@@ -66,7 +66,7 @@ impl<T: Hash + Eq + Ord + Clone> Key for T {}
 ///   makes one line per key. So each term posts under its ordinal among the
 ///   `∈` terms on its key, and a query makes one line per (key, ordinal);
 ///   see the `index` field.
-pub struct ConjunctionIndex<K = String> {
+pub struct ConjunctionIndex<K> {
     /// Each key-value's posting lists, by the ordinal of the term on its
     /// key, then by conjunction size; see [`Postings`]. A query looks each
     /// of its key-values up once, then reaches every ordinal and size bucket
@@ -308,7 +308,7 @@ impl<'a, K: Key> KeyGroups<'a, K> {
 /// An interator over matching Conjections' Ids. Returned by
 /// [`ConjunctionIndex::match_iter`]. Scans the buckets in order, one
 /// [`MatchList`] at a time, refilling the same buffers for each.
-pub struct MatchIter<'a, K = String> {
+pub struct MatchIter<'a, K> {
     /// The index being queried. Borrowed for the whole query, so it can't
     /// change until the iterator is dropped. Read for its `zero` list.
     index: &'a ConjunctionIndex<K>,
@@ -475,7 +475,7 @@ mod tests {
 
     use test_case::test_case;
 
-    impl ConjunctionIndex {
+    impl ConjunctionIndex<String> {
         /// A [`MatchList`] over the size-`size` bucket for `assignment`, to
         /// check one bucket; queries scan every bucket through `match_iter`.
         fn match_lists_for(
@@ -953,7 +953,10 @@ mod tests {
         Term::is_in(key, values.iter().map(|&v| Value::from(v)).collect())
     }
 
-    fn matches(index: &ConjunctionIndex, tags: &[&str]) -> Vec<ConjunctionId> {
+    fn matches(
+        index: &ConjunctionIndex<String>,
+        tags: &[&str],
+    ) -> Vec<ConjunctionId> {
         let assignment: Vec<_> = tags
             .iter()
             .map(|&v| OwnedKeyValue::new("tag", Value::from(v)))

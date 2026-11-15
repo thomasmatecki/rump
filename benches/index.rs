@@ -8,9 +8,10 @@
 //! - `skewed` pairs a common value with a rare one, so one long list must
 //!   catch up to a short one.
 //!
-//! `engine` runs the same workload as command text, parsed and then run in a
-//! `Space` on a `DnfEngine`, so parsing, normalization and locking are
-//! measured too.
+//! The index is keyed by [`FieldId`]s, as a space's engine indexes it.
+//! `engine` runs the same workload as command text, with fields named `k0`,
+//! `k1`, …, parsed and then run in a `Space` on a `DnfEngine`, so parsing,
+//! name resolution, normalization and locking are measured too.
 //!
 //! Run with `cargo bench`. To compare two versions, build both in the same
 //! tree with `--save-baseline <name>`, and run the first one again at the end:
@@ -25,7 +26,8 @@ use criterion::{
 };
 use rump::core::assignment::OwnedKeyValue;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::index::ConjunctionIndex;
+use rump::core::index::{ConjunctionIndex, Key};
+use rump::core::schema::FieldId;
 use rump::core::term::{Conjunction, Term};
 use rump::core::value::Value;
 use rump::server::engine::DnfEngine;
@@ -68,8 +70,8 @@ impl Rng {
         (0..n).map(|_| Value::Integer(self.value())).collect()
     }
 
-    /// `n` distinct keys.
-    fn keys(&mut self, n: usize) -> Vec<String> {
+    /// `n` distinct key numbers, below `KEYS`.
+    fn keys(&mut self, n: usize) -> Vec<usize> {
         let mut keys: Vec<usize> = Vec::with_capacity(n);
         while keys.len() < n {
             let k = self.below(KEYS);
@@ -77,29 +79,42 @@ impl Rng {
                 keys.push(k);
             }
         }
-        keys.into_iter().map(|k| format!("k{k}")).collect()
+        keys
     }
 }
 
+/// Key number `k` as the index sees it.
+fn field(k: usize) -> FieldId {
+    FieldId::new(k as u32)
+}
+
+/// Key number `k` as command text names it.
+fn name(k: usize) -> String {
+    format!("k{k}")
+}
+
 /// 1–4 positive terms of 1–3 values each, on distinct keys. One in five also
-/// excludes values on another key, and one in fifty is all-negative.
-fn conjunctions(n: usize) -> Vec<Conjunction> {
+/// excludes values on another key, and one in fifty is all-negative. Each
+/// key number becomes `key` of it.
+fn conjunctions<K: Key>(
+    n: usize,
+    key: impl Fn(usize) -> K,
+) -> Vec<Conjunction<K>> {
     let mut rng = Rng(0x5eed_0001);
     (0..n)
         .map(|_| {
             let positive = if rng.chance(2) { 0 } else { 1 + rng.below(4) };
             let negated = usize::from(positive == 0 || rng.chance(20));
             let keys = rng.keys(positive + negated);
-            let terms: Vec<Term> = keys
+            let terms: Vec<Term<K>> = keys
                 .iter()
                 .enumerate()
-                .map(|(i, key)| {
+                .map(|(i, &k)| {
                     let n = 1 + rng.below(3);
-                    let vs = rng.values(n);
-                    if i < positive {
-                        Term::is_in(key, vs)
-                    } else {
-                        Term::not_in(key, vs)
+                    Term {
+                        key: key(k),
+                        negated: i >= positive,
+                        values: rng.values(n),
                     }
                 })
                 .collect();
@@ -108,19 +123,22 @@ fn conjunctions(n: usize) -> Vec<Conjunction> {
         .collect()
 }
 
-/// 8 keys each, two of them with 2–3 values.
-fn assignments() -> Vec<Vec<OwnedKeyValue>> {
+/// 8 keys each, two of them with 2–3 values. Each key number becomes `key`
+/// of it.
+fn assignments<K: Clone>(
+    key: impl Fn(usize) -> K,
+) -> Vec<Vec<OwnedKeyValue<K>>> {
     let mut rng = Rng(0x5eed_0002);
     (0..ASSIGNMENTS)
         .map(|_| {
             rng.keys(8)
                 .iter()
                 .enumerate()
-                .flat_map(|(i, key)| {
+                .flat_map(|(i, &k)| {
                     let n = if i < 2 { 2 + rng.below(2) } else { 1 };
                     rng.values(n)
                         .into_iter()
-                        .map(|v| OwnedKeyValue::new(key, v))
+                        .map(|v| OwnedKeyValue::from_parts(key(k), v))
                         .collect::<Vec<_>>()
                 })
                 .collect()
@@ -129,11 +147,11 @@ fn assignments() -> Vec<Vec<OwnedKeyValue>> {
 }
 
 /// Every key at its most common values, so every line is a long list.
-fn hot_assignment() -> Vec<OwnedKeyValue> {
+fn hot_assignment() -> Vec<OwnedKeyValue<FieldId>> {
     (0..8)
         .flat_map(|k| {
-            let key = format!("k{k}");
-            [0, 1].map(|v| OwnedKeyValue::new(&key, Value::Integer(v)))
+            [0, 1]
+                .map(|v| OwnedKeyValue::from_parts(field(k), Value::Integer(v)))
         })
         .collect()
 }
@@ -141,14 +159,16 @@ fn hot_assignment() -> Vec<OwnedKeyValue> {
 /// One key at its most common value, one at its rarest. In bucket 2 the
 /// long list keeps skipping ahead to the short one, which is where seeking
 /// beats stepping.
-fn skewed_assignment() -> Vec<OwnedKeyValue> {
+fn skewed_assignment() -> Vec<OwnedKeyValue<FieldId>> {
     vec![
-        OwnedKeyValue::new("k0", Value::Integer(0)),
-        OwnedKeyValue::new("k1", Value::Integer(VALUES as i64 - 1)),
+        OwnedKeyValue::from_parts(field(0), Value::Integer(0)),
+        OwnedKeyValue::from_parts(field(1), Value::Integer(VALUES as i64 - 1)),
     ]
 }
 
-fn index_of(conjunctions: &[Conjunction]) -> ConjunctionIndex {
+fn index_of(
+    conjunctions: &[Conjunction<FieldId>],
+) -> ConjunctionIndex<FieldId> {
     let mut index = ConjunctionIndex::new();
     for c in conjunctions {
         index.insert(c.clone());
@@ -157,13 +177,13 @@ fn index_of(conjunctions: &[Conjunction]) -> ConjunctionIndex {
 }
 
 fn match_iter(c: &mut Criterion) {
-    let assignments = assignments();
+    let assignments = assignments(field);
     let hot = hot_assignment();
     let skewed = skewed_assignment();
 
     let mut group = c.benchmark_group("match_iter");
     for n in SIZES {
-        let index = index_of(&conjunctions(n));
+        let index = index_of(&conjunctions(n, field));
 
         // One iteration runs every assignment, so the time is per batch of
         // `ASSIGNMENTS` queries.
@@ -199,7 +219,7 @@ fn match_iter(c: &mut Criterion) {
 fn insert(c: &mut Criterion) {
     let mut group = c.benchmark_group("insert");
     for n in SIZES {
-        let conjunctions = conjunctions(n);
+        let conjunctions = conjunctions(n, field);
         group.throughput(Throughput::Elements(n as u64));
         group.bench_with_input(
             BenchmarkId::from_parameter(n),
@@ -223,7 +243,7 @@ fn insert(c: &mut Criterion) {
 }
 
 /// `k3 IN {1, 5} AND k7 NOT IN {2}`.
-fn expr_text(c: &Conjunction) -> String {
+fn expr_text(c: &Conjunction<String>) -> String {
     let terms: Vec<String> = c
         .terms()
         .iter()
@@ -237,12 +257,12 @@ fn expr_text(c: &Conjunction) -> String {
     terms.join(" AND ")
 }
 
-fn insert_text(i: usize, c: &Conjunction) -> String {
+fn insert_text(i: usize, c: &Conjunction<String>) -> String {
     format!("INSERT {} MATCHING {{id={i}}}", expr_text(c))
 }
 
 /// `MATCH {k3=1 k3=5 k7=2}`.
-fn match_text(a: &[OwnedKeyValue]) -> String {
+fn match_text(a: &[OwnedKeyValue<String>]) -> String {
     let fields: Vec<String> = a
         .iter()
         .map(|kv| format!("{}={}", kv.key(), kv.value()))
@@ -262,13 +282,13 @@ fn execute(space: &Space, parser: &CommandParser, text: &str) {
 /// client's request costs end to end, short of the network.
 fn engine(c: &mut Criterion) {
     const N: usize = 10_000;
-    let inserts: Vec<String> = conjunctions(N)
+    let inserts: Vec<String> = conjunctions(N, name)
         .iter()
         .enumerate()
         .map(|(i, c)| insert_text(i, c))
         .collect();
     let matches: Vec<String> =
-        assignments().iter().map(|a| match_text(a)).collect();
+        assignments(name).iter().map(|a| match_text(a)).collect();
 
     let parser = CommandParser::new();
     let space = Space::new("bench", DnfEngine::new());
