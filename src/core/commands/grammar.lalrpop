@@ -79,7 +79,7 @@ Describe: Command<'input> = "DESCRIBE" <space:Ident?> =>
 /// The expression is lexed here, with the command keywords, and `Insert`
 /// parses it. Lexing is what lets a string like `'MATCHING'` appear inside
 /// it without ending it.
-pub ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
+ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
 
 /// Everything an expression may contain, a superset of what the expression
 /// grammar accepts today, which rejects the rest. Ordering operators and `-`

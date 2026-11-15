@@ -127,7 +127,7 @@ Values: Vec<Value> = {
 };
 
 /// ::= "{" (Value ("," Value)* ","?)? "}"
-pub ValueSet: Vec<Value> = "{" <Comma<Value>> "}";
+ValueSet: Vec<Value> = "{" <Comma<Value>> "}";
 
 /// ::= (T ("," T)* ","?)?
 Comma<T>: Vec<T> = {
@@ -138,10 +138,10 @@ Comma<T>: Vec<T> = {
 };
 
 /// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
-pub Field: String = <symbol:Ident> => symbol.to_string();
+Field: String = <symbol:Ident> => symbol.to_string();
 
 /// ::= Int | Str
-pub Value: Value = {
+Value: Value = {
     Int => Value::Integer(<>),
     Str => Value::String(<>),
 };
@@ -149,9 +149,9 @@ pub Value: Value = {
 // TODO(#4): the terminal is `[0-9]+`, so negative literals do not lex
 // (`age = -3` is an "Invalid token" error).
 /// ::= IntLit, `[0-9]+`
-pub Int: i64 = <i:IntLit> =>? i64::from_str(i).map_err(|_| ParseError::User {
+Int: i64 = <i:IntLit> =>? i64::from_str(i).map_err(|_| ParseError::User {
     error: ExprError::IntegerOverflow(i.to_string()),
 });
 
 /// ::= StrLit, `'[^']*'` (the lexer drops the quotes)
-pub Str: String = <s:StrLit> => s.to_string();
+Str: String = <s:StrLit> => s.to_string();
