@@ -211,33 +211,40 @@ impl<K: Key> ConjunctionIndex<K> {
         }
     }
 
-    /// `kv`'s posting lists, one [`KeyPostings`] per ordinal posted under
-    /// it: none if nothing is. The key is the index's copy, so the result
-    /// outlives `kv`. The reading half of [`post`](Self::post): the two
-    /// build posting keys the same way.
-    fn postings<'a, Q>(
+    /// Pushes `kv`'s posting lists to `out`, one [`KeyPostings`] per
+    /// ordinal posted under it: none if nothing is. The key is the index's
+    /// copy, so the result outlives `kv`. The reading half of
+    /// [`post`](Self::post): the two build posting keys the same way.
+    ///
+    /// A loop that pushes, not an iterator `out` extends from: a
+    /// `filter_map` that `KeyGroups::new` extended from added instructions
+    /// to every lookup (#46: up to +2.9% on `match_iter`).
+    fn push_postings<'a, Q>(
         &'a self,
         kv: &KeyValue<'_, Q>,
-    ) -> impl Iterator<Item = KeyPostings<'a, K>>
-    where
+        out: &mut Vec<KeyPostings<'a, K>>,
+    ) where
         K: Borrow<Q>,
         Q: Hash + Eq,
     {
         // An ordinal can be missing below one that isn't: `tag ∈ {a} ∧
         // tag ∈ {b}` posts `b` only at 1. So try each.
-        (0..=self.max_ordinal).filter_map(move |ordinal| {
+        for ordinal in 0..=self.max_ordinal {
             let probe = PostingKeyRef {
                 key: &kv.key,
                 ordinal,
                 value: kv.value,
             };
-            let (posting_key, by_size) = self.index.get_key_value(&probe)?;
-            Some(KeyPostings {
-                key: &posting_key.key,
-                ordinal,
-                by_size,
-            })
-        })
+            if let Some((posting_key, by_size)) =
+                self.index.get_key_value(&probe)
+            {
+                out.push(KeyPostings {
+                    key: &posting_key.key,
+                    ordinal,
+                    by_size,
+                });
+            }
+        }
     }
 
     /// Scans only buckets `k` in `0..=min(match lines, largest k)`. A
@@ -345,7 +352,7 @@ impl<'a, K: Key> KeyGroups<'a, K> {
         // unless repeated terms on a key add more.
         let mut kvs = Vec::with_capacity(assignment.len());
         for kv in assignment {
-            kvs.extend(index.postings(kv));
+            index.push_postings(kv, &mut kvs);
         }
         // Stable, so an attribute's values keep their order.
         kvs.sort_by_key(|p| (p.key, p.ordinal));
