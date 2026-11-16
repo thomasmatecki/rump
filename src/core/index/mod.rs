@@ -724,11 +724,11 @@ mod tests {
     fn conjunction_index_doc_example_walkthrough() {
         let index = doc_example();
         let assignment = [
-            OwnedKeyValue::new("age", Value::Integer(3)),
-            OwnedKeyValue::new("gender", Value::from("M")),
-            OwnedKeyValue::new("state", Value::from("CA")),
-            OwnedKeyValue::new("tag", Value::from("b")),
-            OwnedKeyValue::new("tag", Value::from("c")),
+            kv("age", 3),
+            kv("gender", "M"),
+            kv("state", "CA"),
+            kv("tag", "b"),
+            kv("tag", "c"),
         ];
 
         // (age, 0), (gender, 0), (state, 0), (tag, 0) and (tag, 1): five
