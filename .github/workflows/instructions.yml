@@ -88,13 +88,61 @@ jobs:
             cargo bench --bench instructions 2>&1 | tee "$GITHUB_WORKSPACE/instructions.log"
           fi
 
+      # A bar per benchmark: head's change in instructions against base, as
+      # a mermaid chart the run summary renders, then the counts as a table.
+      # The full gungraun output, cache simulation included, is folded below.
       - name: Summarize
         if: always()
         run: |
-          {
-            echo "Head \`${head:0:7}\` vs base \`${base:0:7}\`: instructions, and the cache simulation's hits and estimated cycles. The second column is base."
-            echo
-            echo '```text'
-            grep -E '^instructions::|Instructions:|Estimated Cycles:|Gungraun result' instructions.log || cat instructions.log
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'EOF'
+          import os, pathlib, re
+          log = pathlib.Path("instructions.log").read_text() if pathlib.Path("instructions.log").exists() else ""
+          base, head = os.environ["base"][:7], os.environ["head"][:7]
+
+          def short(n):
+              n = int(n)
+              return f"{n // 1000}k" if n % 1000 == 0 else str(n)
+
+          # `instructions::<group>::<bench> n<size>:(...)`, then its
+          # `Instructions: <head>|<base> (...)` line.
+          rows, name = [], None
+          for line in log.splitlines():
+              if m := re.match(r"instructions::(\w+)::(\w+) n(\d+):", line):
+                  size = short(m[3])
+                  label = f"{m[2].removesuffix('_index').replace('_', ' ')} {size}"
+                  name = (f"{m[1]}::{m[2]}", label, size)
+              elif name and (m := re.match(r"\s+Instructions:\s+(\d+)\|(\d+)\s", line)):
+                  h, b = int(m[1]), int(m[2])
+                  rows.append((*name, b, h, 100 * (h / b - 1)))
+                  name = None
+
+          out = [f"### Instructions: head `{head}` vs base `{base}`", ""]
+          if rows:
+              changes = [r[5] for r in rows]
+              pad = max(0.05, (max(changes) - min(changes)) * 0.1)
+              lo, hi = min(0, min(changes)) - pad, max(0, max(changes)) + pad
+              labels = ", ".join(f'"{r[1]}"' for r in rows)
+              bars = ", ".join(f"{c:.3f}" for c in changes)
+              out += [
+                  "Callgrind counts are deterministic, so even small changes are real, not noise.",
+                  "",
+                  "```mermaid",
+                  "xychart-beta",
+                  f'    title "Instructions vs base (%)"',
+                  f"    x-axis [{labels}]",
+                  f'    y-axis "change (%)" {lo:.2f} --> {hi:.2f}',
+                  f"    bar [{bars}]",
+                  "```",
+                  "",
+                  f"| Benchmark | base `{base}` | head `{head}` | change |",
+                  "|---|---:|---:|---:|",
+              ]
+              out += [f"| `{r[0]}` {r[2]} | {r[3]:,} | {r[4]:,} | {r[5]:+.2f}% |" for r in rows]
+          else:
+              out.append("No base counts to compare: the base has no instructions bench, or the run failed before printing any.")
+          details = [l for l in log.splitlines()
+                     if re.match(r"instructions::|\s+(Instructions|L1 Hits|LL Hits|RAM Hits|Estimated Cycles):|Gungraun result", l)]
+          out += ["", "<details><summary>gungraun output: head|base</summary>", "", "```text", *(details or [log]), "```", "", "</details>"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("\n".join(out) + "\n")
+          EOF
