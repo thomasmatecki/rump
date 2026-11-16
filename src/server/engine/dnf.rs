@@ -44,8 +44,18 @@ impl Engine for DnfEngine {
         &self,
         expr: BooleanExpr<FieldId>,
     ) -> Result<DisjunctiveNormalForm<FieldId>, InvalidExpression> {
-        DisjunctiveNormalForm::try_from(expr)
-            .map_err(|e| InvalidExpression(e.to_string()))
+        let dnf = DisjunctiveNormalForm::try_from(expr)
+            .map_err(|e| InvalidExpression(e.to_string()))?;
+        // TODO(#4): the index posts ranges in the next commit.
+        if dnf
+            .iter()
+            .any(|c| c.terms().iter().any(|t| !t.ranges.is_empty()))
+        {
+            return Err(InvalidExpression(
+                "ordering comparisons aren't indexed yet".to_string(),
+            ));
+        }
+        Ok(dnf)
     }
 
     /// Indexes each conjunction of `dnf`, all pointing back at `document`.

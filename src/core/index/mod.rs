@@ -185,6 +185,7 @@ impl<K: Key> ConjunctionIndex<K> {
             let ordinal =
                 u32::try_from(ordinal).expect("u32::MAX `∈` terms on one key");
             self.max_ordinal = self.max_ordinal.max(ordinal);
+            assert!(term.ranges.is_empty(), "ranges aren't indexed yet");
             for value in &term.values {
                 let entry = PostingEntry::new(id, term.negated);
                 let probe = PostingKeyRef {
@@ -1169,6 +1170,7 @@ mod tests {
             key,
             negated,
             values: values.iter().map(|&v| Value::Integer(v)).collect(),
+            ranges: Vec::new(),
         };
         let mut index = ConjunctionIndex::<u32>::new();
         let both = index.insert(
@@ -1264,10 +1266,9 @@ mod tests {
             assignment: &[KeyValue<'_, String>],
         ) -> bool {
             conjunction.terms().iter().all(|t| {
-                let hit = assignment.iter().any(|kv| {
-                    kv.key == t.key
-                        && t.values.iter().any(|v| v.as_ref() == kv.value)
-                });
+                let hit = assignment
+                    .iter()
+                    .any(|kv| kv.key == t.key && t.contains(kv.value));
                 hit != t.negated
             })
         }

@@ -69,6 +69,7 @@ fn is_in(i: usize, values: Vec<Value>) -> Term<FieldId> {
         key: key(i),
         negated: false,
         values,
+        ranges: Vec::new(),
     }
 }
 

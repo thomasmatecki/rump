@@ -82,8 +82,7 @@ Describe: Command<'input> = "DESCRIBE" <space:Ident?> =>
 ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
 
 /// Everything an expression may contain, a superset of what the expression
-/// grammar accepts today, which rejects the rest. Ordering operators are
-/// here already for #4.
+/// grammar accepts, which rejects the rest.
 ExprToken: () = {
     Field => (), IntLit => (), Str => (),
     "AND" => (), "OR" => (), "NOT" => (), "IN" => (),

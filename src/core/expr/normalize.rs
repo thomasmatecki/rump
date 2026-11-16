@@ -164,7 +164,7 @@ mod tests {
 
     use super::*;
     use crate::core::expr::ast::Tree;
-    use crate::core::term::Term;
+    use crate::core::term::{Interval, Term};
 
     impl Term {
         /// Flips `∈`/`∉`, as normalization does to a leaf under an odd
@@ -174,7 +174,7 @@ mod tests {
             self
         }
     }
-    use crate::core::value::Value;
+    use crate::core::value::{Value, ValueRef};
 
     macro_rules! term {
     ($key:expr, In, $($val:expr),+ $(,)?) => {
@@ -466,18 +466,29 @@ mod tests {
     /// Multi-valued: each attribute maps to zero or more values.
     type Assignment = HashMap<&'static str, Vec<i64>>;
 
+    /// Values from `1..=3`; one term in three also holds a range over
+    /// `0..=4`, possibly open-ended.
     fn arb_term() -> impl Strategy<Value = Term> {
+        let end =
+            || prop_oneof![1 => Just(None), 4 => (0i64..=4).prop_map(Some)];
         (
             prop::sample::select(&KEYS[..]),
             any::<bool>(),
             prop::collection::vec(1i64..=3, 0..=3),
+            prop::option::weighted(0.33, (end(), end())),
         )
-            .prop_map(|(key, negated, values)| {
-                Term::new(
+            .prop_map(|(key, negated, values, range)| {
+                let mut term = Term::new(
                     key,
                     negated,
                     values.into_iter().map(Value::from).collect(),
-                )
+                );
+                let bounds = range.map(|(lo, hi)| {
+                    (lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX))
+                });
+                term.ranges
+                    .extend(bounds.and_then(|(lo, hi)| Interval::new(lo, hi)));
+                term
             })
     }
 
@@ -497,8 +508,9 @@ mod tests {
         )
     }
 
+    /// Values from `0..=5`, so some fall outside the terms' ranges.
     fn arb_assignment() -> impl Strategy<Value = Assignment> {
-        prop::collection::vec(prop::collection::vec(1i64..=3, 0..=2), 3)
+        prop::collection::vec(prop::collection::vec(0i64..=5, 0..=2), 3)
             .prop_map(|vs| KEYS.iter().copied().zip(vs).collect())
     }
 
@@ -506,7 +518,7 @@ mod tests {
     fn eval_term(t: &Term, a: &Assignment) -> bool {
         let hit = a[t.key.as_str()]
             .iter()
-            .any(|v| t.values.contains(&Value::Integer(*v)));
+            .any(|&v| t.contains(ValueRef::Integer(v)));
         hit != t.negated
     }
 

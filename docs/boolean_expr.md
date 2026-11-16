@@ -51,9 +51,13 @@ primary     ::= "(" expr ")"
 clause      ::= field "IN" value_set
               | field "NOT" "IN" value_set
               | field eq_op values
-              | values eq_op field ;
+              | values eq_op field
+              | field cmp_op int
+              | int cmp_op field ;
 
 eq_op       ::= "=" | "!=" ;
+
+cmp_op      ::= "<" | "<=" | ">" | ">=" ;
 
 values      ::= value | value_set ;
 
@@ -120,7 +124,7 @@ flowchart LR
 ### clause
 
 A clause always pairs exactly one field with values; the field may be written
-on either side of `=` or `!=`.
+on either side of `=`, `!=` or an ordering comparison.
 
 ```mermaid
 flowchart LR
@@ -130,6 +134,8 @@ flowchart LR
     in --> set[value_set] --> e(( ))
     f --> op1[eq_op] --> vs1[values] --> e
     s --> vs2[values] --> op2[eq_op] --> f2[field] --> e
+    f --> op3[cmp_op] --> i1[int] --> e
+    s --> i2[int] --> op4[cmp_op] --> f2
 ```
 
 ### eq_op
@@ -138,6 +144,16 @@ flowchart LR
 flowchart LR
     s(( )) --> eq(["="]) --> e(( ))
     s --> ne(["!="]) --> e
+```
+
+### cmp_op
+
+```mermaid
+flowchart LR
+    s(( )) --> lt(["<"]) --> e(( ))
+    s --> le(["<="]) --> e
+    s --> gt([">"]) --> e
+    s --> ge([">="]) --> e
 ```
 
 ### values
@@ -219,7 +235,8 @@ grows only with parentheses and `NOT`. `NOT (a AND b) OR c` is
 `[Term(a), Term(b), And(2), Not, Term(c), Or(2)]`.
 
 The grammar builds every clause directly as a `Term` with `In` or `NotIn`
-semantics, with the field on the left:
+semantics, with the field on the left. An ordering comparison becomes
+membership in a range of integers:
 
 | Clause              | Term                     |
 |---------------------|--------------------------|
@@ -230,6 +247,10 @@ semantics, with the field on the left:
 | `f = {v1, v2}`      | `f In [v1, v2]`          |
 | `f != {v1, v2}`     | `f NotIn [v1, v2]`       |
 | `{v1, v2} != f`     | `f NotIn [v1, v2]`       |
+| `f > 20`, `20 < f`  | `f In [21, MAX]`         |
+| `f >= 20`           | `f In [20, MAX]`         |
+| `f < 20`            | `f In [MIN, 19]`         |
+| `f <= 20`           | `f In [MIN, 20]`         |
 
 ## Lexical notes and limitations
 
@@ -249,7 +270,14 @@ semantics, with the field on the left:
   surface as `ParseError::User` and hold the clause as written. These two
   shapes are matched by grammar rules that exist only to report them; they
   are not part of the `clause` EBNF above.
-- **Ordering comparisons** (`<`, `<=`, `>`, `>=`) aren't supported yet, even
-  though the README uses them (#4).
+- **Ordering comparisons** (`<`, `<=`, `>`, `>=`) compare a field with an
+  integer. A string is a parse error (`ExprError::OrderedString`), as are
+  `age < height` (`TwoFields`) and `3 < 4` (`NoField`). A comparison
+  nothing satisfies, such as `age > 9223372036854775807`, is `age IN {}`.
+- **Comparisons on one field aren't intersected.** `age > 20 AND age < 30`
+  is two ranges, `[21, MAX]` and `[MIN, 29]`, each needing some value of
+  `age`, so a document with `age=10` and `age=40` satisfies it, just as
+  `tag = 'a' AND tag = 'b'` needs two values. `NOT age > 20` is
+  `age NotIn [21, MAX]`, so it also holds when `age` is missing.
 
 [commands]: commands.md

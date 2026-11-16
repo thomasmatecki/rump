@@ -17,6 +17,12 @@ pub enum ExprError {
     /// the clause as written.
     #[error("clause {0} compares two fields")]
     TwoFields(String),
+    /// e.g. `name > 'm'`: only integers can be ordered. Holds the clause as
+    /// written.
+    #[error(
+        "clause {0} orders a string; only integers can be compared with <, <=, > or >="
+    )]
+    OrderedString(String),
     /// Expanding to DNF would exceed `limit` conjunctions.
     #[error("expression expands to more than {limit} conjunctions")]
     TooManyConjunctions { limit: usize },

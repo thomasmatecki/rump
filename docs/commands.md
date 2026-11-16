@@ -278,9 +278,8 @@ space nothing has opened is an error, `no space named name`.
 - **The expression is lexed, then parsed.** Any run of `expr_token`s ends the
   expression at `MATCHING`; the boolean expression grammar then rejects what
   it doesn't accept, such as `INSERT city='NYC' and age>=3 MATCHING {id=3}`
-  (lowercase `and`, and ordering comparisons are tracked in #4). Because it
-  is lexed first, a string such as `'MATCHING'` inside the expression does
-  not end it.
+  (lowercase `and`). Because it is lexed first, a string such as
+  `'MATCHING'` inside the expression does not end it.
 - **Errors inside the expression** are command parse errors
   (`CommandError::Expr` for the expression grammar's own errors), with
   positions in the command.
