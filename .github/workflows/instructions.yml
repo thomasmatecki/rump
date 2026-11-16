@@ -127,7 +127,7 @@ jobs:
                   "Callgrind counts are deterministic, so even small changes are real, not noise.",
                   "",
                   "```mermaid",
-                  "xychart-beta",
+                  "xychart-beta horizontal",
                   f'    title "Instructions vs base (%)"',
                   f"    x-axis [{labels}]",
                   f'    y-axis "change (%)" {lo:.2f} --> {hi:.2f}',
