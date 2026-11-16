@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794799262750,
+  "lastUpdate": 1794802703626,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -2700,6 +2700,114 @@ window.BENCHMARK_DATA = {
             "value": 75.33,
             "unit": "% of baseline",
             "extra": "head 34.4 µs, baseline 45.7 µs, noise 11.2%, AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "60b1cd0d66d8e6c3dca5562f511fe6f0051aab82",
+          "message": "[readability] Rename PostingRef to PostingKeyRef (#46)\n\n* [readability] Rename PostingRef to PostingKeyRef; return postings as an iterator\n\nPostingRef read as a reference to a posting; it is a borrowed PostingKey,\nnamed like Value/ValueRef. push_postings filled an out-parameter; it is\nnow `postings`, an iterator KeyGroups::new extends from, and stays beside\n`post` since the two must build posting keys alike.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [performance] Restore push_postings' loop\n\nReturning postings as an iterator that KeyGroups::new extended from\nadded instructions to every lookup: up to +2.9% on match_iter, constant\nper query and largest where queries look up more ordinals. Back to the\nloop that pushes; the PostingKeyRef rename stays.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-15T23:09:57-05:00",
+          "tree_id": "2a7cf4c3ae845b5d48c1ec36c517e2b841096df6",
+          "url": "https://github.com/thomasmatecki/rump/commit/60b1cd0d66d8e6c3dca5562f511fe6f0051aab82"
+        },
+        "date": 1794802702934,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 69.26,
+            "unit": "% of baseline",
+            "extra": "head 3,527.8 µs, baseline 5,093.9 µs, noise 0.5%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 61.06,
+            "unit": "% of baseline",
+            "extra": "head 3,663.9 µs, baseline 6,000.8 µs, noise 0.7%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "insert/1000",
+            "value": 28.6,
+            "unit": "% of baseline",
+            "extra": "head 328.3 µs, baseline 1,148.0 µs, noise 1.0%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "insert/10000",
+            "value": 21.14,
+            "unit": "% of baseline",
+            "extra": "head 2,326.7 µs, baseline 11,004.3 µs, noise 1.4%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "insert/100000",
+            "value": 19.55,
+            "unit": "% of baseline",
+            "extra": "head 22,452.0 µs, baseline 114,860.2 µs, noise 2.6%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 86.37,
+            "unit": "% of baseline",
+            "extra": "head 7.2 µs, baseline 8.3 µs, noise 0.8%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 91.25,
+            "unit": "% of baseline",
+            "extra": "head 109.3 µs, baseline 119.7 µs, noise 0.1%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 89.87,
+            "unit": "% of baseline",
+            "extra": "head 1,263.6 µs, baseline 1,406.1 µs, noise 0.6%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 94.15,
+            "unit": "% of baseline",
+            "extra": "head 373.6 µs, baseline 396.8 µs, noise 1.6%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 93.59,
+            "unit": "% of baseline",
+            "extra": "head 3,219.2 µs, baseline 3,439.7 µs, noise 0.1%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 90.71,
+            "unit": "% of baseline",
+            "extra": "head 27,555.4 µs, baseline 30,376.5 µs, noise 0.0%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 95.8,
+            "unit": "% of baseline",
+            "extra": "head 0.4 µs, baseline 0.5 µs, noise 0.1%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 89.04,
+            "unit": "% of baseline",
+            "extra": "head 2.4 µs, baseline 2.7 µs, noise 0.6%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 92.26,
+            "unit": "% of baseline",
+            "extra": "head 25.4 µs, baseline 27.6 µs, noise 1.8%, Intel(R) Xeon(R) 6975P-C"
           }
         ]
       }
