@@ -96,12 +96,12 @@ impl<E: Engine> Space<E> {
         let schema = read(&self.schema);
         let new = schema.additions(&attributes)?;
         let expr = if new.is_empty() {
-            to_ids(&schema, expr)
+            expr.to_ids(&schema)
         } else {
             drop(schema);
             let mut schema = write(&self.schema);
             schema.add(&new)?;
-            to_ids(&schema, expr)
+            expr.to_ids(&schema)
         };
         let engine = read(&self.engine);
         Ok(engine.prepare(expr)?)
@@ -119,13 +119,6 @@ impl<E: Engine> Space<E> {
             .filter_map(|kv| Some(KeyValue::new(schema.id(kv.key)?, kv.value)))
             .collect()
     }
-}
-
-/// `expr` with each field name replaced by its id in `schema`, which has
-/// every name that a value types. A name compared only with `{}` has none
-/// and gets [`FieldId::UNTYPED`].
-fn to_ids(schema: &Schema, expr: BooleanExpr) -> BooleanExpr<FieldId> {
-    expr.map_keys(|name| schema.id(&name).unwrap_or(FieldId::UNTYPED))
 }
 
 #[cfg(test)]
