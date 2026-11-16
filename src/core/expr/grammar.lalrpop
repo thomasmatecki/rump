@@ -36,6 +36,7 @@ extern {
         "<=" => Tok::Le,
         ">" => Tok::Gt,
         ">=" => Tok::Ge,
+        "-" => Tok::Minus,
         Ident => Tok::Ident(<&'input str>),
         IntLit => Tok::Int(<&'input str>),
         StrLit => Tok::Str(<&'input str>),
@@ -146,12 +147,22 @@ Value: Value = {
     Str => Value::String(<>),
 };
 
-// TODO(#4): the terminal is `[0-9]+`, so negative literals do not lex
-// (`age = -3` is an "Invalid token" error).
-/// ::= IntLit, `[0-9]+`
-Int: i64 = <i:IntLit> =>? i64::from_str(i).map_err(|_| ParseError::User {
-    error: ExprError::IntegerOverflow(i.to_string()),
-});
+/// ::= "-"? IntLit, with IntLit `[0-9]+`
+///
+/// The sign is parsed with the digits, so `-9223372036854775808`
+/// (`i64::MIN`) fits although its magnitude doesn't. `-` is its own token,
+/// so `- 3` is `-3` too.
+Int: i64 = {
+    <i:IntLit> =>? i64::from_str(i).map_err(|_| ParseError::User {
+        error: ExprError::IntegerOverflow(i.to_string()),
+    }),
+    "-" <i:IntLit> =>? {
+        let lit = format!("-{i}");
+        i64::from_str(&lit).map_err(|_| ParseError::User {
+            error: ExprError::IntegerOverflow(lit),
+        })
+    },
+};
 
 /// ::= StrLit, `'[^']*'` (the lexer drops the quotes)
 Str: String = <s:StrLit> => s.to_string();

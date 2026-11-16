@@ -32,6 +32,23 @@ fn insert_then_match() {
     );
 }
 
+/// `-3` in an expression, an assignment and a document is the same integer.
+#[test]
+fn negative_integers_match() {
+    let output = session(
+        "INSERT temp=-3 MATCHING {id=-1}\n\
+         INSERT temp IN {-4, 5} MATCHING {id=2}\n\
+         MATCH {temp=-3};\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<[\n    {id=-1}\n]\n\
+         default> \n"
+    );
+}
+
 #[test]
 fn errors_do_not_end_the_session() {
     let output =

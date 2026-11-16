@@ -62,7 +62,7 @@ value_set   ::= "{" [ value { "," value } [ "," ] ] "}" ;
 value       ::= int | str ;
 
 field       ::= /[a-zA-Z_][a-zA-Z0-9_]*/ ;
-int         ::= /[0-9]+/ ;
+int         ::= [ "-" ] /[0-9]+/ ;
 str         ::= /'[^']*'/ ;
 ```
 
@@ -239,8 +239,9 @@ semantics, with the field on the left:
   tokens, these words can't be used as field names.
 - **Strings** are single-quoted, with no escape sequences. A string can't
   contain `'`.
-- **Integers** are non-negative decimal `i64` values. `-3` doesn't lex
-  (#4). A literal that overflows `i64` is a parse error
+- **Integers** are decimal `i64` values with an optional `-`, from
+  `-9223372036854775808` to `9223372036854775807`. The `-` is its own token,
+  so `- 3` is also `-3`. A literal outside that range is a parse error
   (`ExprError::IntegerOverflow`).
 - **Clauses without exactly one field** are rejected by the grammar with a
   specific error rather than a generic syntax error: `3 = 4` is

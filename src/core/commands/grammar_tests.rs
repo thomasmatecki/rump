@@ -120,6 +120,18 @@ fn parse_match_allows_repeated_keys() {
 }
 
 #[test]
+fn parse_match_negative_integers() {
+    let c = grammar::CommandParser::new()
+        .parse_str("MATCH {age=-3 low=-9223372036854775808}");
+    assert_eq!(
+        c.unwrap(),
+        Command::Match {
+            assignment: vec![kv("age", -3), kv("low", i64::MIN)],
+        }
+    );
+}
+
+#[test]
 fn parse_match_integer_overflow_is_an_error() {
     let c = grammar::CommandParser::new()
         .parse_str("MATCH {age=99999999999999999999}");
