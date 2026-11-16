@@ -82,8 +82,8 @@ Describe: Command<'input> = "DESCRIBE" <space:Ident?> =>
 ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
 
 /// Everything an expression may contain, a superset of what the expression
-/// grammar accepts today, which rejects the rest. Ordering operators and `-`
-/// are here already for #4.
+/// grammar accepts today, which rejects the rest. Ordering operators are
+/// here already for #4.
 ExprToken: () = {
     Field => (), IntLit => (), Str => (),
     "AND" => (), "OR" => (), "NOT" => (), "IN" => (),
@@ -119,11 +119,17 @@ OwnedField: (String, Value) = <key:Field> "=" <value:Value> =>
 /// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
 Field: &'input str = <Ident>;
 
-/// ::= Int | Str
+/// ::= "-"? IntLit | Str, signed as in the expression grammar's `Int`
 Value: ValueRef<'input> = {
     <i:IntLit> =>? i64::from_str(i).map(ValueRef::Integer).map_err(|_| ParseError::User {
         error: CommandError::IntegerOverflow(i.to_string()),
     }),
+    "-" <i:IntLit> =>? {
+        let lit = format!("-{i}");
+        i64::from_str(&lit).map(ValueRef::Integer).map_err(|_| ParseError::User {
+            error: CommandError::IntegerOverflow(lit),
+        })
+    },
     <Str> => ValueRef::String(<>),
 };
 

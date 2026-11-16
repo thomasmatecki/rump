@@ -65,7 +65,7 @@ field_value ::= field "=" value ;
 value       ::= int | str ;
 
 field       ::= /[a-zA-Z_][a-zA-Z0-9_]*/ ;
-int         ::= /[0-9]+/ ;
+int         ::= [ "-" ] /[0-9]+/ ;
 str         ::= /'[^']*'/ ;
 ```
 

@@ -366,6 +366,28 @@ fn parse_integer_overflow_is_an_error_not_a_panic() {
 }
 
 #[test]
+fn parse_negative_integer_literal() {
+    let s = grammar::ExprParser::new().parse_str("age = -3");
+    assert_eq!(s.unwrap(), term("age", -3));
+}
+
+#[test]
+fn parse_i64_min_literal() {
+    let s = grammar::ExprParser::new().parse_str("age = -9223372036854775808");
+    assert_eq!(s.unwrap(), term("age", i64::MIN));
+}
+
+#[test]
+fn parse_negative_integer_overflow_keeps_the_sign() {
+    let s = grammar::ExprParser::new().parse_str("age = -9223372036854775809");
+    assert!(matches!(
+        s,
+        Err(ParseError::User { error: ExprError::IntegerOverflow(ref lit) })
+            if lit == "-9223372036854775809"
+    ));
+}
+
+#[test]
 fn parse_field_equal_field_is_an_error_not_a_panic() {
     let s = grammar::ExprParser::new().parse_str("age = state");
     assert_eq!(
@@ -440,15 +462,6 @@ fn long_or_chain_does_not_overflow_the_stack() {
 }
 
 // ---- Known defects ----------------------------------------------------
-
-/// TODO(#4): the `Int` terminal is `[0-9]+`, so a negative literal
-/// does not lex.
-#[test]
-#[ignore = "#4"]
-fn parse_negative_integer_literal() {
-    let s = grammar::ExprParser::new().parse_str("age = -3");
-    assert_eq!(s.unwrap(), term("age", -3));
-}
 
 /// TODO(#4): the README advertises `age>=3`, but the grammar has no
 /// ordering comparison operators.
