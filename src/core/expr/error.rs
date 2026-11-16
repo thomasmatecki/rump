@@ -26,6 +26,12 @@ pub enum ExprError {
     /// Expanding to DNF would exceed `limit` conjunctions.
     #[error("expression expands to more than {limit} conjunctions")]
     TooManyConjunctions { limit: usize },
+    /// A conjunction would have more than `limit` `∈` terms on one key,
+    /// e.g. a very long `tag = 'a' AND tag = 'b' AND …`.
+    #[error(
+        "expression has more than {limit} terms on one field in a conjunction"
+    )]
+    TooManyTermsOnKey { limit: usize },
     /// From the lexer: input no token starts with.
     #[error(transparent)]
     Lex(#[from] LexError),

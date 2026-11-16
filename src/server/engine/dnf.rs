@@ -39,23 +39,16 @@ impl Engine for DnfEngine {
     type Prepared = DisjunctiveNormalForm<FieldId>;
 
     /// Normalizes `expr`. Fails if it expands to more than
-    /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS).
+    /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS),
+    /// or has more than
+    /// [`MAX_TERMS_PER_KEY`](crate::core::expr::normalize::MAX_TERMS_PER_KEY)
+    /// `∈` terms on one field in a conjunction.
     fn prepare(
         &self,
         expr: BooleanExpr<FieldId>,
     ) -> Result<DisjunctiveNormalForm<FieldId>, InvalidExpression> {
-        let dnf = DisjunctiveNormalForm::try_from(expr)
-            .map_err(|e| InvalidExpression(e.to_string()))?;
-        // TODO(#4): the index posts ranges in the next commit.
-        if dnf
-            .iter()
-            .any(|c| c.terms().iter().any(|t| !t.ranges.is_empty()))
-        {
-            return Err(InvalidExpression(
-                "ordering comparisons aren't indexed yet".to_string(),
-            ));
-        }
-        Ok(dnf)
+        DisjunctiveNormalForm::try_from(expr)
+            .map_err(|e| InvalidExpression(e.to_string()))
     }
 
     /// Indexes each conjunction of `dnf`, all pointing back at `document`.

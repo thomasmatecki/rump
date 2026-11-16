@@ -1,7 +1,7 @@
 //! Boolean expressions, from text to the DNF the index stores:
 //!
 //! 1. The grammar parses text into an [`ast`] tree, building each clause
-//!    directly as a [`Term`](crate::core::term::Term).
+//!    directly as a [`Term`].
 //! 2. [`normalize`] pushes `NOT` down to the terms (De Morgan), distributes
 //!    `AND` over `OR` in the same pass, and simplifies each conjunction.
 

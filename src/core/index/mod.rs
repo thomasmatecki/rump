@@ -4,6 +4,7 @@
 
 pub mod match_list;
 pub mod posting;
+mod range;
 
 use std::borrow::Borrow;
 use std::hash::Hash;
@@ -97,6 +98,12 @@ impl<T: Hash + Eq + Ord + Clone> Key for T {}
 ///   the 2 that size 2 needs, and matches c5, as it should: `b` meets both
 ///   terms. `{tag=a, tag=c}` matches c5 too, through `(tag, 0, a)` and
 ///   `(tag, 1, c)`.
+/// - A range, from an ordering comparison, posts as a set of values would:
+///   it's split into aligned blocks (`range::blocks`), each posted under
+///   its shift as well as its ordinal; see `PostingKey`. A query looks an
+///   integer up exactly and at each shift its key has blocks at, so
+///   `age ∈ [16, 31]` and `age = 25` meet at one posting key. A range term
+///   is one `∈` term, so it adds 1 to `k` however many blocks it posts.
 pub struct ConjunctionIndex<K> {
     /// Each posting key's lists, by conjunction size. A query looks each of
     /// its key-values up at every ordinal to `max_ordinal`, by a borrowed
@@ -110,7 +117,12 @@ pub struct ConjunctionIndex<K> {
     /// The largest ordinal posted: 0 unless a conjunction repeats a key.
     /// A query looks each key-value up once per ordinal to this, so a
     /// conjunction with many `∈` terms on one key slows every query.
-    max_ordinal: u32,
+    max_ordinal: u16,
+    /// For each key a range has posted blocks on, the shifts of those
+    /// blocks: bit `s - 1` for shift `s`. A query looks an integer value up
+    /// at each, as well as exactly. Empty unless some term has a range, so
+    /// an index without ranges never consults it.
+    shifts: hashbrown::HashMap<K, u64, foldhash::fast::RandomState>,
     /// The largest `k` posted, so queries know which buckets exist.
     max_size: usize,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
@@ -128,6 +140,7 @@ impl<K: Key> ConjunctionIndex<K> {
         Self {
             index: hashbrown::HashMap::default(),
             max_ordinal: 0,
+            shifts: hashbrown::HashMap::default(),
             max_size: 0,
             zero: PostingList::new(),
             inserted: 0,
@@ -149,7 +162,8 @@ impl<K: Key> ConjunctionIndex<K> {
     ///
     /// Panics once ids pass [`PostingEntry::MAX_CONJ_ID`] (about 2.1 billion
     /// conjunctions), the most a packed entry can hold, or if a conjunction
-    /// has more than `u32::MAX` `∈` terms on one key.
+    /// has more than [`MAX_TERMS_PER_KEY`](crate::core::expr::normalize::MAX_TERMS_PER_KEY)
+    /// `∈` terms on one key, which normalization rejects first.
     pub fn insert(&mut self, conjunction: Conjunction<K>) -> ConjunctionId {
         let id = self.inserted;
         self.inserted += 1;
@@ -182,32 +196,82 @@ impl<K: Key> ConjunctionIndex<K> {
                     .take_while(|t| t.key == term.key)
                     .count()
             };
-            let ordinal =
-                u32::try_from(ordinal).expect("u32::MAX `∈` terms on one key");
+            let ordinal = u16::try_from(ordinal)
+                .expect("more than MAX_TERMS_PER_KEY `∈` terms on one key");
             self.max_ordinal = self.max_ordinal.max(ordinal);
-            assert!(term.ranges.is_empty(), "ranges aren't indexed yet");
+            let entry = PostingEntry::new(id, term.negated);
             for value in &term.values {
-                let entry = PostingEntry::new(id, term.negated);
-                let probe = PostingKeyRef {
-                    key: &term.key,
+                self.post_at(
+                    &term.key,
                     ordinal,
-                    value: value.as_ref(),
-                };
-                // Look up by reference first: most posting keys already have
-                // lists, so only a new one pays for a `PostingKey`.
-                let by_size = match self.index.get_mut(&probe) {
-                    Some(by_size) => by_size,
-                    None => self
-                        .index
-                        .entry(PostingKey {
-                            key: term.key.clone(),
-                            ordinal,
-                            value: value.clone(),
-                        })
-                        .or_default(),
-                };
-                // Bucket `k` of this posting key.
-                push_at(by_size, size, entry);
+                    0,
+                    value.as_ref(),
+                    size,
+                    entry,
+                );
+            }
+            for &range in &term.ranges {
+                for block in range::blocks(range) {
+                    let value = ValueRef::Integer(block.value);
+                    self.post_at(
+                        &term.key,
+                        ordinal,
+                        block.shift,
+                        value,
+                        size,
+                        entry,
+                    );
+                    if block.shift > 0 {
+                        self.add_shift(&term.key, block.shift);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Pushes `entry` to bucket `size` of the posting key `(key, ordinal,
+    /// shift, value)`.
+    fn post_at(
+        &mut self,
+        key: &K,
+        ordinal: u16,
+        shift: u8,
+        value: ValueRef<'_>,
+        size: usize,
+        entry: PostingEntry,
+    ) {
+        let probe = PostingKeyRef {
+            key,
+            ordinal,
+            shift,
+            value,
+        };
+        // Look up by reference first: most posting keys already have
+        // lists, so only a new one pays for a `PostingKey`.
+        let by_size = match self.index.get_mut(&probe) {
+            Some(by_size) => by_size,
+            None => self
+                .index
+                .entry(PostingKey {
+                    key: key.clone(),
+                    ordinal,
+                    shift,
+                    value: value.to_owned(),
+                })
+                .or_default(),
+        };
+        // Bucket `k` of this posting key.
+        push_at(by_size, size, entry);
+    }
+
+    /// Records that `key` has blocks at `shift` (1 to 64), so queries look
+    /// its values up there.
+    fn add_shift(&mut self, key: &K, shift: u8) {
+        let bit = 1 << (shift - 1);
+        match self.shifts.get_mut(key) {
+            Some(mask) => *mask |= bit,
+            None => {
+                self.shifts.insert(key.clone(), bit);
             }
         }
     }
@@ -228,23 +292,55 @@ impl<K: Key> ConjunctionIndex<K> {
         K: Borrow<Q>,
         Q: Hash + Eq,
     {
+        // The shifts this key has range blocks at, if `kv`'s value is an
+        // integer: one more lookup per shift, per ordinal.
+        let blocks = match kv.value {
+            ValueRef::Integer(v) if !self.shifts.is_empty() => {
+                self.shifts.get(&kv.key).map(|&mask| (v, mask))
+            }
+            _ => None,
+        };
         // An ordinal can be missing below one that isn't: `tag ∈ {a} ∧
         // tag ∈ {b}` posts `b` only at 1. So try each.
         for ordinal in 0..=self.max_ordinal {
-            let probe = PostingKeyRef {
-                key: &kv.key,
-                ordinal,
-                value: kv.value,
-            };
-            if let Some((posting_key, by_size)) =
-                self.index.get_key_value(&probe)
-            {
-                out.push(KeyPostings {
-                    key: &posting_key.key,
-                    ordinal,
-                    by_size,
-                });
+            self.push_posting(&kv.key, ordinal, 0, kv.value, out);
+            if let Some((v, mut mask)) = blocks {
+                while mask != 0 {
+                    let shift = mask.trailing_zeros() as u8 + 1;
+                    mask &= mask - 1;
+                    let value = ValueRef::Integer(range::block_of(v, shift));
+                    self.push_posting(&kv.key, ordinal, shift, value, out);
+                }
             }
+        }
+    }
+
+    /// Pushes the lists of `(key, ordinal, shift, value)` to `out`, if the
+    /// index has that posting key.
+    #[inline]
+    fn push_posting<'a, Q>(
+        &'a self,
+        key: &Q,
+        ordinal: u16,
+        shift: u8,
+        value: ValueRef<'_>,
+        out: &mut Vec<KeyPostings<'a, K>>,
+    ) where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let probe = PostingKeyRef {
+            key,
+            ordinal,
+            shift,
+            value,
+        };
+        if let Some((posting_key, by_size)) = self.index.get_key_value(&probe) {
+            out.push(KeyPostings {
+                key: &posting_key.key,
+                ordinal,
+                by_size,
+            });
         }
     }
 
@@ -273,18 +369,24 @@ impl<K: Key> Default for ConjunctionIndex<K> {
     }
 }
 
-/// The key of a posting list: a key-value, and the ordinal of the `∈`
-/// terms posted under it among those on their key, from 0. `∉` terms post
-/// at 0.
+/// The key of a posting list: a key-value, the ordinal of the `∈` terms
+/// posted under it among those on their key, from 0, and the shift of a
+/// range's block. `∉` terms post at ordinal 0; values post at shift 0.
 ///
 /// `tag ∈ {a, b} ∧ tag ∈ {b, c}` posts its first term under `(tag, 0, a)`
 /// and `(tag, 0, b)`, and its second under `(tag, 1, b)` and `(tag, 1, c)`.
 /// A query matching `tag=b` gets a line from each, as the conjunction's
 /// size, 2, requires.
 ///
+/// A range posts each of its blocks (see [`range::blocks`]) as a value: at
+/// shift 0 the integer itself, the same key as `field = v`, and above it the
+/// block's prefix, so `age ∈ [16, 31]` is `(age, 0, 4, prefix of 16)`.
+///
 /// The ordinal is part of the key, not an index into the entry, so an entry
 /// stays small (56 B with a [`FieldId`](crate::core::schema::FieldId) key)
-/// and the common case, a key no conjunction repeats, takes one lookup.
+/// and the common case, a key no conjunction repeats, takes one lookup. The
+/// ordinal is a `u16` so the shift fits beside a `FieldId` key without
+/// growing the key past 32 bytes.
 ///
 /// Hashes as its [`PostingKeyRef`]: the fields hash in the same order, the key
 /// as whatever it borrows as (`Borrow`'s contract), and a [`Value`] as its
@@ -292,16 +394,20 @@ impl<K: Key> Default for ConjunctionIndex<K> {
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct PostingKey<K> {
     key: K,
-    ordinal: u32,
+    ordinal: u16,
+    shift: u8,
     value: Value,
 }
+
+const _: () = assert!(size_of::<PostingKey<u32>>() == 32);
 
 /// A borrowed [`PostingKey`], to look one up without copying its key or
 /// value. Its key is any `Q` the index's key borrows as (`String` as `str`).
 #[derive(Hash)]
 struct PostingKeyRef<'a, Q: ?Sized> {
     key: &'a Q,
-    ordinal: u32,
+    ordinal: u16,
+    shift: u8,
     value: ValueRef<'a>,
 }
 
@@ -311,6 +417,7 @@ impl<K: Borrow<Q>, Q: ?Sized + Eq> Equivalent<PostingKey<K>>
     fn equivalent(&self, owned: &PostingKey<K>) -> bool {
         self.key == owned.key.borrow()
             && self.ordinal == owned.ordinal
+            && self.shift == owned.shift
             && self.value == owned.value.as_ref()
     }
 }
@@ -320,7 +427,7 @@ impl<K: Borrow<Q>, Q: ?Sized + Eq> Equivalent<PostingKey<K>>
 /// conjunction size.
 struct KeyPostings<'a, K> {
     key: &'a K,
-    ordinal: u32,
+    ordinal: u16,
     by_size: &'a [PostingList],
 }
 
@@ -1075,6 +1182,7 @@ mod tests {
             let probe = PostingKeyRef {
                 key: "tag",
                 ordinal,
+                shift: 0,
                 value: ValueRef::String(v),
             };
             inverted_index
@@ -1224,6 +1332,114 @@ mod tests {
         assert_eq!(inverted_index.posting_list_count(), before);
     }
 
+    /// `key ∈ [lo, hi]`.
+    fn range(key: &str, lo: i64, hi: i64) -> Term {
+        let mut term = Term::is_in(key, vec![]);
+        term.ranges
+            .push(crate::core::term::Interval::new(lo, hi).unwrap());
+        term
+    }
+
+    #[test]
+    fn conjunction_index_matches_ranges() {
+        let mut index = ConjunctionIndex::new();
+        let r0 = index.insert(conj(vec![range("age", 5, 12)]));
+        let r1 = index.insert(conj(vec![range("age", 20, i64::MAX)]));
+        let r2 = index.insert(conj(vec![Term::is_in("age", vec![8.into()])]));
+        let r3 = index.insert(conj(vec![
+            range("age", 5, 12),
+            Term::is_in("state", vec!["CA".into()]),
+        ]));
+        let matches = |assignment: &[KeyValue<'_, String>]| {
+            let mut ids: Vec<_> = index.match_iter(assignment).collect();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(matches(&[kv("age", 10), kv("state", "CA")]), [r0, r3]);
+        assert_eq!(matches(&[kv("age", 8)]), [r0, r2]);
+        assert_eq!(matches(&[kv("age", 13)]), []);
+        assert_eq!(matches(&[kv("age", 27)]), [r1]);
+        assert_eq!(matches(&[kv("age", i64::MAX)]), [r1]);
+        // A string value is never in a range.
+        assert_eq!(matches(&[kv("age", "10")]), []);
+    }
+
+    /// The example the wiki's RANGE-PREDICATES page traces: its block
+    /// counts, ordinals, shifts and both queries.
+    #[test]
+    fn conjunction_index_range_walkthrough() {
+        let shifts = |r: Term| {
+            let mut s: Vec<u8> = r
+                .ranges
+                .iter()
+                .flat_map(|&iv| range::blocks(iv))
+                .map(|b| b.shift)
+                .collect();
+            s.dedup();
+            s
+        };
+        assert_eq!(
+            range::blocks(range("age", 14, i64::MAX).ranges[0]).count(),
+            219
+        );
+        assert_eq!(
+            range::blocks(range("age", i64::MIN, 29).ranges[0]).count(),
+            23
+        );
+        assert_eq!(shifts(range("age", i64::MIN, 29)), [60, 4, 0]);
+
+        let mut index = ConjunctionIndex::new();
+        let mut r3 = range("age", 14, i64::MAX);
+        r3.negated = true;
+        let r0 = index.insert(conj(vec![range("age", 14, i64::MAX)]));
+        let r1 = index.insert(conj(vec![range("age", i64::MIN, 29)]));
+        let r2c =
+            conj(vec![range("age", 14, i64::MAX), range("age", i64::MIN, 29)]);
+        // `(-∞, 29]` sorts first, so it's ordinal 0.
+        assert_eq!(r2c.terms()[0], range("age", i64::MIN, 29));
+        let r2 = index.insert(r2c);
+        let r3 = index.insert(conj(vec![r3]));
+        assert_eq!(index.max_ordinal, 1);
+        // Shifts 4 to 60.
+        assert_eq!(index.shifts["age"], 0x0888_8888_8888_8888);
+
+        let matches = |assignment: &[KeyValue<'_, String>]| {
+            let mut ids: Vec<_> = index.match_iter(assignment).collect();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(matches(&[kv("age", 25)]), [r0, r1, r2]);
+        assert_eq!(matches(&[kv("age", 10), kv("age", 40)]), [r0, r1, r2]);
+        assert_eq!(matches(&[]), [r3]);
+    }
+
+    /// `age ∉ [21, MAX]`: rejects an age in the range, as an exclusion
+    /// does, and holds without one.
+    #[test]
+    fn conjunction_index_excludes_ranges() {
+        let mut index = ConjunctionIndex::new();
+        let mut excluded = range("age", 21, i64::MAX);
+        excluded.negated = true;
+        let id = index.insert(conj(vec![excluded]));
+        let matches = |assignment: &[KeyValue<'_, String>]| {
+            index.match_iter(assignment).collect::<Vec<_>>()
+        };
+        assert_eq!(matches(&[kv("age", 30)]), []);
+        assert_eq!(matches(&[kv("age", 20)]), [id]);
+        assert_eq!(matches(&[]), [id]);
+    }
+
+    /// Ranges post blocks only under their own key, so other keys' values
+    /// aren't looked up at any shift.
+    #[test]
+    fn conjunction_index_records_shifts_per_key() {
+        let mut index = ConjunctionIndex::new();
+        index.insert(conj(vec![range("age", 0, 1000)]));
+        index.insert(conj(vec![Term::is_in("zip", vec![5.into()])]));
+        assert_eq!(index.shifts.len(), 1);
+        assert_eq!(index.shifts["age"], (1 << 3) | (1 << 7));
+    }
+
     mod brute_force {
         use proptest::prelude::*;
 
@@ -1231,25 +1447,53 @@ mod tests {
 
         const KEYS: [&str; 2] = ["a", "b"];
 
+        /// A range end: small, so ranges overlap the values, or far out,
+        /// so blocks reach high shifts.
+        fn arb_end() -> impl Strategy<Value = i64> {
+            prop_oneof![
+                4 => -2i64..=40,
+                1 => Just(i64::MIN),
+                1 => Just(i64::MAX),
+                1 => any::<i64>(),
+            ]
+        }
+
         /// A term on one of two keys with values from `1..=3`, often
-        /// repeating a key so conjunctions get several terms on one.
+        /// repeating a key so conjunctions get several terms on one. One
+        /// in three also holds a range.
         fn arb_term() -> impl Strategy<Value = Term> {
             (
                 0..KEYS.len(),
                 any::<bool>(),
                 prop::collection::vec(1i64..=3, 0..=2),
+                prop::option::weighted(0.33, (arb_end(), arb_end())),
             )
-                .prop_map(|(k, negated, values)| {
+                .prop_map(|(k, negated, values, range)| {
                     let values =
                         values.into_iter().map(Value::Integer).collect();
-                    Term::new(KEYS[k], negated, values)
+                    let mut term = Term::new(KEYS[k], negated, values);
+                    term.ranges.extend(range.and_then(|(a, b)| {
+                        crate::core::term::Interval::new(a.min(b), a.max(b))
+                    }));
+                    term
                 })
+        }
+
+        /// An assigned value: near the terms' values and ranges, at the
+        /// ends of `i64`, or anywhere.
+        fn arb_value() -> impl Strategy<Value = i64> {
+            prop_oneof![
+                6 => -2i64..=40,
+                1 => Just(i64::MIN),
+                1 => Just(i64::MAX),
+                1 => any::<i64>(),
+            ]
         }
 
         /// Each key with zero to three values.
         fn arb_assignment()
         -> impl Strategy<Value = Vec<KeyValue<'static, String>>> {
-            prop::collection::vec(prop::collection::vec(1i64..=3, 0..=3), 2)
+            prop::collection::vec(prop::collection::vec(arb_value(), 0..=3), 2)
                 .prop_map(|per_key| {
                     KEYS.iter()
                         .zip(per_key)
@@ -1275,7 +1519,7 @@ mod tests {
 
         proptest! {
             /// The index returns exactly the conjunctions an assignment
-            /// satisfies, repeated keys included (#20).
+            /// satisfies, repeated keys (#20) and ranges included.
             #[test]
             fn match_iter_agrees_with_evaluation(
                 conjunctions in prop::collection::vec(

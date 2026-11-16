@@ -11,6 +11,10 @@ use crate::core::term::Conjunction;
 /// cap applies to the raw expansion, before simplification shrinks it.
 pub const MAX_CONJUNCTIONS: usize = 10_000;
 
+/// The most `∈` terms a conjunction may have on one key: the index numbers
+/// them with a `u16` ordinal.
+pub const MAX_TERMS_PER_KEY: usize = u16::MAX as usize + 1;
+
 /// An OR of conjunctions. Empty means `false`. A single empty conjunction
 /// means `true`.
 ///
@@ -67,10 +71,30 @@ impl<K: Ord + Clone + fmt::Debug> TryFrom<BooleanExpr<K>>
                 )
             })
             .collect();
+        for c in &conjunctions {
+            check_terms_per_key(c, MAX_TERMS_PER_KEY)?;
+        }
         // Sorting brings duplicates together without copying any.
         conjunctions.sort_unstable();
         conjunctions.dedup();
         Ok(DisjunctiveNormalForm(conjunctions))
+    }
+}
+
+/// Fails if `c` has more than `limit` `∈` terms on one key. Its terms are
+/// sorted, so each key's are together.
+fn check_terms_per_key<K: Eq>(
+    c: &Conjunction<K>,
+    limit: usize,
+) -> Result<(), ExprError> {
+    let too_many = c
+        .terms()
+        .chunk_by(|a, b| a.key == b.key)
+        .any(|same_key| same_key.iter().filter(|t| !t.negated).count() > limit);
+    if too_many {
+        Err(ExprError::TooManyTermsOnKey { limit })
+    } else {
+        Ok(())
     }
 }
 
@@ -384,6 +408,20 @@ mod tests {
             ExprError::TooManyConjunctions {
                 limit: MAX_CONJUNCTIONS
             }
+        );
+    }
+
+    #[test]
+    fn too_many_terms_on_one_key_is_an_error() {
+        let expr = and!(term!("tag", In, "a"), term!("tag", In, "b"));
+        let c = DisjunctiveNormalForm::try_from(BooleanExpr::from(expr))
+            .unwrap()
+            .0
+            .remove(0);
+        assert_eq!(check_terms_per_key(&c, 2), Ok(()));
+        assert_eq!(
+            check_terms_per_key(&c, 1),
+            Err(ExprError::TooManyTermsOnKey { limit: 1 })
         );
     }
 
