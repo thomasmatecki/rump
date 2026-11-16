@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794802703626,
+  "lastUpdate": 1794858396513,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -2808,6 +2808,114 @@ window.BENCHMARK_DATA = {
             "value": 92.26,
             "unit": "% of baseline",
             "extra": "head 25.4 µs, baseline 27.6 µs, noise 1.8%, Intel(R) Xeon(R) 6975P-C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "8f6624b9a3eca392f87ead4d253f12bb61338216",
+          "message": "Bump wiki: PERFORMANCE-PLAN and #48 in ISSUES\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-16T19:36:55Z",
+          "tree_id": "037e2132636b00e65f23ad4b31d97dfa85ecabb8",
+          "url": "https://github.com/thomasmatecki/rump/commit/8f6624b9a3eca392f87ead4d253f12bb61338216"
+        },
+        "date": 1794858396037,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 70.61,
+            "unit": "% of baseline",
+            "extra": "head 4,987.0 µs, baseline 7,062.4 µs, noise 2.9%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 59.31,
+            "unit": "% of baseline",
+            "extra": "head 4,104.3 µs, baseline 6,919.7 µs, noise 0.8%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 28.4,
+            "unit": "% of baseline",
+            "extra": "head 433.5 µs, baseline 1,526.6 µs, noise 0.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 22.9,
+            "unit": "% of baseline",
+            "extra": "head 3,374.4 µs, baseline 14,737.4 µs, noise 1.4%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 20.27,
+            "unit": "% of baseline",
+            "extra": "head 31,803.0 µs, baseline 156,873.3 µs, noise 5.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 88.46,
+            "unit": "% of baseline",
+            "extra": "head 10.1 µs, baseline 11.4 µs, noise 1.7%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 90.36,
+            "unit": "% of baseline",
+            "extra": "head 139.6 µs, baseline 154.5 µs, noise 0.2%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 86.22,
+            "unit": "% of baseline",
+            "extra": "head 1,463.3 µs, baseline 1,697.2 µs, noise 12.6%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 83.88,
+            "unit": "% of baseline",
+            "extra": "head 395.7 µs, baseline 471.7 µs, noise 0.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 89.36,
+            "unit": "% of baseline",
+            "extra": "head 3,548.6 µs, baseline 3,971.0 µs, noise 1.5%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 87.88,
+            "unit": "% of baseline",
+            "extra": "head 30,699.8 µs, baseline 34,931.8 µs, noise 0.9%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 91.65,
+            "unit": "% of baseline",
+            "extra": "head 0.6 µs, baseline 0.7 µs, noise 4.1%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 81.1,
+            "unit": "% of baseline",
+            "extra": "head 3.4 µs, baseline 4.2 µs, noise 0.7%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 84.25,
+            "unit": "% of baseline",
+            "extra": "head 36.3 µs, baseline 43.1 µs, noise 2.1%, AMD EPYC 7763 64-Core Processor"
           }
         ]
       }
