@@ -100,7 +100,7 @@ impl<T: Hash + Eq + Ord + Clone> Key for T {}
 pub struct ConjunctionIndex<K> {
     /// Each posting key's lists, by conjunction size. A query looks each of
     /// its key-values up at every ordinal to `max_ordinal`, by a borrowed
-    /// [`PostingRef`], then reaches each size bucket by indexing. A
+    /// [`PostingKeyRef`], then reaches each size bucket by indexing. A
     /// [`MatchList`] borrows these lists, so queries copy nothing.
     index: hashbrown::HashMap<
         PostingKey<K>,
@@ -187,7 +187,7 @@ impl<K: Key> ConjunctionIndex<K> {
             self.max_ordinal = self.max_ordinal.max(ordinal);
             for value in &term.values {
                 let entry = PostingEntry::new(id, term.negated);
-                let probe = PostingRef {
+                let probe = PostingKeyRef {
                     key: &term.key,
                     ordinal,
                     value: value.as_ref(),
@@ -213,7 +213,12 @@ impl<K: Key> ConjunctionIndex<K> {
 
     /// Pushes `kv`'s posting lists to `out`, one [`KeyPostings`] per
     /// ordinal posted under it: none if nothing is. The key is the index's
-    /// copy, so the result outlives `kv`.
+    /// copy, so the result outlives `kv`. The reading half of
+    /// [`post`](Self::post): the two build posting keys the same way.
+    ///
+    /// A loop that pushes, not an iterator `out` extends from: a
+    /// `filter_map` that `KeyGroups::new` extended from added instructions
+    /// to every lookup (#46: up to +2.9% on `match_iter`).
     fn push_postings<'a, Q>(
         &'a self,
         kv: &KeyValue<'_, Q>,
@@ -225,7 +230,7 @@ impl<K: Key> ConjunctionIndex<K> {
         // An ordinal can be missing below one that isn't: `tag ∈ {a} ∧
         // tag ∈ {b}` posts `b` only at 1. So try each.
         for ordinal in 0..=self.max_ordinal {
-            let probe = PostingRef {
+            let probe = PostingKeyRef {
                 key: &kv.key,
                 ordinal,
                 value: kv.value,
@@ -280,7 +285,7 @@ impl<K: Key> Default for ConjunctionIndex<K> {
 /// stays small (56 B with a [`FieldId`](crate::core::schema::FieldId) key)
 /// and the common case, a key no conjunction repeats, takes one lookup.
 ///
-/// Hashes as its [`PostingRef`]: the fields hash in the same order, the key
+/// Hashes as its [`PostingKeyRef`]: the fields hash in the same order, the key
 /// as whatever it borrows as (`Borrow`'s contract), and a [`Value`] as its
 /// [`ValueRef`].
 #[derive(Debug, PartialEq, Eq, Hash)]
@@ -293,14 +298,14 @@ struct PostingKey<K> {
 /// A borrowed [`PostingKey`], to look one up without copying its key or
 /// value. Its key is any `Q` the index's key borrows as (`String` as `str`).
 #[derive(Hash)]
-struct PostingRef<'a, Q: ?Sized> {
+struct PostingKeyRef<'a, Q: ?Sized> {
     key: &'a Q,
     ordinal: u32,
     value: ValueRef<'a>,
 }
 
 impl<K: Borrow<Q>, Q: ?Sized + Eq> Equivalent<PostingKey<K>>
-    for PostingRef<'_, Q>
+    for PostingKeyRef<'_, Q>
 {
     fn equivalent(&self, owned: &PostingKey<K>) -> bool {
         self.key == owned.key.borrow()
@@ -1066,7 +1071,7 @@ mod tests {
         ]));
 
         let size_2 = |ordinal, v| {
-            let probe = PostingRef {
+            let probe = PostingKeyRef {
                 key: "tag",
                 ordinal,
                 value: ValueRef::String(v),
