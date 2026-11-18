@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1794858396513,
+  "lastUpdate": 1794974309662,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -2916,6 +2916,114 @@ window.BENCHMARK_DATA = {
             "value": 84.25,
             "unit": "% of baseline",
             "extra": "head 36.3 µs, baseline 43.1 µs, noise 2.1%, AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4a0e78aa932a992ba3ae4df2d68919f90a4b33b6",
+          "message": "Range predicates: ordering comparisons as blocks of integers (#4) (#47)\n\n* [readability] Rename PostingRef to PostingKeyRef; return postings as an iterator\n\nPostingRef read as a reference to a posting; it is a borrowed PostingKey,\nnamed like Value/ValueRef. push_postings filled an out-parameter; it is\nnow `postings`, an iterator KeyGroups::new extends from, and stays beside\n`post` since the two must build posting keys alike.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [performance] Restore push_postings' loop\n\nReturning postings as an iterator that KeyGroups::new extended from\nadded instructions to every lookup: up to +2.9% on match_iter, constant\nper query and largest where queries look up more ordinals. Back to the\nloop that pushes; the PostingKeyRef rename stays.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Parse ordering comparisons into integer ranges\n\n`<`, `<=`, `>` and `>=` compare a field with an integer, on either side,\nand become membership in a closed range: `age > 20` is\n`age ∈ [21, MAX]`. A Term's set is now its values plus integer ranges,\nand simplify's rules work on both: exclusions union, an `∈` set loses\nwhat a `∉` on its key excludes, and implied terms drop. `∈` terms on one\nkey still aren't intersected, since a multi-valued field may satisfy\neach with a different value.\n\nComparing a string is ExprError::OrderedString. The engine rejects\nranges until the index posts them, in the next commit.\n\nPart of #4.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Index ranges as blocks of integers\n\nA range posts as the aligned blocks that tile it, each like a value:\nunder a new `shift` in PostingKey, with the integer itself at shift 0\nand the block's prefix above. Shifts step by 4, so a range takes at most\n~480 blocks and a query value at most 16 more lookups, made only for\nintegers on keys that have blocks (a per-key shift mask). Indexes\nwithout ranges skip the mask.\n\nThe ordinal narrows to u16 so the shift fits and PostingKey stays 32\nbytes with a FieldId key; normalization now rejects more than 65,536\n`∈` terms on one key instead of the index panicking.\n\nThe engine no longer rejects ranges. The wiki's RANGE-PREDICATES page\ntraces an example, checked by conjunction_index_range_walkthrough.\n\nFixes #4\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* rename\n\n* more docs\n\n* refactor",
+          "timestamp": "2026-11-17T22:50:07-05:00",
+          "tree_id": "ae33ce60e0c9389fbfb4033ef0a6455d61dd1669",
+          "url": "https://github.com/thomasmatecki/rump/commit/4a0e78aa932a992ba3ae4df2d68919f90a4b33b6"
+        },
+        "date": 1794974308969,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 72.81,
+            "unit": "% of baseline",
+            "extra": "head 3,737.9 µs, baseline 5,133.5 µs, noise 0.6%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 60.08,
+            "unit": "% of baseline",
+            "extra": "head 3,629.6 µs, baseline 6,040.8 µs, noise 0.8%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "insert/1000",
+            "value": 34.43,
+            "unit": "% of baseline",
+            "extra": "head 396.4 µs, baseline 1,151.1 µs, noise 0.7%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "insert/10000",
+            "value": 29.2,
+            "unit": "% of baseline",
+            "extra": "head 3,230.6 µs, baseline 11,064.3 µs, noise 0.8%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "insert/100000",
+            "value": 29.27,
+            "unit": "% of baseline",
+            "extra": "head 33,894.8 µs, baseline 115,816.3 µs, noise 1.5%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 84.79,
+            "unit": "% of baseline",
+            "extra": "head 7.2 µs, baseline 8.5 µs, noise 2.6%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 90.26,
+            "unit": "% of baseline",
+            "extra": "head 108.9 µs, baseline 120.6 µs, noise 3.0%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 92.44,
+            "unit": "% of baseline",
+            "extra": "head 1,299.3 µs, baseline 1,405.6 µs, noise 1.0%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 90.6,
+            "unit": "% of baseline",
+            "extra": "head 358.4 µs, baseline 395.5 µs, noise 0.5%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 92.35,
+            "unit": "% of baseline",
+            "extra": "head 3,162.6 µs, baseline 3,424.5 µs, noise 0.1%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 89.41,
+            "unit": "% of baseline",
+            "extra": "head 27,237.9 µs, baseline 30,463.0 µs, noise 0.2%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 83.48,
+            "unit": "% of baseline",
+            "extra": "head 0.4 µs, baseline 0.5 µs, noise 0.4%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 79.89,
+            "unit": "% of baseline",
+            "extra": "head 2.1 µs, baseline 2.7 µs, noise 0.4%, Intel(R) Xeon(R) 6975P-C"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 80.89,
+            "unit": "% of baseline",
+            "extra": "head 21.8 µs, baseline 26.9 µs, noise 1.0%, Intel(R) Xeon(R) 6975P-C"
           }
         ]
       }
