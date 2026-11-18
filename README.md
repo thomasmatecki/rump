@@ -6,9 +6,9 @@
 ██║  ██║╚██████╔╝██║ ╚═╝ ██║██║
 ╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝╚═╝
 ```
-`RUMP` is a boolean expression database. In essence, it is a queriable map from boolean expressions to documents. 
+`RUMP` is a boolean expression index. In essence, it is a queriable map from boolean expressions to documents. 
 
-It is designed with rule engines, stream filtering and decision systems in mind.
+It is designed with rule engines, stream filtering and decision systems in mind. 
 
 Most simply:
 ```

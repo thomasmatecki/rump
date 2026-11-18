@@ -1,0 +1,167 @@
+//! The wire format: commands as FlatBuffers, for clients in any language.
+//!
+//! The types are generated from `schema/command.fbs` into `generated.rs`,
+//! which is committed, so building rump doesn't need `flatc`. They are views: each reads its fields out of the message's
+//! bytes when asked, without copying them. Read a message with
+//! [`root_as_request`], which verifies it first.
+//!
+//! After changing the schema, regenerate with `scripts/generate-wire.sh`. It
+//! needs the `flatc` that `.devcontainer/install-flatc.sh` installs, the same
+//! version as the `flatbuffers` crate. CI runs it with `--check` and fails if
+//! this file is out of date.
+
+// Generated code is neither formatted nor linted: `flatc` owns its style.
+#[rustfmt::skip]
+#[allow(clippy::all)]
+mod generated;
+
+pub use generated::rump::wire::*;
+
+#[cfg(test)]
+mod tests {
+    use flatbuffers::FlatBufferBuilder;
+
+    use super::*;
+
+    /// `INSERT city IN {'NYC', 'ATL'} AND (age > 20 OR NOT age = 3)
+    /// MATCHING {id=8, name='x'}`, encoded as a client would.
+    fn insert() -> Vec<u8> {
+        let mut b = FlatBufferBuilder::new();
+        let city = b.create_string("city");
+        let nyc = b.create_string("NYC");
+        let atl = b.create_string("ATL");
+        let strings = b.create_vector(&[nyc, atl]);
+        let city_in = Term::create(
+            &mut b,
+            &TermArgs {
+                key: Some(city),
+                strings: Some(strings),
+                ..Default::default()
+            },
+        );
+        let age = b.create_string("age");
+        let ranges = b.create_vector(&[Interval::new(21, i64::MAX)]);
+        let age_gt = Term::create(
+            &mut b,
+            &TermArgs {
+                key: Some(age),
+                ranges: Some(ranges),
+                ..Default::default()
+            },
+        );
+        let three = b.create_vector(&[3i64]);
+        let age_eq = Term::create(
+            &mut b,
+            &TermArgs {
+                key: Some(age),
+                ints: Some(three),
+                ..Default::default()
+            },
+        );
+        let terms = b.create_vector(&[city_in, age_gt, age_eq]);
+        let ops = b.create_vector(&[
+            Op::new(OpKind::Term, 0),
+            Op::new(OpKind::Term, 0),
+            Op::new(OpKind::Term, 0),
+            Op::new(OpKind::Not, 0),
+            Op::new(OpKind::Or, 2),
+            Op::new(OpKind::And, 2),
+        ]);
+        let expr = Expr::create(
+            &mut b,
+            &ExprArgs {
+                ops: Some(ops),
+                terms: Some(terms),
+            },
+        );
+
+        let id = b.create_string("id");
+        let eight = Int::create(&mut b, &IntArgs { value: 8 });
+        let id_field = Field::create(
+            &mut b,
+            &FieldArgs {
+                key: Some(id),
+                value_type: Value::Int,
+                value: Some(eight.as_union_value()),
+            },
+        );
+        let name = b.create_string("name");
+        let x = b.create_string("x");
+        let x = Str::create(&mut b, &StrArgs { value: Some(x) });
+        let name_field = Field::create(
+            &mut b,
+            &FieldArgs {
+                key: Some(name),
+                value_type: Value::Str,
+                value: Some(x.as_union_value()),
+            },
+        );
+        let fields = b.create_vector(&[id_field, name_field]);
+        let document = Document::create(
+            &mut b,
+            &DocumentArgs {
+                fields: Some(fields),
+            },
+        );
+
+        let insert = Insert::create(
+            &mut b,
+            &InsertArgs {
+                expr: Some(expr),
+                document: Some(document),
+            },
+        );
+        let request = Request::create(
+            &mut b,
+            &RequestArgs {
+                command_type: Command::Insert,
+                command: Some(insert.as_union_value()),
+            },
+        );
+        finish_request_buffer(&mut b, request);
+        b.finished_data().to_vec()
+    }
+
+    #[test]
+    fn insert_reads_back_as_written() {
+        let bytes = insert();
+        assert!(request_buffer_has_identifier(&bytes));
+        let request = root_as_request(&bytes).unwrap();
+        let insert = request.command_as_insert().unwrap();
+
+        let expr = insert.expr();
+        let kinds: Vec<_> = expr.ops().iter().map(|op| op.kind()).collect();
+        assert_eq!(
+            kinds,
+            [
+                OpKind::Term,
+                OpKind::Term,
+                OpKind::Term,
+                OpKind::Not,
+                OpKind::Or,
+                OpKind::And
+            ]
+        );
+        let terms = expr.terms().unwrap();
+        assert_eq!(terms.len(), 3);
+        let city = terms.get(0);
+        assert_eq!(city.key(), "city");
+        let strings: Vec<_> = city.strings().unwrap().iter().collect();
+        assert_eq!(strings, ["NYC", "ATL"]);
+        let range = terms.get(1).ranges().unwrap().get(0);
+        assert_eq!((range.lo(), range.hi()), (21, i64::MAX));
+        let ints: Vec<_> = terms.get(2).ints().unwrap().iter().collect();
+        assert_eq!(ints, [3]);
+
+        let fields = insert.document().fields().unwrap();
+        assert_eq!(fields.get(0).key(), "id");
+        assert_eq!(fields.get(0).value_as_int().unwrap().value(), 8);
+        assert_eq!(fields.get(1).value_as_str().unwrap().value(), "x");
+    }
+
+    #[test]
+    fn a_truncated_message_is_rejected() {
+        let bytes = insert();
+        assert!(root_as_request(&bytes[..bytes.len() - 8]).is_err());
+    }
+}

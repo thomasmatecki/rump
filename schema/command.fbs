@@ -1,0 +1,121 @@
+// Commands a client sends a rump server, as FlatBuffers.
+//
+// A command arrives already parsed, so the server doesn't parse text, and
+// it reads the buffer in place: strings and integer vectors are borrowed
+// from it, not copied. Only `INSERT` is defined so far.
+//
+// Compile with `flatc --rust -o <dir> schema/command.fbs`. The generated
+// code must come from the same flatc version as the `flatbuffers` crate;
+// `.devcontainer/install-flatc.sh` installs it.
+
+namespace rump.wire;
+
+file_identifier "RUMP";
+file_extension "rump";
+
+// ---- Values ----------------------------------------------------------
+
+table Int {
+  value: long;
+}
+
+table Str {
+  value: string (required);
+}
+
+/// One attribute value: an integer or a string. FlatBuffers unions hold
+/// tables, so each kind is wrapped in one.
+union Value { Int, Str }
+
+/// The integers `lo..=hi`, from an ordering comparison: `age > 20` is
+/// `[21, 9223372036854775807]`. A struct, so a vector of them is stored
+/// inline.
+struct Interval {
+  lo: long;
+  hi: long;
+}
+
+// ---- Expressions -----------------------------------------------------
+
+/// `key ∈ set`, or `key ∉ set` when `negated`. The set is `ints`, `strings`
+/// and every integer in `ranges` together. The grammar only ever fills one
+/// kind of value per term; the server's type check rejects a mix, as it
+/// does for parsed text.
+///
+/// Values are split by type rather than stored as a vector of `Value`, so
+/// integers are one inline vector the server reads without unpacking.
+table Term {
+  key: string (required);
+  negated: bool;
+  ints: [long];
+  strings: [string];
+  ranges: [Interval];
+}
+
+enum OpKind : ubyte {
+  /// The next term in `Expr.terms`.
+  Term,
+  /// Negates the subtree before it.
+  Not,
+  /// Joins the `arity` subtrees before it with AND.
+  And,
+  /// Joins the `arity` subtrees before it with OR.
+  Or,
+}
+
+/// One step of an expression in post-order.
+struct Op {
+  kind: OpKind;
+  /// For `And` and `Or`: how many subtrees they join. 0 otherwise.
+  arity: uint;
+}
+
+/// A boolean expression, laid out as rump stores one: `ops` in post-order,
+/// each operator after its operands. A `Term` op takes the next entry of
+/// `terms`, so `terms` has exactly one entry per `Term` op, in order.
+///
+/// `NOT (a AND b) OR c` is
+///
+/// ```text
+/// ops:   [Term, Term, And(2), Not, Term, Or(2)]
+/// terms: [a, b, c]
+/// ```
+///
+/// The server checks the shape when it reads one: every operator has its
+/// operands, one subtree is left at the end, and the term count matches.
+table Expr {
+  ops: [Op] (required);
+  terms: [Term];
+}
+
+// ---- Documents -------------------------------------------------------
+
+/// One `key=value` of a document. Keys are unique within a document; the
+/// server rejects a repeat, as it does for parsed text.
+table Field {
+  key: string (required);
+  value: Value;
+}
+
+/// What an `INSERT` stores and a `MATCH` returns, fields in written order.
+table Document {
+  fields: [Field];
+}
+
+// ---- Commands --------------------------------------------------------
+
+/// `INSERT <expr> MATCHING <document>`: store `document` under `expr`.
+table Insert {
+  expr: Expr (required);
+  document: Document (required);
+}
+
+/// Every command a client can send. `Match` and `Describe` come later.
+union Command { Insert }
+
+/// One message from a client.
+table Request {
+  command: Command;
+}
+
+root_type Request;

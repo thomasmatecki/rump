@@ -14,6 +14,9 @@ fi
 
 rustup component add rustfmt clippy
 
+# The FlatBuffers schema compiler, for the wire format in `schema/`.
+bash "$(dirname "$(realpath "$0")")/install-flatc.sh"
+
 # `cargo bench --bench instructions` needs the runner of the same version as
 # the gungraun crate in Cargo.lock.
 cargo install gungraun-runner --version "$(cargo metadata --format-version=1 --locked | jq -r '.packages[] | select(.name == "gungraun") | .version')"

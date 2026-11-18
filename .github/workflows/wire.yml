@@ -1,0 +1,42 @@
+name: Wire
+# Checks that src/core/wire/generated.rs is what flatc generates from
+# schema/command.fbs. The generated code is committed so that building rump
+# doesn't need flatc; this job builds flatc, as the devcontainer does, at the
+# flatbuffers crate's version, and fails if the committed file is stale.
+# Runs only when one of the files involved changes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - schema/**
+      - src/core/wire/**
+      - scripts/generate-wire.sh
+      - .devcontainer/install-flatc.sh
+      - Cargo.lock
+      - .github/workflows/wire.yml
+  push:
+    branches: [main]
+    paths:
+      - schema/**
+      - src/core/wire/**
+      - scripts/generate-wire.sh
+      - .devcontainer/install-flatc.sh
+      - Cargo.lock
+      - .github/workflows/wire.yml
+
+permissions:
+  contents: read
+
+jobs:
+  generated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # For `cargo metadata`, which reads flatc's version from Cargo.lock.
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install flatc
+        run: bash .devcontainer/install-flatc.sh
+
+      - name: Check the generated code is current
+        run: bash scripts/generate-wire.sh --check
