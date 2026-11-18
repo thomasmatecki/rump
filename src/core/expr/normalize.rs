@@ -4,16 +4,13 @@ use std::fmt;
 
 use crate::core::expr::ast::{BooleanExpr, Op};
 use crate::core::expr::error::ExprError;
+use crate::core::index::MAX_TERMS_PER_KEY;
 use crate::core::term::Conjunction;
 
 /// DNF is exponential in the worst case (`AND` of n two-way `OR`s yields 2ⁿ
 /// conjunctions), so one query could otherwise exhaust CPU and memory. The
 /// cap applies to the raw expansion, before simplification shrinks it.
 pub const MAX_CONJUNCTIONS: usize = 10_000;
-
-/// The most `∈` terms a conjunction may have on one key: the index numbers
-/// them with a `u16` ordinal.
-pub const MAX_TERMS_PER_KEY: usize = u16::MAX as usize + 1;
 
 /// An OR of conjunctions. Empty means `false`. A single empty conjunction
 /// means `true`.

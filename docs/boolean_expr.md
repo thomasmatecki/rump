@@ -271,7 +271,7 @@ membership in a range of integers:
   shapes are matched by grammar rules that exist only to report them; they
   are not part of the `clause` EBNF above.
 - **Ordering comparisons** (`<`, `<=`, `>`, `>=`) compare a field with an
-  integer. A string is a parse error (`ExprError::OrderedString`), as are
+  integer. A string is a parse error (`ExprError::CannotOrderString`), as are
   `age < height` (`TwoFields`) and `3 < 4` (`NoField`). A comparison
   nothing satisfies, such as `age > 9223372036854775807`, is `age IN {}`.
 - **Comparisons on one field aren't intersected.** `age > 20 AND age < 30`

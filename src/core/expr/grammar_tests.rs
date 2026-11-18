@@ -550,7 +550,7 @@ fn parse_ordered_string_is_an_error() {
         assert_eq!(
             grammar::ClauseParser::new().parse_str(text),
             Err(ParseError::User {
-                error: ExprError::OrderedString(text.to_string())
+                error: ExprError::CannotOrderString(text.to_string())
             })
         );
     }

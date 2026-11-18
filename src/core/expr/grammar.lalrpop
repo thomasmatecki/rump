@@ -8,7 +8,7 @@ use crate::core::lexer::Tok;
 use crate::core::value::Value;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::error::ExprError;
-use crate::core::expr::ordered;
+use crate::core::expr::comparison_term;
 use crate::core::term::{Comparison, Term};
 
 // `expr` is the expression being built. The rules below append to it in

@@ -24,6 +24,15 @@ pub trait Key: Hash + Eq + Ord + Clone {}
 
 impl<T: Hash + Eq + Ord + Clone> Key for T {}
 
+/// An `∈` term's number among the `∈` terms on its key in one conjunction,
+/// from 0. Part of every posting key, so it's small: see `PostingKey`.
+pub type Ordinal = u16;
+
+/// The most `∈` terms a conjunction may have on one key: one per
+/// [`Ordinal`]. Normalization rejects a conjunction with more, before it
+/// reaches the index.
+pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
+
 /// An inverted index for conjunctions: finds the conjunctions an assignment
 /// satisfies. Each key-value pair, with the ordinal of the term it came from
 /// among the `∈` terms on its key, maps to its posting lists, one per
@@ -117,11 +126,21 @@ pub struct ConjunctionIndex<K> {
     /// The largest ordinal posted: 0 unless a conjunction repeats a key.
     /// A query looks each key-value up once per ordinal to this, so a
     /// conjunction with many `∈` terms on one key slows every query.
-    max_ordinal: u16,
-    /// For each key a range has posted blocks on, the shifts of those
-    /// blocks: bit `s - 1` for shift `s`. A query looks an integer value up
-    /// at each, as well as exactly. Empty unless some term has a range, so
-    /// an index without ranges never consults it.
+    max_ordinal: Ordinal,
+    /// For each key a range has posted blocks on, a bit mask of the shifts
+    /// a query must check for that key: bit `s - 1` is set if some block on
+    /// the key is at shift `s` (1 to 64). Shift 0, the exact value, has no
+    /// bit: a query always checks it. A query looks an integer value up at
+    /// each set bit's shift, as well as exactly.
+    ///
+    /// With blocks on `age` at shifts 4 and 8 (blocks of 16 and 256):
+    ///
+    /// ```text
+    /// shifts[age] = 1000_1000      bits 3 and 7: shifts 4 and 8
+    /// ```
+    ///
+    /// Bits are only ever set, never cleared. Empty unless some term has a
+    /// range, so an index without ranges never consults it.
     shifts: hashbrown::HashMap<K, u64, foldhash::fast::RandomState>,
     /// The largest `k` posted, so queries know which buckets exist.
     max_size: usize,
@@ -162,8 +181,8 @@ impl<K: Key> ConjunctionIndex<K> {
     ///
     /// Panics once ids pass [`PostingEntry::MAX_CONJ_ID`] (about 2.1 billion
     /// conjunctions), the most a packed entry can hold, or if a conjunction
-    /// has more than [`MAX_TERMS_PER_KEY`](crate::core::expr::normalize::MAX_TERMS_PER_KEY)
-    /// `∈` terms on one key, which normalization rejects first.
+    /// has more than [`MAX_TERMS_PER_KEY`] `∈` terms on one key, which
+    /// normalization rejects first.
     pub fn insert(&mut self, conjunction: Conjunction<K>) -> ConjunctionId {
         let id = self.inserted;
         self.inserted += 1;
@@ -196,7 +215,7 @@ impl<K: Key> ConjunctionIndex<K> {
                     .take_while(|t| t.key == term.key)
                     .count()
             };
-            let ordinal = u16::try_from(ordinal)
+            let ordinal = Ordinal::try_from(ordinal)
                 .expect("more than MAX_TERMS_PER_KEY `∈` terms on one key");
             self.max_ordinal = self.max_ordinal.max(ordinal);
             let entry = PostingEntry::new(id, term.negated);
@@ -234,7 +253,7 @@ impl<K: Key> ConjunctionIndex<K> {
     fn post_at(
         &mut self,
         key: &K,
-        ordinal: u16,
+        ordinal: Ordinal,
         shift: u8,
         value: ValueRef<'_>,
         size: usize,
@@ -264,8 +283,8 @@ impl<K: Key> ConjunctionIndex<K> {
         push_at(by_size, size, entry);
     }
 
-    /// Records that `key` has blocks at `shift` (1 to 64), so queries look
-    /// its values up there.
+    /// Sets `shift`'s bit (1 to 64) in `key`'s mask in `shifts`, so queries
+    /// look its values up at that shift.
     fn add_shift(&mut self, key: &K, shift: u8) {
         let bit = 1 << (shift - 1);
         match self.shifts.get_mut(key) {
@@ -292,8 +311,8 @@ impl<K: Key> ConjunctionIndex<K> {
         K: Borrow<Q>,
         Q: Hash + Eq,
     {
-        // The shifts this key has range blocks at, if `kv`'s value is an
-        // integer: one more lookup per shift, per ordinal.
+        // The bit mask of shifts this key has range blocks at, if `kv`'s
+        // value is an integer: one more lookup per set bit, per ordinal.
         let blocks = match kv.value {
             ValueRef::Integer(v) if !self.shifts.is_empty() => {
                 self.shifts.get(&kv.key).map(|&mask| (v, mask))
@@ -305,6 +324,8 @@ impl<K: Key> ConjunctionIndex<K> {
         for ordinal in 0..=self.max_ordinal {
             self.push_posting(&kv.key, ordinal, 0, kv.value, out);
             if let Some((v, mut mask)) = blocks {
+                // Each set bit, lowest first: its position is `shift - 1`,
+                // and `mask & (mask - 1)` clears it.
                 while mask != 0 {
                     let shift = mask.trailing_zeros() as u8 + 1;
                     mask &= mask - 1;
@@ -321,7 +342,7 @@ impl<K: Key> ConjunctionIndex<K> {
     fn push_posting<'a, Q>(
         &'a self,
         key: &Q,
-        ordinal: u16,
+        ordinal: Ordinal,
         shift: u8,
         value: ValueRef<'_>,
         out: &mut Vec<KeyPostings<'a, K>>,
@@ -394,7 +415,7 @@ impl<K: Key> Default for ConjunctionIndex<K> {
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct PostingKey<K> {
     key: K,
-    ordinal: u16,
+    ordinal: Ordinal,
     shift: u8,
     value: Value,
 }
@@ -406,7 +427,7 @@ const _: () = assert!(size_of::<PostingKey<u32>>() == 32);
 #[derive(Hash)]
 struct PostingKeyRef<'a, Q: ?Sized> {
     key: &'a Q,
-    ordinal: u16,
+    ordinal: Ordinal,
     shift: u8,
     value: ValueRef<'a>,
 }
@@ -427,7 +448,7 @@ impl<K: Borrow<Q>, Q: ?Sized + Eq> Equivalent<PostingKey<K>>
 /// conjunction size.
 struct KeyPostings<'a, K> {
     key: &'a K,
-    ordinal: u16,
+    ordinal: Ordinal,
     by_size: &'a [PostingList],
 }
 

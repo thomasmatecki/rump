@@ -41,7 +41,7 @@ impl Engine for DnfEngine {
     /// Normalizes `expr`. Fails if it expands to more than
     /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS),
     /// or has more than
-    /// [`MAX_TERMS_PER_KEY`](crate::core::expr::normalize::MAX_TERMS_PER_KEY)
+    /// [`MAX_TERMS_PER_KEY`](crate::core::index::MAX_TERMS_PER_KEY)
     /// `∈` terms on one field in a conjunction.
     fn prepare(
         &self,
