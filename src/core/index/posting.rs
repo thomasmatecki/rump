@@ -1,6 +1,13 @@
-//! Posting lists: the per-(key, value) storage of the index.
+//! Posting lists, and the keys the index stores them under: the
+//! per-(key, value) storage of the index.
 
+use std::borrow::Borrow;
 use std::fmt;
+
+use hashbrown::Equivalent;
+
+use super::Ordinal;
+use crate::core::value::{Value, ValueRef};
 
 /// Assigned sequentially on insert, which is what keeps every posting list
 /// sorted without re-sorting.
@@ -65,6 +72,85 @@ impl fmt::Debug for PostingEntry {
 /// Must stay sorted in [`PostingEntry`] order; [`MatchList`](super::match_list::MatchList)
 /// relies on it.
 pub type PostingList = Vec<PostingEntry>;
+
+/// The key of a posting list: a key-value, the ordinal of the `∈` terms
+/// posted under it among those on their key, from 0, and the shift of a
+/// range's block. `∉` terms post at ordinal 0; values post at shift 0.
+///
+/// `tag ∈ {a, b} ∧ tag ∈ {b, c}` posts its first term under `(tag, 0, a)`
+/// and `(tag, 0, b)`, and its second under `(tag, 1, b)` and `(tag, 1, c)`.
+/// A query matching `tag=b` gets a line from each, as the conjunction's
+/// size, 2, requires.
+///
+/// A range posts each of its blocks (see [`blocks`](super::range::blocks)) as a value: at
+/// shift 0 the integer itself, the same key as `field = v`, and above it the
+/// block's prefix, so `age ∈ [16, 31]` is `(age, 0, 4, prefix of 16)`.
+///
+/// The ordinal is part of the key, not an index into the entry, so an entry
+/// stays small (56 B with a [`FieldId`](crate::core::schema::FieldId) key)
+/// and the common case, a key no conjunction repeats, takes one lookup. The
+/// ordinal is a `u16` so the shift fits beside a `FieldId` key without
+/// growing the key past 32 bytes.
+///
+/// Hashes as its [`PostingKeyRef`]: the fields hash in the same order, the key
+/// as whatever it borrows as (`Borrow`'s contract), and a [`Value`] as its
+/// [`ValueRef`].
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub(super) struct PostingKey<K> {
+    pub(super) key: K,
+    pub(super) ordinal: Ordinal,
+    pub(super) shift: u8,
+    pub(super) value: Value,
+}
+
+const _: () = assert!(size_of::<PostingKey<u32>>() == 32);
+
+/// A borrowed [`PostingKey`], to look one up without copying its key or
+/// value. Its key is any `Q` the index's key borrows as (`String` as `str`).
+#[derive(Hash)]
+pub(super) struct PostingKeyRef<'a, Q: ?Sized> {
+    pub(super) key: &'a Q,
+    pub(super) ordinal: Ordinal,
+    pub(super) shift: u8,
+    pub(super) value: ValueRef<'a>,
+}
+
+impl<K: Clone> PostingKeyRef<'_, K> {
+    /// The owned key, for inserting a posting key the index doesn't have
+    /// yet: copies the key, and a string value.
+    pub(super) fn to_owned(&self) -> PostingKey<K> {
+        PostingKey {
+            key: self.key.clone(),
+            ordinal: self.ordinal,
+            shift: self.shift,
+            value: self.value.to_owned(),
+        }
+    }
+}
+
+impl<K: Borrow<Q>, Q: ?Sized + Eq> Equivalent<PostingKey<K>>
+    for PostingKeyRef<'_, Q>
+{
+    fn equivalent(&self, owned: &PostingKey<K>) -> bool {
+        self.key == owned.key.borrow()
+            && self.ordinal == owned.ordinal
+            && self.shift == owned.shift
+            && self.value == owned.value.as_ref()
+    }
+}
+
+/// Appends `entry` to bucket `size` (`k`) of `buckets`, growing it with empty
+/// lists for the buckets in between.
+pub(super) fn push_at(
+    buckets: &mut Vec<PostingList>,
+    size: usize,
+    entry: PostingEntry,
+) {
+    if buckets.len() <= size {
+        buckets.resize_with(size + 1, PostingList::new);
+    }
+    buckets[size].push(entry);
+}
 
 #[cfg(test)]
 mod tests {

@@ -4,18 +4,21 @@
 
 pub mod match_list;
 pub mod posting;
+mod query;
 mod range;
 
 use std::borrow::Borrow;
 use std::hash::Hash;
 
-use hashbrown::Equivalent;
-
 use crate::core::assignment::KeyValue;
-use crate::core::term::Conjunction;
-use crate::core::value::{Value, ValueRef};
-use match_list::{CursorPool, MatchLine, MatchList};
-use posting::{ConjunctionId, PostingEntry, PostingList};
+use crate::core::term::{Conjunction, Interval};
+use crate::core::value::ValueRef;
+use posting::{
+    ConjunctionId, PostingEntry, PostingKey, PostingKeyRef, PostingList,
+    push_at,
+};
+use query::KeyPostings;
+pub use query::MatchIter;
 
 /// What the index needs of a key: to hash and compare it for lookups, to
 /// order a query's pairs into groups, and to copy it into the index. Field
@@ -50,9 +53,9 @@ pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
 ///   (`push_at`), and as `max_size`, the largest `k` inserted.
 /// - **Scanned** by [`MatchIter`], which steps `k` from 0 (`next_size`,
 ///   incremented in `next`) to the smaller of `max_size` and the number of
-///   match lines, and builds one [`MatchList`] per `k` (`start_bucket`,
+///   match lines, and builds one [`MatchList`](match_list::MatchList) per `k` (`start_bucket`,
 ///   `push_lines`).
-/// - **Tested** by [`MatchList`], which yields an id that is on at least `k`
+/// - **Tested** by [`MatchList`](match_list::MatchList), which yields an id that is on at least `k`
 ///   of its lines (its `j` is `k - 1`). Bucket 0 needs one line, which
 ///   `zero` provides.
 ///
@@ -117,7 +120,7 @@ pub struct ConjunctionIndex<K> {
     /// Each posting key's lists, by conjunction size. A query looks each of
     /// its key-values up at every ordinal to `max_ordinal`, by a borrowed
     /// [`PostingKeyRef`], then reaches each size bucket by indexing. A
-    /// [`MatchList`] borrows these lists, so queries copy nothing.
+    /// [`MatchList`](match_list::MatchList) borrows these lists, so queries copy nothing.
     index: hashbrown::HashMap<
         PostingKey<K>,
         Vec<PostingList>,
@@ -230,20 +233,27 @@ impl<K: Key> ConjunctionIndex<K> {
                 );
             }
             for &range in &term.ranges {
-                for block in range::blocks(range) {
-                    let value = ValueRef::Integer(block.value);
-                    self.post_at(
-                        &term.key,
-                        ordinal,
-                        block.shift,
-                        value,
-                        size,
-                        entry,
-                    );
-                    if block.shift > 0 {
-                        self.add_shift(&term.key, block.shift);
-                    }
-                }
+                self.post_range(&term.key, ordinal, range, size, entry);
+            }
+        }
+    }
+
+    /// Posts `range` as the blocks that tile it (see [`range::blocks`]),
+    /// each to bucket `size` like a value, and sets the bits of their
+    /// shifts in `key`'s mask.
+    fn post_range(
+        &mut self,
+        key: &K,
+        ordinal: Ordinal,
+        range: Interval,
+        size: usize,
+        entry: PostingEntry,
+    ) {
+        for block in range::blocks(range) {
+            let value = ValueRef::Integer(block.value);
+            self.post_at(key, ordinal, block.shift, value, size, entry);
+            if block.shift > 0 {
+                self.add_shift(key, block.shift);
             }
         }
     }
@@ -267,20 +277,12 @@ impl<K: Key> ConjunctionIndex<K> {
         };
         // Look up by reference first: most posting keys already have
         // lists, so only a new one pays for a `PostingKey`.
-        let by_size = match self.index.get_mut(&probe) {
-            Some(by_size) => by_size,
-            None => self
-                .index
-                .entry(PostingKey {
-                    key: key.clone(),
-                    ordinal,
-                    shift,
-                    value: value.to_owned(),
-                })
-                .or_default(),
+        let buckets = match self.index.get_mut(&probe) {
+            Some(buckets) => buckets,
+            None => self.index.entry(probe.to_owned()).or_default(),
         };
         // Bucket `k` of this posting key.
-        push_at(by_size, size, entry);
+        push_at(buckets, size, entry);
     }
 
     /// Sets `shift`'s bit (1 to 64) in `key`'s mask in `shifts`, so queries
@@ -356,11 +358,11 @@ impl<K: Key> ConjunctionIndex<K> {
             shift,
             value,
         };
-        if let Some((posting_key, by_size)) = self.index.get_key_value(&probe) {
+        if let Some((posting_key, buckets)) = self.index.get_key_value(&probe) {
             out.push(KeyPostings {
                 key: &posting_key.key,
                 ordinal,
-                by_size,
+                buckets,
             });
         }
     }
@@ -390,289 +392,14 @@ impl<K: Key> Default for ConjunctionIndex<K> {
     }
 }
 
-/// The key of a posting list: a key-value, the ordinal of the `∈` terms
-/// posted under it among those on their key, from 0, and the shift of a
-/// range's block. `∉` terms post at ordinal 0; values post at shift 0.
-///
-/// `tag ∈ {a, b} ∧ tag ∈ {b, c}` posts its first term under `(tag, 0, a)`
-/// and `(tag, 0, b)`, and its second under `(tag, 1, b)` and `(tag, 1, c)`.
-/// A query matching `tag=b` gets a line from each, as the conjunction's
-/// size, 2, requires.
-///
-/// A range posts each of its blocks (see [`range::blocks`]) as a value: at
-/// shift 0 the integer itself, the same key as `field = v`, and above it the
-/// block's prefix, so `age ∈ [16, 31]` is `(age, 0, 4, prefix of 16)`.
-///
-/// The ordinal is part of the key, not an index into the entry, so an entry
-/// stays small (56 B with a [`FieldId`](crate::core::schema::FieldId) key)
-/// and the common case, a key no conjunction repeats, takes one lookup. The
-/// ordinal is a `u16` so the shift fits beside a `FieldId` key without
-/// growing the key past 32 bytes.
-///
-/// Hashes as its [`PostingKeyRef`]: the fields hash in the same order, the key
-/// as whatever it borrows as (`Borrow`'s contract), and a [`Value`] as its
-/// [`ValueRef`].
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct PostingKey<K> {
-    key: K,
-    ordinal: Ordinal,
-    shift: u8,
-    value: Value,
-}
-
-const _: () = assert!(size_of::<PostingKey<u32>>() == 32);
-
-/// A borrowed [`PostingKey`], to look one up without copying its key or
-/// value. Its key is any `Q` the index's key borrows as (`String` as `str`).
-#[derive(Hash)]
-struct PostingKeyRef<'a, Q: ?Sized> {
-    key: &'a Q,
-    ordinal: Ordinal,
-    shift: u8,
-    value: ValueRef<'a>,
-}
-
-impl<K: Borrow<Q>, Q: ?Sized + Eq> Equivalent<PostingKey<K>>
-    for PostingKeyRef<'_, Q>
-{
-    fn equivalent(&self, owned: &PostingKey<K>) -> bool {
-        self.key == owned.key.borrow()
-            && self.ordinal == owned.ordinal
-            && self.shift == owned.shift
-            && self.value == owned.value.as_ref()
-    }
-}
-
-/// One key-value of the assignment that the index contains: its key, the
-/// ordinal of the `∈` terms these lists are for, and their posting lists by
-/// conjunction size.
-struct KeyPostings<'a, K> {
-    key: &'a K,
-    ordinal: Ordinal,
-    by_size: &'a [PostingList],
-}
-
-/// The key-value pairs of an assignment that an index contains, in groups
-/// by attribute.
-///
-/// Each pair has its posting lists, one list for each conjunction size. The
-/// index has no postings for the other pairs of the assignment, so they are
-/// not in a group.
-///
-/// The pairs are in key order. Thus, the values of one attribute are next to
-/// each other, and [`iter`](Self::iter) finds each group with one scan.
-///
-/// [`new`](Self::new) makes the groups one time for each query. It does all
-/// the hash lookups of the query.
-struct KeyGroups<'a, K>(Vec<KeyPostings<'a, K>>);
-
-impl<'a, K: Key> KeyGroups<'a, K> {
-    /// The keys are borrowed from the index's copy, so the groups live as
-    /// long as the index, not the assignment.
-    fn new<Q>(
-        index: &'a ConjunctionIndex<K>,
-        assignment: &[KeyValue<'_, Q>],
-    ) -> Self
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq,
-    {
-        // Sized for every key-value, so dropping unknown ones never grows it,
-        // unless repeated terms on a key add more.
-        let mut kvs = Vec::with_capacity(assignment.len());
-        for kv in assignment {
-            index.push_postings(kv, &mut kvs);
-        }
-        // Stable, so an attribute's values keep their order.
-        kvs.sort_by_key(|p| (p.key, p.ordinal));
-        Self(kvs)
-    }
-
-    /// One slice per (attribute, ordinal): each `∈` term on a key gets its
-    /// own line.
-    fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a, K>]> {
-        self.0
-            .chunk_by(|a, b| (a.key, a.ordinal) == (b.key, b.ordinal))
-    }
-
-    /// Number of groups: distinct attributes, counting each `∈` term on a
-    /// repeated key.
-    fn len(&self) -> usize {
-        self.iter().count()
-    }
-}
-
-/// An interator over matching Conjections' Ids. Returned by
-/// [`ConjunctionIndex::match_iter`]. Scans the buckets in order, one
-/// [`MatchList`] at a time, refilling the same buffers for each.
-pub struct MatchIter<'a, K> {
-    /// The index being queried. Borrowed for the whole query, so it can't
-    /// change until the iterator is dropped. Read for its `zero` list.
-    index: &'a ConjunctionIndex<K>,
-    /// The assignment's attributes that the index knows, each with its
-    /// posting lists by size. Built once in `new`, by the query's only hash
-    /// lookups; every bucket reads it again.
-    groups: KeyGroups<'a, K>,
-    /// The `k` of the bucket `next` starts once `current` runs out.
-    next_size: usize,
-    /// The last `k` to scan: the smaller of the number of attributes and
-    /// the largest `k` in the index. A conjunction needing more attributes
-    /// than the assignment has can't match.
-    max_size: usize,
-    /// At most one line per attribute, plus `zero`. Each bucket reserves
-    /// this much for its lines and order, so only the first bucket
-    /// allocates them.
-    lines_capacity: usize,
-    /// Scratch for `push_lines`: one attribute's non-empty lists in the
-    /// bucket being built. Reused for every attribute and bucket.
-    lists: Vec<&'a [PostingEntry]>,
-    /// Spare cursor buffers for `Merged` lines, handed back between
-    /// buckets so each attribute with several values allocates its buffer
-    /// once per query.
-    pool: CursorPool<'a>,
-    /// The bucket being scanned. Starts as an empty bucket that yields
-    /// nothing, so the first `next` starts bucket 0; each later bucket
-    /// reuses its buffers.
-    current: MatchList<'a>,
-}
-
-impl<'a, K: Key> MatchIter<'a, K> {
-    /// Does the query's hash lookups; the buckets are scanned lazily.
-    fn new<Q>(
-        index: &'a ConjunctionIndex<K>,
-        assignment: &[KeyValue<'_, Q>],
-    ) -> Self
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq,
-    {
-        let groups = KeyGroups::new(index, assignment);
-        let keys = groups.len();
-        Self {
-            index,
-            // The largest `k` this assignment could satisfy.
-            max_size: keys.min(index.max_size),
-            next_size: 0,
-            lines_capacity: keys + 1,
-            groups,
-            lists: Vec::new(),
-            pool: CursorPool::for_keys(keys),
-            current: MatchList::new(0, Vec::new()),
-        }
-    }
-
-    /// Makes `current` scan bucket `size` (`k`), reusing the finished bucket's
-    /// buffers. The old `MatchList`'s `v` and `order` are taken out of it
-    /// rather than dropped, then emptied and refilled, so a query allocates
-    /// them once rather than once per bucket.
-    ///
-    /// ```text
-    /// current: MatchList { j, v: [bucket 2's lines], order: [its slots] }
-    ///    │
-    ///    │ mem::replace: move it out, leave an empty placeholder
-    ///    ▼
-    /// done:    MatchList { j, v, order }
-    ///    │
-    ///    │ into_buffers: take it apart; j is dropped
-    ///    ▼
-    /// lines: [old lines]    order: [old slots]
-    ///    │
-    ///    │ recycle, clear: length 0, memory kept;
-    ///    │                 Merged lines' cursor Vecs go to the pool
-    ///    │ reserve:        allocates only on the first bucket
-    ///    │ push_lines:     fill lines for bucket 3
-    ///    ▼
-    /// lines: [new lines]    order: []
-    ///    │
-    ///    │ with_buffers: put it back together, fill and sort order
-    ///    ▼
-    /// current: MatchList { j, v: [bucket 3's lines], order: [its slots] }
-    /// ```
-    fn start_bucket(&mut self, size: usize) {
-        let done =
-            std::mem::replace(&mut self.current, MatchList::new(0, Vec::new()));
-        let (mut lines, mut order) = done.into_buffers();
-        // Empty first: `reserve` counts from the current length.
-        self.pool.recycle(&mut lines);
-        order.clear();
-        lines.reserve(self.lines_capacity);
-        order.reserve(self.lines_capacity);
-        self.push_lines(size, &mut lines);
-        self.current = MatchList::with_buffers(size, lines, order);
-    }
-
-    /// Pushes the lines for bucket `size` (`k`): one per attribute with a posting
-    /// list there, plus `zero` in bucket 0. Every assignment satisfies
-    /// `zero`: it counts as the one line a size-0 conjunction needs, and the
-    /// assignment's lines can only knock conjunctions out of it with negated
-    /// entries.
-    ///
-    /// `lists` is scratch, reused across buckets, and merged lines take
-    /// their cursor buffers from `pool`.
-    fn push_lines(&mut self, size: usize, lines: &mut Vec<MatchLine<'a>>) {
-        // One match line per attribute, not per (key, value): `k` counts
-        // attributes, so several values of one attribute must not satisfy it
-        // alone.
-        for group in self.groups.iter() {
-            self.lists.clear();
-            self.lists.extend(
-                group
-                    .iter()
-                    .filter_map(|p| p.by_size.get(size))
-                    .filter(|list| !list.is_empty())
-                    .map(Vec::as_slice),
-            );
-            match self.lists.as_slice() {
-                [] => {}
-                [entries] => lines.push(MatchLine::new(entries)),
-                lists => {
-                    lines.push(MatchLine::merged_from(lists, &mut self.pool))
-                }
-            }
-        }
-        if size == 0 && !self.index.zero.is_empty() {
-            lines.push(MatchLine::new(&self.index.zero));
-        }
-    }
-}
-
-impl<K: Key> Iterator for MatchIter<'_, K> {
-    type Item = ConjunctionId;
-
-    fn next(&mut self) -> Option<ConjunctionId> {
-        loop {
-            // Yield from `current` until it runs out.
-            if let Some(id) = self.current.next() {
-                return Some(id);
-            }
-            // Past the last bucket: done.
-            if self.next_size > self.max_size {
-                return None;
-            }
-            // Start the next bucket. The first call starts bucket 0, since
-            // `current` begins empty.
-            self.start_bucket(self.next_size);
-            // `k += 1`.
-            self.next_size += 1;
-        }
-    }
-}
-
-/// Appends `entry` to the size-`size` list of `by_size`, bucket `k`, growing
-/// it with empty lists for the sizes in between.
-fn push_at(by_size: &mut Vec<PostingList>, size: usize, entry: PostingEntry) {
-    if by_size.len() <= size {
-        by_size.resize_with(size + 1, PostingList::new);
-    }
-    by_size[size].push(entry);
-}
-
 #[cfg(test)]
 mod tests {
 
+    use super::match_list::MatchList;
+    use super::query::KeyGroups;
     use super::*;
     use crate::core::term::Term;
-    use crate::core::value::ValueRef;
+    use crate::core::value::{Value, ValueRef};
 
     use test_case::test_case;
 
@@ -805,8 +532,8 @@ mod tests {
         let mut rows: Vec<_> = index
             .index
             .iter()
-            .map(|(key, by_size)| {
-                let by_size: Vec<Vec<_>> = by_size
+            .map(|(key, buckets)| {
+                let buckets: Vec<Vec<_>> = buckets
                     .iter()
                     .map(|list| {
                         list.iter()
@@ -814,7 +541,7 @@ mod tests {
                             .collect()
                     })
                     .collect();
-                ((key.key.as_str(), key.ordinal, key.value.clone()), by_size)
+                ((key.key.as_str(), key.ordinal, key.value.clone()), buckets)
             })
             .collect();
         rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
@@ -1209,7 +936,7 @@ mod tests {
             inverted_index
                 .index
                 .get(&probe)
-                .map_or(0, |by_size| by_size[2].len())
+                .map_or(0, |buckets| buckets[2].len())
         };
         assert_eq!([size_2(0, "a"), size_2(0, "b")], [1, 1]);
         assert_eq!(size_2(0, "c"), 0);
