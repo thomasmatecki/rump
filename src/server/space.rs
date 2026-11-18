@@ -114,6 +114,7 @@ impl<E: Engine> Space<E> {
         assignment: &[KeyValue<'a, &str>],
     ) -> Vec<KeyValue<'a, FieldId>> {
         let schema = read(&self.schema);
+
         assignment
             .iter()
             .filter_map(|kv| Some(KeyValue::new(schema.id(kv.key)?, kv.value)))

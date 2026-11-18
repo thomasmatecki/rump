@@ -102,6 +102,7 @@ pub fn conjunctions<K: Key>(
                         key: key(k),
                         negated: i >= positive,
                         values: rng.values(n),
+                        ranges: Vec::new(),
                     }
                 })
                 .collect();
@@ -129,6 +130,7 @@ pub fn repeated_conjunctions(n: usize) -> Vec<Conjunction<FieldId>> {
                 key: first.key,
                 negated: false,
                 values: rng.values(n),
+                ranges: Vec::new(),
             });
             Conjunction::simplify(&terms).unwrap_or(c)
         })

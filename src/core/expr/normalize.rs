@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::core::expr::ast::{BooleanExpr, Op};
 use crate::core::expr::error::ExprError;
+use crate::core::index::MAX_TERMS_PER_KEY;
 use crate::core::term::Conjunction;
 
 /// DNF is exponential in the worst case (`AND` of n two-way `OR`s yields 2ⁿ
@@ -67,10 +68,30 @@ impl<K: Ord + Clone + fmt::Debug> TryFrom<BooleanExpr<K>>
                 )
             })
             .collect();
+        for c in &conjunctions {
+            check_terms_per_key(c, MAX_TERMS_PER_KEY)?;
+        }
         // Sorting brings duplicates together without copying any.
         conjunctions.sort_unstable();
         conjunctions.dedup();
         Ok(DisjunctiveNormalForm(conjunctions))
+    }
+}
+
+/// Fails if `c` has more than `limit` `∈` terms on one key. Its terms are
+/// sorted, so each key's are together.
+fn check_terms_per_key<K: Eq>(
+    c: &Conjunction<K>,
+    limit: usize,
+) -> Result<(), ExprError> {
+    let too_many = c
+        .terms()
+        .chunk_by(|a, b| a.key == b.key)
+        .any(|same_key| same_key.iter().filter(|t| !t.negated).count() > limit);
+    if too_many {
+        Err(ExprError::TooManyTermsOnKey { limit })
+    } else {
+        Ok(())
     }
 }
 
@@ -164,7 +185,7 @@ mod tests {
 
     use super::*;
     use crate::core::expr::ast::Tree;
-    use crate::core::term::Term;
+    use crate::core::term::{Interval, Term};
 
     impl Term {
         /// Flips `∈`/`∉`, as normalization does to a leaf under an odd
@@ -174,7 +195,7 @@ mod tests {
             self
         }
     }
-    use crate::core::value::Value;
+    use crate::core::value::{Value, ValueRef};
 
     macro_rules! term {
     ($key:expr, In, $($val:expr),+ $(,)?) => {
@@ -387,6 +408,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn too_many_terms_on_one_key_is_an_error() {
+        let expr = and!(term!("tag", In, "a"), term!("tag", In, "b"));
+        let c = DisjunctiveNormalForm::try_from(BooleanExpr::from(expr))
+            .unwrap()
+            .0
+            .remove(0);
+        assert_eq!(check_terms_per_key(&c, 2), Ok(()));
+        assert_eq!(
+            check_terms_per_key(&c, 1),
+            Err(ExprError::TooManyTermsOnKey { limit: 1 })
+        );
+    }
+
     // ---- Simplification ---------------------------------------------------
 
     #[test]
@@ -466,18 +501,29 @@ mod tests {
     /// Multi-valued: each attribute maps to zero or more values.
     type Assignment = HashMap<&'static str, Vec<i64>>;
 
+    /// Values from `1..=3`; one term in three also holds a range over
+    /// `0..=4`, possibly open-ended.
     fn arb_term() -> impl Strategy<Value = Term> {
+        let end =
+            || prop_oneof![1 => Just(None), 4 => (0i64..=4).prop_map(Some)];
         (
             prop::sample::select(&KEYS[..]),
             any::<bool>(),
             prop::collection::vec(1i64..=3, 0..=3),
+            prop::option::weighted(0.33, (end(), end())),
         )
-            .prop_map(|(key, negated, values)| {
-                Term::new(
+            .prop_map(|(key, negated, values, range)| {
+                let mut term = Term::new(
                     key,
                     negated,
                     values.into_iter().map(Value::from).collect(),
-                )
+                );
+                let bounds = range.map(|(lo, hi)| {
+                    (lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX))
+                });
+                term.ranges
+                    .extend(bounds.and_then(|(lo, hi)| Interval::new(lo, hi)));
+                term
             })
     }
 
@@ -497,8 +543,9 @@ mod tests {
         )
     }
 
+    /// Values from `0..=5`, so some fall outside the terms' ranges.
     fn arb_assignment() -> impl Strategy<Value = Assignment> {
-        prop::collection::vec(prop::collection::vec(1i64..=3, 0..=2), 3)
+        prop::collection::vec(prop::collection::vec(0i64..=5, 0..=2), 3)
             .prop_map(|vs| KEYS.iter().copied().zip(vs).collect())
     }
 
@@ -506,7 +553,7 @@ mod tests {
     fn eval_term(t: &Term, a: &Assignment) -> bool {
         let hit = a[t.key.as_str()]
             .iter()
-            .any(|v| t.values.contains(&Value::Integer(*v)));
+            .any(|&v| t.contains(ValueRef::Integer(v)));
         hit != t.negated
     }
 

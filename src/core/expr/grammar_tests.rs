@@ -6,7 +6,7 @@ use crate::core::expr::ast::Tree;
 use crate::core::expr::error::ExprError;
 use crate::core::expr::grammar;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
-use crate::core::term::Term;
+use crate::core::term::{Interval, Term};
 use crate::core::value::Value;
 
 #[test]
@@ -461,21 +461,114 @@ fn long_or_chain_does_not_overflow_the_stack() {
     assert_eq!(dnf.len(), 5_000);
 }
 
-// ---- Known defects ----------------------------------------------------
+// ---- Ordering comparisons -------------------------------------------
 
-/// TODO(#4): the README advertises `age>=3`, but the grammar has no
-/// ordering comparison operators.
-#[test]
-#[ignore = "#4"]
-fn parse_greater_than_or_equal_clause() {
-    let s = grammar::ExprParser::new().parse_str("age >= 3");
-    assert!(s.is_ok());
+/// `key ∈ [lo, hi]`.
+fn range(key: &str, lo: i64, hi: i64) -> Term {
+    let mut term = Term::is_in(key, vec![]);
+    term.ranges.push(Interval::new(lo, hi).unwrap());
+    term
 }
 
-/// TODO(#4): likewise for a bounded range, `age>20 AND age<30`.
 #[test]
-#[ignore = "#4"]
+fn parse_ordering_comparisons_as_ranges() {
+    let cases = [
+        ("age > 20", 21, i64::MAX),
+        ("age >= 20", 20, i64::MAX),
+        ("age < 20", i64::MIN, 19),
+        ("age <= 20", i64::MIN, 20),
+        ("age > -3", -2, i64::MAX),
+        // Mirrored: the field ends up on the left.
+        ("20 < age", 21, i64::MAX),
+        ("20 >= age", i64::MIN, 20),
+    ];
+    for (text, lo, hi) in cases {
+        assert_eq!(
+            grammar::ClauseParser::new().parse_str(text),
+            Ok(range("age", lo, hi)),
+            "{text}"
+        );
+    }
+}
+
+/// Nothing is above `MAX` or below `MIN`, so these are `age ∈ {}`.
+#[test]
+fn parse_comparison_past_the_ends_is_an_empty_set() {
+    for text in ["age > 9223372036854775807", "age < -9223372036854775808"] {
+        assert_eq!(
+            grammar::ClauseParser::new().parse_str(text),
+            Ok(Term::is_in("age", vec![])),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn parse_greater_than_or_equal_clause() {
+    let dnf = DisjunctiveNormalForm::try_from(
+        grammar::ExprParser::new().parse_str("age >= 3").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        dnf.iter().next().unwrap().terms(),
+        [range("age", 3, i64::MAX)]
+    );
+}
+
+/// Two terms, not one intersected range: a multi-valued `age = {10, 40}`
+/// satisfies it.
+#[test]
 fn parse_range_expression() {
-    let s = grammar::ExprParser::new().parse_str("age > 20 AND age < 30");
-    assert!(s.is_ok());
+    let dnf = DisjunctiveNormalForm::try_from(
+        grammar::ExprParser::new()
+            .parse_str("age > 20 AND age < 30")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        dnf.iter().next().unwrap().terms(),
+        [range("age", i64::MIN, 29), range("age", 21, i64::MAX)]
+    );
+}
+
+#[test]
+fn parse_not_comparison_is_an_exclusion() {
+    let dnf = DisjunctiveNormalForm::try_from(
+        grammar::ExprParser::new()
+            .parse_str("NOT age > 20")
+            .unwrap(),
+    )
+    .unwrap();
+    let mut excluded = range("age", 21, i64::MAX);
+    excluded.negated = true;
+    assert_eq!(dnf.iter().next().unwrap().terms(), [excluded]);
+}
+
+#[test]
+fn parse_ordered_string_is_an_error() {
+    for text in ["name > 'm'", "'m' <= name"] {
+        assert_eq!(
+            grammar::ClauseParser::new().parse_str(text),
+            Err(ParseError::User {
+                error: ExprError::CannotOrderString(text.to_string())
+            })
+        );
+    }
+}
+
+#[test]
+fn parse_comparison_without_one_field_is_an_error() {
+    let parser = grammar::ClauseParser::new();
+    assert_eq!(
+        parser.parse_str("age < height"),
+        Err(ParseError::User {
+            error: ExprError::TwoFields("age < height".to_string())
+        })
+    );
+    assert_eq!(
+        parser.parse_str("3 < 4"),
+        Err(ParseError::User {
+            error: ExprError::NoField("3 < 4".to_string())
+        })
+    );
 }

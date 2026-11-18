@@ -1,7 +1,7 @@
 //! Boolean expressions, from text to the DNF the index stores:
 //!
 //! 1. The grammar parses text into an [`ast`] tree, building each clause
-//!    directly as a [`Term`](crate::core::term::Term).
+//!    directly as a [`Term`].
 //! 2. [`normalize`] pushes `NOT` down to the terms (De Morgan), distributes
 //!    `AND` over `OR` in the same pass, and simplifies each conjunction.
 
@@ -15,6 +15,8 @@ use lalrpop_util::{ParseError, lalrpop_mod};
 
 use crate::core::expr::error::ExprError;
 use crate::core::lexer::{EXPR_KEYWORDS, Lexer, Tok};
+use crate::core::term::{Comparison, Term};
+use crate::core::value::Value;
 
 lalrpop_mod!(
     // The first definition of a link reference wins, so this sends the
@@ -29,6 +31,23 @@ lalrpop_mod!(
 
 /// An expression parse error, quoting the offending token from the input.
 pub type Error<'i> = ParseError<usize, Tok<'i>, ExprError>;
+
+/// `field op value` as a term, for the grammar, or an error if `value` is a
+/// string: only integers are ordered. `clause` is the comparison as
+/// written.
+fn comparison_term<'i>(
+    field: String,
+    op: Comparison,
+    value: Value,
+    clause: &str,
+) -> Result<Term, Error<'i>> {
+    match value {
+        Value::Integer(i) => Ok(Term::compare(field, op, i)),
+        Value::String(_) => Err(ParseError::User {
+            error: ExprError::CannotOrderString(clause.to_string()),
+        }),
+    }
+}
 
 /// `parse_str` on each of the grammar's parsers: lexes `input` with the
 /// expression keywords and parses it. `Clause` is `pub` for tests. Each parse gets an empty

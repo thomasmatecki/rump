@@ -39,7 +39,10 @@ impl Engine for DnfEngine {
     type Prepared = DisjunctiveNormalForm<FieldId>;
 
     /// Normalizes `expr`. Fails if it expands to more than
-    /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS).
+    /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS),
+    /// or has more than
+    /// [`MAX_TERMS_PER_KEY`](crate::core::index::MAX_TERMS_PER_KEY)
+    /// `∈` terms on one field in a conjunction.
     fn prepare(
         &self,
         expr: BooleanExpr<FieldId>,

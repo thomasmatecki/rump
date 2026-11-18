@@ -146,10 +146,12 @@ impl<K> BooleanExpr<K> {
                 key,
                 negated,
                 values,
+                ranges,
             }) => Op::Term(Term {
                 key: f(key),
                 negated,
                 values,
+                ranges,
             }),
             Op::Not => Op::Not,
             Op::And(n) => Op::And(n),
@@ -173,8 +175,7 @@ impl BooleanExpr {
                 expected,
                 actual,
             };
-            let ty = Type::of(&term.values)
-                .map_err(|d| mismatch(d.first, d.other))?;
+            let ty = term.ty().map_err(|d| mismatch(d.first, d.other))?;
             let Some(ty) = ty else { continue };
             match attributes.entry(term.key.as_str()) {
                 Entry::Vacant(e) => {

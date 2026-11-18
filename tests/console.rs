@@ -49,6 +49,33 @@ fn negative_integers_match() {
     );
 }
 
+/// Each comparison needs some value of `age`, not the same one, so
+/// `{age=10 age=40}` satisfies `age>20 AND age<30`. `NOT age>20` holds
+/// without an `age`.
+#[test]
+fn ordering_comparisons_match() {
+    let output = session(
+        "INSERT age>=21 MATCHING {id=1}\n\
+         INSERT age>20 AND age<30 MATCHING {id=2}\n\
+         INSERT NOT age>20 MATCHING {id=3}\n\
+         MATCH {age=25};\n\
+         MATCH {age=40};\n\
+         MATCH {age=10 age=40};\n\
+         MATCH {city='NYC'};\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<[\n    {id=1}\n    {id=2}\n]\n\
+         default> <<[\n    {id=1}\n]\n\
+         default> <<[\n    {id=1}\n    {id=2}\n]\n\
+         default> <<[\n    {id=3}\n]\n\
+         default> \n"
+    );
+}
+
 #[test]
 fn errors_do_not_end_the_session() {
     let output =
