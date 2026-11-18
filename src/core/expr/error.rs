@@ -22,7 +22,7 @@ pub enum ExprError {
     #[error(
         "clause {0} orders a string; only integers can be compared with <, <=, > or >="
     )]
-    OrderedString(String),
+    CannotOrderString(String),
     /// Expanding to DNF would exceed `limit` conjunctions.
     #[error("expression expands to more than {limit} conjunctions")]
     TooManyConjunctions { limit: usize },

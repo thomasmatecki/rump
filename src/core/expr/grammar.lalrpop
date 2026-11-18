@@ -94,20 +94,22 @@ Primary: () = {
 ///   | Field CmpOp Int
 ///   | Int CmpOp Field
 ///
-/// Only a field compared with values forms a term, so the field always ends
-/// up on the left whichever side it was written on: `=` becomes membership
-/// in a one-element set, and `3 < age` becomes `age > 3`, the range
-/// `age ∈ [4, MAX]`. The `Field EqOp Field` and `Values EqOp Values`
-/// alternatives, and their `CmpOp` counterparts, exist only to reject the
-/// remaining shapes with a specific error rather than a generic
-/// "unrecognized token".
+/// Only a field compared with values forms a term, so the field always ends up
+/// on the left whichever side it was written on: `=` becomes membership in a
+/// one-element set, and `3 < age` becomes `age > 3`, the range `age ∈ [4,
+/// MAX]`. The `Field EqOp Field` and `Values EqOp Values` alternatives, and
+/// their `CmpOp` counterparts, exist only to reject the remaining shapes with a
+/// specific error rather than a generic "unrecognized token".
 pub Clause: Term = {
     <f:Field> "IN" <vs:ValueSet> => Term::is_in(f, vs),
     <f:Field> "NOT" "IN" <vs:ValueSet> => Term::not_in(f, vs),
+
     <f:Field> <negated:EqOp> <vs:Values> => Term::new(f, negated, vs),
     <vs:Values> <negated:EqOp> <f:Field> => Term::new(f, negated, vs),
-    <l:@L> <f:Field> <op:CmpOp> <v:Value> <r:@R> =>? ordered(f, op, v, &input[l..r]),
-    <l:@L> <v:Value> <op:CmpOp> <f:Field> <r:@R> =>? ordered(f, op.mirrored(), v, &input[l..r]),
+
+    <l:@L> <f:Field> <op:CmpOp> <v:Value> <r:@R> =>? comparison_term(f, op, v, &input[l..r]),
+    <l:@L> <v:Value> <op:CmpOp> <f:Field> <r:@R> =>? comparison_term(f, op.mirrored(), v, &input[l..r]),
+
     <l:@L> Field EqOp Field <r:@R> =>? Err(ParseError::User {
         error: ExprError::TwoFields(input[l..r].to_string()),
     }),
