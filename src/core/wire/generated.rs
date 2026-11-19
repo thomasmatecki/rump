@@ -109,18 +109,19 @@ impl ::flatbuffers::SimpleToVerifyInSlice for OpKind {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_COMMAND: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_COMMAND: u8 = 3;
+pub const ENUM_MAX_COMMAND: u8 = 4;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_COMMAND: [Command; 4] = [
+pub const ENUM_VALUES_COMMAND: [Command; 5] = [
   Command::NONE,
   Command::Insert,
   Command::Match,
   Command::Describe,
+  Command::Hello,
 ];
 
-/// Every command a client can send. New commands go at the end, so the
-/// union's type tags of existing ones don't change.
+/// Every request a client can send. New ones go at the end, so the union's
+/// type tags of existing ones don't change.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[repr(transparent)]
 pub struct Command(pub u8);
@@ -130,14 +131,16 @@ impl Command {
   pub const Insert: Self = Self(1);
   pub const Match: Self = Self(2);
   pub const Describe: Self = Self(3);
+  pub const Hello: Self = Self(4);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 3;
+  pub const ENUM_MAX: u8 = 4;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::Insert,
     Self::Match,
     Self::Describe,
+    Self::Hello,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -146,6 +149,7 @@ impl Command {
       Self::Insert => Some("Insert"),
       Self::Match => Some("Match"),
       Self::Describe => Some("Describe"),
+      Self::Hello => Some("Hello"),
       _ => None,
     }
   }
@@ -289,14 +293,15 @@ impl ::flatbuffers::SimpleToVerifyInSlice for AttributeType {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REASON: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_REASON: u8 = 3;
+pub const ENUM_MAX_REASON: u8 = 4;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_REASON: [Reason; 4] = [
+pub const ENUM_VALUES_REASON: [Reason; 5] = [
   Reason::BadRequest,
   Reason::TypeMismatch,
   Reason::InvalidExpression,
   Reason::NoSuchSpace,
+  Reason::UnsupportedVersion,
 ];
 
 /// Why a request failed, for clients to act on; `Failed.message` says it
@@ -316,14 +321,17 @@ impl Reason {
   pub const InvalidExpression: Self = Self(2);
   /// A `DESCRIBE` named a space that isn't open.
   pub const NoSuchSpace: Self = Self(3);
+  /// `Hello` offered only protocol versions the server no longer speaks.
+  pub const UnsupportedVersion: Self = Self(4);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 3;
+  pub const ENUM_MAX: u8 = 4;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::BadRequest,
     Self::TypeMismatch,
     Self::InvalidExpression,
     Self::NoSuchSpace,
+    Self::UnsupportedVersion,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -332,6 +340,7 @@ impl Reason {
       Self::TypeMismatch => Some("TypeMismatch"),
       Self::InvalidExpression => Some("InvalidExpression"),
       Self::NoSuchSpace => Some("NoSuchSpace"),
+      Self::UnsupportedVersion => Some("UnsupportedVersion"),
       _ => None,
     }
   }
@@ -389,15 +398,16 @@ impl ::flatbuffers::SimpleToVerifyInSlice for Reason {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REPLY: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_REPLY: u8 = 4;
+pub const ENUM_MAX_REPLY: u8 = 5;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_REPLY: [Reply; 5] = [
+pub const ENUM_VALUES_REPLY: [Reply; 6] = [
   Reply::NONE,
   Reply::Inserted,
   Reply::Documents,
   Reply::Described,
   Reply::Failed,
+  Reply::Welcome,
 ];
 
 /// What came of a request. New replies go at the end, as for `Command`.
@@ -411,15 +421,17 @@ impl Reply {
   pub const Documents: Self = Self(2);
   pub const Described: Self = Self(3);
   pub const Failed: Self = Self(4);
+  pub const Welcome: Self = Self(5);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 4;
+  pub const ENUM_MAX: u8 = 5;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::Inserted,
     Self::Documents,
     Self::Described,
     Self::Failed,
+    Self::Welcome,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -429,6 +441,7 @@ impl Reply {
       Self::Documents => Some("Documents"),
       Self::Described => Some("Described"),
       Self::Failed => Some("Failed"),
+      Self::Welcome => Some("Welcome"),
       _ => None,
     }
   }
@@ -1592,6 +1605,124 @@ impl ::core::fmt::Debug for Describe<'_> {
       ds.finish()
   }
 }
+pub enum HelloOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+/// The first request on every connection, after the preamble: the highest
+/// protocol version the client speaks. The server answers `Welcome` with
+/// the version both use from then on, or `Failed` if it can't speak one
+/// that low. Not a command: it's only valid first, and only once.
+pub struct Hello<'a> {
+  pub _tab: ::flatbuffers::Table<'a>,
+}
+
+impl<'a> ::flatbuffers::Follow<'a> for Hello<'a> {
+  type Inner = Hello<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
+  }
+}
+
+impl<'a> Hello<'a> {
+  pub const VT_VERSION: ::flatbuffers::VOffsetT = 4;
+  pub const VT_CLIENT: ::flatbuffers::VOffsetT = 6;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
+    Hello { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args HelloArgs<'args>
+  ) -> ::flatbuffers::WIPOffset<Hello<'bldr>> {
+    let mut builder = HelloBuilder::new(_fbb);
+    if let Some(x) = args.client { builder.add_client(x); }
+    builder.add_version(args.version);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn version(&self) -> u16 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u16>(Hello::VT_VERSION, Some(0)).unwrap()}
+  }
+  /// The client's name and version, for logs.
+  #[inline]
+  pub fn client(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Hello::VT_CLIENT, None)}
+  }
+}
+
+impl ::flatbuffers::Verifiable for Hello<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut ::flatbuffers::Verifier, pos: usize
+  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
+    v.visit_table(pos)?
+     .visit_field::<u16>("version", Self::VT_VERSION, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("client", Self::VT_CLIENT, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct HelloArgs<'a> {
+    pub version: u16,
+    pub client: Option<::flatbuffers::WIPOffset<&'a str>>,
+}
+impl<'a> Default for HelloArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    HelloArgs {
+      version: 0,
+      client: None,
+    }
+  }
+}
+
+pub struct HelloBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> HelloBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_version(&mut self, version: u16) {
+    self.fbb_.push_slot::<u16>(Hello::VT_VERSION, version, 0);
+  }
+  #[inline]
+  pub fn add_client(&mut self, client: ::flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Hello::VT_CLIENT, client);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> HelloBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    HelloBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> ::flatbuffers::WIPOffset<Hello<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    ::flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl ::core::fmt::Debug for Hello<'_> {
+  fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+    let mut ds = f.debug_struct("Hello");
+      ds.field("version", &self.version());
+      ds.field("client", &self.client());
+      ds.finish()
+  }
+}
 pub enum RequestOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -1687,6 +1818,21 @@ impl<'a> Request<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn command_as_hello(&self) -> Option<Hello<'a>> {
+    if self.command_type() == Command::Hello {
+      self.command().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { Hello::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl ::flatbuffers::Verifiable for Request<'_> {
@@ -1700,6 +1846,7 @@ impl ::flatbuffers::Verifiable for Request<'_> {
           Command::Insert => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Insert>>("Command::Insert", pos),
           Command::Match => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Match>>("Command::Match", pos),
           Command::Describe => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Describe>>("Command::Describe", pos),
+          Command::Hello => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Hello>>("Command::Hello", pos),
           _ => Ok(()),
         }
      })?
@@ -1770,6 +1917,13 @@ impl ::core::fmt::Debug for Request<'_> {
         },
         Command::Describe => {
           if let Some(x) = self.command_as_describe() {
+            ds.field("command", &x)
+          } else {
+            ds.field("command", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        Command::Hello => {
+          if let Some(x) = self.command_as_hello() {
             ds.field("command", &x)
           } else {
             ds.field("command", &"InvalidFlatbuffer: Union discriminant does not match value.")
@@ -2289,6 +2443,122 @@ impl ::core::fmt::Debug for Failed<'_> {
       ds.finish()
   }
 }
+pub enum WelcomeOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+/// The answer to `Hello`: the protocol version the connection uses, at
+/// most the one the client offered.
+pub struct Welcome<'a> {
+  pub _tab: ::flatbuffers::Table<'a>,
+}
+
+impl<'a> ::flatbuffers::Follow<'a> for Welcome<'a> {
+  type Inner = Welcome<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
+  }
+}
+
+impl<'a> Welcome<'a> {
+  pub const VT_VERSION: ::flatbuffers::VOffsetT = 4;
+  pub const VT_SERVER: ::flatbuffers::VOffsetT = 6;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
+    Welcome { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args WelcomeArgs<'args>
+  ) -> ::flatbuffers::WIPOffset<Welcome<'bldr>> {
+    let mut builder = WelcomeBuilder::new(_fbb);
+    if let Some(x) = args.server { builder.add_server(x); }
+    builder.add_version(args.version);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn version(&self) -> u16 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u16>(Welcome::VT_VERSION, Some(0)).unwrap()}
+  }
+  /// The server's name and version, for logs.
+  #[inline]
+  pub fn server(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Welcome::VT_SERVER, None)}
+  }
+}
+
+impl ::flatbuffers::Verifiable for Welcome<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut ::flatbuffers::Verifier, pos: usize
+  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
+    v.visit_table(pos)?
+     .visit_field::<u16>("version", Self::VT_VERSION, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("server", Self::VT_SERVER, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct WelcomeArgs<'a> {
+    pub version: u16,
+    pub server: Option<::flatbuffers::WIPOffset<&'a str>>,
+}
+impl<'a> Default for WelcomeArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    WelcomeArgs {
+      version: 0,
+      server: None,
+    }
+  }
+}
+
+pub struct WelcomeBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> WelcomeBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_version(&mut self, version: u16) {
+    self.fbb_.push_slot::<u16>(Welcome::VT_VERSION, version, 0);
+  }
+  #[inline]
+  pub fn add_server(&mut self, server: ::flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Welcome::VT_SERVER, server);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> WelcomeBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    WelcomeBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> ::flatbuffers::WIPOffset<Welcome<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    ::flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl ::core::fmt::Debug for Welcome<'_> {
+  fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+    let mut ds = f.debug_struct("Welcome");
+      ds.field("version", &self.version());
+      ds.field("server", &self.server());
+      ds.finish()
+  }
+}
 pub enum ResponseOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -2399,6 +2669,21 @@ impl<'a> Response<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn reply_as_welcome(&self) -> Option<Welcome<'a>> {
+    if self.reply_type() == Reply::Welcome {
+      self.reply().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { Welcome::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl ::flatbuffers::Verifiable for Response<'_> {
@@ -2413,6 +2698,7 @@ impl ::flatbuffers::Verifiable for Response<'_> {
           Reply::Documents => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Documents>>("Reply::Documents", pos),
           Reply::Described => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Described>>("Reply::Described", pos),
           Reply::Failed => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Failed>>("Reply::Failed", pos),
+          Reply::Welcome => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Welcome>>("Reply::Welcome", pos),
           _ => Ok(()),
         }
      })?
@@ -2490,6 +2776,13 @@ impl ::core::fmt::Debug for Response<'_> {
         },
         Reply::Failed => {
           if let Some(x) = self.reply_as_failed() {
+            ds.field("reply", &x)
+          } else {
+            ds.field("reply", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        Reply::Welcome => {
+          if let Some(x) = self.reply_as_welcome() {
             ds.field("reply", &x)
           } else {
             ds.field("reply", &"InvalidFlatbuffer: Union discriminant does not match value.")

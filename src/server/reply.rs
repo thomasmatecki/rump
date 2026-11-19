@@ -39,6 +39,19 @@ pub fn encode_failure<'b>(
     finish(fbb, wire::Reply::Failed, failed.as_union_value())
 }
 
+/// Writes the `Welcome` that opens a connection at protocol `version`.
+pub fn encode_welcome<'b>(
+    fbb: &'b mut FlatBufferBuilder<'_>,
+    version: u16,
+    server: &str,
+) -> &'b [u8] {
+    fbb.reset();
+    let server = Some(fbb.create_string(server));
+    let welcome =
+        wire::Welcome::create(fbb, &wire::WelcomeArgs { version, server });
+    finish(fbb, wire::Reply::Welcome, welcome.as_union_value())
+}
+
 fn encode_response<'b>(
     fbb: &'b mut FlatBufferBuilder<'_>,
     response: &Response<'_>,

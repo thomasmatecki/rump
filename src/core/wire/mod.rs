@@ -21,6 +21,8 @@ pub use generated::rump::wire::*;
 
 mod decode;
 mod encode;
+pub mod frame;
+pub mod handshake;
 
 pub use decode::{DecodeError, decode};
 pub use encode::{encode, encode_document};

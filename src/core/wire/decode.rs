@@ -29,6 +29,12 @@ pub enum DecodeError {
     /// the schema after it was built.
     #[error("message has no command this server knows")]
     UnknownCommand,
+    /// A `Hello` where a command was expected: it only opens a connection.
+    #[error("Hello only opens a connection")]
+    UnexpectedHello,
+    /// A connection's first request isn't `Hello`.
+    #[error("a connection must open with Hello")]
+    ExpectedHello,
     /// An op kind this server doesn't know.
     #[error("op {at} has unknown kind {kind}")]
     UnknownOp { at: usize, kind: u8 },
@@ -78,6 +84,8 @@ fn command(request: wire::Request<'_>) -> Result<Command<'_>, DecodeError> {
         Ok(Command::Describe {
             space: describe.space(),
         })
+    } else if request.command_type() == wire::Command::Hello {
+        Err(DecodeError::UnexpectedHello)
     } else {
         Err(DecodeError::UnknownCommand)
     }

@@ -3,6 +3,8 @@ name: Wire
 # schema/wire.fbs. The generated code is committed so that building rump
 # doesn't need flatc; this job builds flatc, as the devcontainer does, at the
 # flatbuffers crate's version, and fails if the committed file is stale.
+# On a pull request, also checks that the schema is a compatible evolution
+# of the base branch's, so old and new peers can read each other.
 # Runs only when one of the files involved changes.
 on:
   pull_request:
@@ -11,6 +13,7 @@ on:
       - schema/**
       - src/core/wire/**
       - scripts/generate-wire.sh
+      - scripts/check-wire-compat.sh
       - .devcontainer/install-flatc.sh
       - Cargo.lock
       - .github/workflows/wire.yml
@@ -20,6 +23,7 @@ on:
       - schema/**
       - src/core/wire/**
       - scripts/generate-wire.sh
+      - scripts/check-wire-compat.sh
       - .devcontainer/install-flatc.sh
       - Cargo.lock
       - .github/workflows/wire.yml
@@ -40,3 +44,11 @@ jobs:
 
       - name: Check the generated code is current
         run: bash scripts/generate-wire.sh --check
+
+      - name: Check the schema is compatible with the base branch
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --depth=1 origin "$BASE_REF"
+          bash scripts/check-wire-compat.sh "origin/$BASE_REF"
+        env:
+          BASE_REF: ${{ github.base_ref }}

@@ -1,6 +1,17 @@
 // What a rump client and server send each other, as FlatBuffers: a
 // `Request` from client to server, and a `Response` back for each one, in
-// the order the requests came.
+// the order the requests came. Each message is a frame, its length first;
+// a connection opens with a fixed preamble, then `Hello` and `Welcome`.
+// See `src/core/wire/frame.rs`.
+//
+// Evolving the schema: it must stay readable by peers built from an older
+// one, which CI checks with `flatc --conform` against main's. Add fields at
+// the end of a table, and union members at the end of the union. Never
+// remove, reorder or retype a field: mark it `(deprecated)`. A field added
+// later is never `required`. A change an older peer would misread (a new
+// command, or a field that changes what a message means) raises
+// `PROTOCOL_VERSION`, and a peer uses it only when the connection's
+// negotiated version is at least that.
 //
 // A command arrives already parsed, so the server doesn't parse text, and
 // it reads the buffer in place: strings and integer vectors are borrowed
@@ -122,9 +133,19 @@ table Describe {
   space: string;
 }
 
-/// Every command a client can send. New commands go at the end, so the
-/// union's type tags of existing ones don't change.
-union Command { Insert, Match, Describe }
+/// The first request on every connection, after the preamble: the highest
+/// protocol version the client speaks. The server answers `Welcome` with
+/// the version both use from then on, or `Failed` if it can't speak one
+/// that low. Not a command: it's only valid first, and only once.
+table Hello {
+  version: ushort;
+  /// The client's name and version, for logs.
+  client: string;
+}
+
+/// Every request a client can send. New ones go at the end, so the union's
+/// type tags of existing ones don't change.
+union Command { Insert, Match, Describe, Hello }
 
 /// One message from a client.
 table Request {
@@ -171,6 +192,8 @@ enum Reason : ubyte {
   InvalidExpression,
   /// A `DESCRIBE` named a space that isn't open.
   NoSuchSpace,
+  /// `Hello` offered only protocol versions the server no longer speaks.
+  UnsupportedVersion,
 }
 
 /// The request did nothing.
@@ -179,8 +202,16 @@ table Failed {
   message: string (required);
 }
 
+/// The answer to `Hello`: the protocol version the connection uses, at
+/// most the one the client offered.
+table Welcome {
+  version: ushort;
+  /// The server's name and version, for logs.
+  server: string;
+}
+
 /// What came of a request. New replies go at the end, as for `Command`.
-union Reply { Inserted, Documents, Described, Failed }
+union Reply { Inserted, Documents, Described, Failed, Welcome }
 
 /// One message from the server, answering the request before it.
 table Response {
