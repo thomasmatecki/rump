@@ -1,13 +1,14 @@
 //! The query language's statements. The expression inside an `INSERT` is
 //! parsed with the [`expr`](crate::core::expr) grammar.
 
-pub mod ast;
 pub mod error;
 
 use lalrpop_util::{ParseError, lalrpop_mod};
 
-use crate::core::commands::ast::Command;
+use crate::core::assignment::KeyValue;
 use crate::core::commands::error::CommandError;
+use crate::core::document::Document;
+use crate::core::expr::ast::BooleanExpr;
 use crate::core::lexer::{COMMAND_KEYWORDS, Lexer, Tok};
 
 lalrpop_mod!(
@@ -18,6 +19,27 @@ lalrpop_mod!(
     pub grammar,
     "/core/commands/grammar.rs"
 );
+
+/// A command, as the grammar parses it from text or
+/// [`wire::decode`](crate::core::wire::decode) reads it from a message. A
+/// `MATCH` borrows the text; an `INSERT` owns its expression and document,
+/// which the server stores.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Command<'a> {
+    /// `INSERT <expr> MATCHING <document>`: store `document` under `expr`.
+    Insert {
+        expr: BooleanExpr,
+        document: Document,
+    },
+    /// `MATCH <assignment>`: every document whose expression `assignment`
+    /// satisfies. An attribute may repeat, giving it several values.
+    Match {
+        assignment: Vec<KeyValue<'a, &'a str>>,
+    },
+    /// `DESCRIBE [<space>]`: the schema of `space`, or of the session's
+    /// space when it's `None`.
+    Describe { space: Option<&'a str> },
+}
 
 /// A command parse error, quoting the offending token from the input.
 pub type Error<'i> = ParseError<usize, Tok<'i>, CommandError>;

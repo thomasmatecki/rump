@@ -2,7 +2,7 @@
 //
 // A command arrives already parsed, so the server doesn't parse text, and
 // it reads the buffer in place: strings and integer vectors are borrowed
-// from it, not copied. Only `INSERT` is defined so far.
+// from it, not copied.
 //
 // Compile with `flatc --rust -o <dir> schema/command.fbs`. The generated
 // code must come from the same flatc version as the `flatbuffers` crate;
@@ -90,8 +90,9 @@ table Expr {
 
 // ---- Documents -------------------------------------------------------
 
-/// One `key=value` of a document. Keys are unique within a document; the
-/// server rejects a repeat, as it does for parsed text.
+/// One `key=value`, of a document or of a `MATCH` assignment. Keys are
+/// unique within a document, and the server rejects a repeat, as it does
+/// for parsed text; an assignment may repeat one.
 table Field {
   key: string (required);
   value: Value;
@@ -110,8 +111,22 @@ table Insert {
   document: Document (required);
 }
 
-/// Every command a client can send. `Match` and `Describe` come later.
-union Command { Insert }
+/// `MATCH <assignment>`: every document whose expression `assignment`
+/// satisfies. A key may repeat, giving the attribute several values:
+/// `MATCH tag='a', tag='b'` is two fields with the key `tag`.
+table Match {
+  assignment: [Field] (required);
+}
+
+/// `DESCRIBE [<space>]`: the schema of `space`, or of the session's space
+/// when it's absent.
+table Describe {
+  space: string;
+}
+
+/// Every command a client can send. New commands go at the end, so the
+/// union's type tags of existing ones don't change.
+union Command { Insert, Match, Describe }
 
 /// One message from a client.
 table Request {

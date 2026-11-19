@@ -1,0 +1,377 @@
+//! Commands from their wire form: a [`Request`](super::Request) to the
+//! [`Command`] the server runs, the same one the grammar parses from text.
+//! A `MATCH` borrows its keys and values from the message, as a text
+//! `MATCH` borrows from the text; an `INSERT` is copied out, since the
+//! server stores it.
+//!
+//! A message can come from any client, so decoding checks what the
+//! grammar guarantees for text: the expression's shape, one term per
+//! `Term` op, non-empty ranges, a value for every field, and unique field
+//! names in a document. Types aren't checked here; the space checks them against its
+//! schema, as it does for text.
+
+use crate::core::assignment::KeyValue;
+use crate::core::commands::Command;
+use crate::core::document::{Document, DuplicateField};
+use crate::core::expr::ast::{BooleanExpr, ExprBuilder};
+use crate::core::expr::error::ExprError;
+use crate::core::term::{Interval, Term};
+use crate::core::value::{Value, ValueRef};
+use crate::core::wire;
+
+/// Why a message isn't a command the server can run.
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum DecodeError {
+    /// The bytes aren't a valid `Request` buffer.
+    #[error("invalid message: {0}")]
+    Invalid(#[from] flatbuffers::InvalidFlatbuffer),
+    /// No command, or one this server doesn't know, such as one added to
+    /// the schema after it was built.
+    #[error("message has no command this server knows")]
+    UnknownCommand,
+    /// An op kind this server doesn't know.
+    #[error("op {at} has unknown kind {kind}")]
+    UnknownOp { at: usize, kind: u8 },
+    /// `terms` doesn't have one entry per `Term` op.
+    #[error("expression has {ops} term ops but {terms} terms")]
+    TermCount { ops: usize, terms: usize },
+    /// A range with `lo > hi`.
+    #[error("range [{lo}, {hi}] is empty")]
+    EmptyRange { lo: i64, hi: i64 },
+    /// A document or assignment field with no value.
+    #[error("field {0} has no value")]
+    NoValue(String),
+    #[error(transparent)]
+    Expr(#[from] ExprError),
+    #[error(transparent)]
+    Duplicate(#[from] DuplicateField),
+}
+
+/// Verifies `bytes` as a `Request` and decodes its command.
+pub fn decode(bytes: &[u8]) -> Result<Command<'_>, DecodeError> {
+    command(wire::root_as_request(bytes)?)
+}
+
+/// The command `request` holds.
+fn command(request: wire::Request<'_>) -> Result<Command<'_>, DecodeError> {
+    if let Some(insert) = request.command_as_insert() {
+        Ok(Command::Insert {
+            expr: expr(insert.expr())?,
+            document: document(insert.document())?,
+        })
+    } else if let Some(m) = request.command_as_match() {
+        let assignment = m
+            .assignment()
+            .iter()
+            .map(|f| {
+                Ok(KeyValue {
+                    key: f.key(),
+                    value: value(f)?,
+                })
+            })
+            .collect::<Result<_, DecodeError>>()?;
+        Ok(Command::Match { assignment })
+    } else if let Some(describe) = request.command_as_describe() {
+        Ok(Command::Describe {
+            space: describe.space(),
+        })
+    } else {
+        Err(DecodeError::UnknownCommand)
+    }
+}
+
+/// The expression `expr` encodes, built through [`ExprBuilder`], which
+/// checks its shape.
+fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr, DecodeError> {
+    let ops = expr.ops();
+    let terms = expr.terms();
+    let term_ops = ops.iter().filter(|op| op.kind() == wire::OpKind::Term);
+    let (ops_count, terms_count) =
+        (term_ops.count(), terms.map_or(0, |t| t.len()));
+    if ops_count != terms_count {
+        return Err(DecodeError::TermCount {
+            ops: ops_count,
+            terms: terms_count,
+        });
+    }
+
+    let mut terms = terms.into_iter().flatten();
+    let mut builder = ExprBuilder::new();
+    for (at, op) in ops.iter().enumerate() {
+        match op.kind() {
+            wire::OpKind::Term => {
+                // The counts match, so there is a next term.
+                let t = terms.next().expect("one term per Term op");
+                builder.term(term(t)?);
+            }
+            wire::OpKind::Not => builder.not()?,
+            wire::OpKind::And => builder.and(op.arity())?,
+            wire::OpKind::Or => builder.or(op.arity())?,
+            kind => return Err(DecodeError::UnknownOp { at, kind: kind.0 }),
+        }
+    }
+    Ok(builder.finish()?)
+}
+
+fn term(t: wire::Term<'_>) -> Result<Term, DecodeError> {
+    let ints = t.ints().into_iter().flatten().map(Value::Integer);
+    let strings = t
+        .strings()
+        .into_iter()
+        .flatten()
+        .map(|s| Value::String(s.to_string()));
+    let mut term =
+        Term::new(t.key(), t.negated(), ints.chain(strings).collect());
+    for r in t.ranges().into_iter().flatten() {
+        let (lo, hi) = (r.lo(), r.hi());
+        let range =
+            Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?;
+        term.ranges.push(range);
+    }
+    Ok(term)
+}
+
+fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {
+    let fields = doc
+        .fields()
+        .into_iter()
+        .flatten()
+        .map(|f| Ok((f.key().to_string(), value(f)?.to_owned())))
+        .collect::<Result<_, DecodeError>>()?;
+    Ok(Document::new(fields)?)
+}
+
+/// `field`'s value, borrowed from the message.
+fn value<'a>(field: wire::Field<'a>) -> Result<ValueRef<'a>, DecodeError> {
+    if let Some(i) = field.value_as_int() {
+        Ok(ValueRef::Integer(i.value()))
+    } else if let Some(s) = field.value_as_str() {
+        Ok(ValueRef::String(s.value()))
+    } else {
+        Err(DecodeError::NoValue(field.key().to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flatbuffers::FlatBufferBuilder;
+
+    use super::*;
+    use crate::core::commands::grammar::CommandParser;
+    use crate::core::expr::normalize::MAX_DEPTH;
+    use crate::core::wire::{
+        DocumentArgs, ExprArgs, FieldArgs, InsertArgs, Int, IntArgs, Op,
+        OpKind, RequestArgs, TermArgs,
+    };
+
+    /// An `INSERT` whose expression is `ops` over `terms` terms `a ∈ {i}`,
+    /// the first also holding `range`, with a document of `fields`; a
+    /// field of `None` has no value.
+    fn encode(
+        ops: &[Op],
+        terms: usize,
+        range: Option<(i64, i64)>,
+        fields: &[(&str, Option<i64>)],
+    ) -> Vec<u8> {
+        let mut b = FlatBufferBuilder::new();
+        let terms: Vec<_> = (0..terms)
+            .map(|i| {
+                let key = b.create_string("a");
+                let ints = b.create_vector(&[i as i64]);
+                let ranges = range.filter(|_| i == 0).map(|(lo, hi)| {
+                    b.create_vector(&[wire::Interval::new(lo, hi)])
+                });
+                wire::Term::create(
+                    &mut b,
+                    &TermArgs {
+                        key: Some(key),
+                        ints: Some(ints),
+                        ranges,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+        let terms = b.create_vector(&terms);
+        let ops = b.create_vector(ops);
+        let expr = wire::Expr::create(
+            &mut b,
+            &ExprArgs {
+                ops: Some(ops),
+                terms: Some(terms),
+            },
+        );
+        let fields: Vec<_> = fields
+            .iter()
+            .map(|&(key, value)| {
+                let key = b.create_string(key);
+                let value = value.map(|v| {
+                    Int::create(&mut b, &IntArgs { value: v }).as_union_value()
+                });
+                let value_type = match value {
+                    Some(_) => wire::Value::Int,
+                    None => wire::Value::NONE,
+                };
+                wire::Field::create(
+                    &mut b,
+                    &FieldArgs {
+                        key: Some(key),
+                        value_type,
+                        value,
+                    },
+                )
+            })
+            .collect();
+        let fields = b.create_vector(&fields);
+        let document = wire::Document::create(
+            &mut b,
+            &DocumentArgs {
+                fields: Some(fields),
+            },
+        );
+        let insert = wire::Insert::create(
+            &mut b,
+            &InsertArgs {
+                expr: Some(expr),
+                document: Some(document),
+            },
+        );
+        let request = wire::Request::create(
+            &mut b,
+            &RequestArgs {
+                command_type: wire::Command::Insert,
+                command: Some(insert.as_union_value()),
+            },
+        );
+        wire::finish_request_buffer(&mut b, request);
+        b.finished_data().to_vec()
+    }
+
+    fn term() -> Op {
+        Op::new(OpKind::Term, 0)
+    }
+
+    /// `ops` over that many terms, with a valid document.
+    fn decode_ops(ops: &[Op]) -> Result<(), DecodeError> {
+        let terms = ops.iter().filter(|op| op.kind() == OpKind::Term).count();
+        decode(&encode(ops, terms, None, &[("id", Some(1))])).map(drop)
+    }
+
+    /// An `INSERT` encoded by a client decodes to the command the grammar
+    /// parses from the same text.
+    #[test]
+    fn decodes_what_the_text_describes() {
+        let text = "INSERT city IN {'NYC', 'ATL'} AND (age > 20 OR NOT age = 3) \
+                    MATCHING {id=8, name='x'}";
+        let mut b = FlatBufferBuilder::new();
+        assert_eq!(
+            decode(super::super::tests::insert(&mut b)),
+            Ok(CommandParser::new().parse_str(text).unwrap())
+        );
+    }
+
+    #[test]
+    fn an_operator_missing_operands_is_an_error() {
+        let ops = [term(), Op::new(OpKind::And, 2)];
+        assert_eq!(
+            decode_ops(&ops),
+            Err(ExprError::MissingOperands { at: 1 }.into())
+        );
+        assert_eq!(
+            decode_ops(&[Op::new(OpKind::Not, 0)]),
+            Err(ExprError::MissingOperands { at: 0 }.into())
+        );
+    }
+
+    #[test]
+    fn an_operator_joining_nothing_is_an_error() {
+        let ops = [term(), Op::new(OpKind::Or, 0)];
+        assert_eq!(
+            decode_ops(&ops),
+            Err(ExprError::NoOperands { at: 1 }.into())
+        );
+    }
+
+    #[test]
+    fn ops_must_make_one_expression() {
+        assert_eq!(
+            decode_ops(&[term(), term()]),
+            Err(ExprError::NotOneExpression { subtrees: 2 }.into())
+        );
+        assert_eq!(
+            decode_ops(&[]),
+            Err(ExprError::NotOneExpression { subtrees: 0 }.into())
+        );
+    }
+
+    #[test]
+    fn each_term_op_needs_a_term() {
+        let bytes = encode(&[term()], 2, None, &[("id", Some(1))]);
+        assert_eq!(
+            decode(&bytes),
+            Err(DecodeError::TermCount { ops: 1, terms: 2 })
+        );
+    }
+
+    #[test]
+    fn an_unknown_op_is_an_error() {
+        let ops = [term(), Op::new(OpKind(9), 0)];
+        assert_eq!(
+            decode_ops(&ops),
+            Err(DecodeError::UnknownOp { at: 1, kind: 9 })
+        );
+    }
+
+    /// `((a AND a) AND a) …`, `levels` ANDs deep.
+    fn nested_ands(levels: usize) -> Vec<Op> {
+        let mut ops = vec![term()];
+        for _ in 0..levels {
+            ops.extend([term(), Op::new(OpKind::And, 2)]);
+        }
+        ops
+    }
+
+    #[test]
+    fn nesting_is_limited() {
+        assert!(decode_ops(&nested_ands(MAX_DEPTH - 1)).is_ok());
+        assert_eq!(
+            decode_ops(&nested_ands(MAX_DEPTH)),
+            Err(ExprError::TooDeep { limit: MAX_DEPTH }.into())
+        );
+    }
+
+    #[test]
+    fn an_empty_range_is_an_error() {
+        let bytes = encode(&[term()], 1, Some((5, 3)), &[("id", Some(1))]);
+        assert_eq!(
+            decode(&bytes),
+            Err(DecodeError::EmptyRange { lo: 5, hi: 3 })
+        );
+    }
+
+    #[test]
+    fn document_fields_need_a_value_and_a_unique_key() {
+        let bytes = encode(&[term()], 1, None, &[("id", None)]);
+        assert_eq!(decode(&bytes), Err(DecodeError::NoValue("id".into())));
+        let bytes =
+            encode(&[term()], 1, None, &[("id", Some(1)), ("id", Some(2))]);
+        assert_eq!(decode(&bytes), Err(DuplicateField("id".into()).into()));
+    }
+
+    #[test]
+    fn a_request_without_a_command_is_an_error() {
+        let mut b = FlatBufferBuilder::new();
+        let request = wire::Request::create(&mut b, &RequestArgs::default());
+        wire::finish_request_buffer(&mut b, request);
+        assert_eq!(decode(b.finished_data()), Err(DecodeError::UnknownCommand));
+    }
+
+    #[test]
+    fn a_truncated_message_is_an_error() {
+        let bytes = encode(&[term()], 1, None, &[("id", Some(1))]);
+        assert!(matches!(
+            decode(&bytes[..bytes.len() - 8]),
+            Err(DecodeError::Invalid(_))
+        ));
+    }
+}

@@ -4,7 +4,7 @@
 use std::sync::RwLock;
 
 use crate::core::assignment::KeyValue;
-use crate::core::commands::ast::Command;
+use crate::core::commands::Command;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::schema::{FieldId, Schema, TypeMismatch};
 

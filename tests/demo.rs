@@ -2,7 +2,7 @@
 //! index it, and match assignments parsed from `MATCH` commands.
 
 use rump::core::assignment::KeyValue;
-use rump::core::commands::{self, ast::Command};
+use rump::core::commands::{self, Command};
 use rump::core::expr::{self, normalize::DisjunctiveNormalForm};
 use rump::core::index::ConjunctionIndex;
 

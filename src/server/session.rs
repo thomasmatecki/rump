@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::core::commands::ast::Command;
+use crate::core::commands::Command;
 
 use super::engine::Response;
 use super::registry::Registry;

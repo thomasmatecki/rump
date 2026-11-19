@@ -201,15 +201,18 @@ impl ::flatbuffers::SimpleToVerifyInSlice for OpKind {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_COMMAND: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_COMMAND: u8 = 1;
+pub const ENUM_MAX_COMMAND: u8 = 3;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_COMMAND: [Command; 2] = [
+pub const ENUM_VALUES_COMMAND: [Command; 4] = [
   Command::NONE,
   Command::Insert,
+  Command::Match,
+  Command::Describe,
 ];
 
-/// Every command a client can send. `Match` and `Describe` come later.
+/// Every command a client can send. New commands go at the end, so the
+/// union's type tags of existing ones don't change.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[repr(transparent)]
 pub struct Command(pub u8);
@@ -217,18 +220,24 @@ pub struct Command(pub u8);
 impl Command {
   pub const NONE: Self = Self(0);
   pub const Insert: Self = Self(1);
+  pub const Match: Self = Self(2);
+  pub const Describe: Self = Self(3);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 1;
+  pub const ENUM_MAX: u8 = 3;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::NONE,
     Self::Insert,
+    Self::Match,
+    Self::Describe,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
     match self {
       Self::NONE => Some("NONE"),
       Self::Insert => Some("Insert"),
+      Self::Match => Some("Match"),
+      Self::Describe => Some("Describe"),
       _ => None,
     }
   }
@@ -1039,8 +1048,9 @@ impl ::core::fmt::Debug for Expr<'_> {
 pub enum FieldOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
-/// One `key=value` of a document. Keys are unique within a document; the
-/// server rejects a repeat, as it does for parsed text.
+/// One `key=value`, of a document or of a `MATCH` assignment. Keys are
+/// unique within a document, and the server rejects a repeat, as it does
+/// for parsed text; an assignment may repeat one.
 pub struct Field<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
@@ -1436,6 +1446,204 @@ impl ::core::fmt::Debug for Insert<'_> {
       ds.finish()
   }
 }
+pub enum MatchOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+/// `MATCH <assignment>`: every document whose expression `assignment`
+/// satisfies. A key may repeat, giving the attribute several values:
+/// `MATCH tag='a', tag='b'` is two fields with the key `tag`.
+pub struct Match<'a> {
+  pub _tab: ::flatbuffers::Table<'a>,
+}
+
+impl<'a> ::flatbuffers::Follow<'a> for Match<'a> {
+  type Inner = Match<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
+  }
+}
+
+impl<'a> Match<'a> {
+  pub const VT_ASSIGNMENT: ::flatbuffers::VOffsetT = 4;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
+    Match { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args MatchArgs<'args>
+  ) -> ::flatbuffers::WIPOffset<Match<'bldr>> {
+    let mut builder = MatchBuilder::new(_fbb);
+    if let Some(x) = args.assignment { builder.add_assignment(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn assignment(&self) -> ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field>>>>(Match::VT_ASSIGNMENT, None).unwrap()}
+  }
+}
+
+impl ::flatbuffers::Verifiable for Match<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut ::flatbuffers::Verifier, pos: usize
+  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
+    v.visit_table(pos)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Field>>>>("assignment", Self::VT_ASSIGNMENT, true)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct MatchArgs<'a> {
+    pub assignment: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>>>,
+}
+impl<'a> Default for MatchArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    MatchArgs {
+      assignment: None, // required field
+    }
+  }
+}
+
+pub struct MatchBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> MatchBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_assignment(&mut self, assignment: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Field<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_ASSIGNMENT, assignment);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> MatchBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    MatchBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> ::flatbuffers::WIPOffset<Match<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    self.fbb_.required(o, Match::VT_ASSIGNMENT,"assignment");
+    ::flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl ::core::fmt::Debug for Match<'_> {
+  fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+    let mut ds = f.debug_struct("Match");
+      ds.field("assignment", &self.assignment());
+      ds.finish()
+  }
+}
+pub enum DescribeOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+/// `DESCRIBE [<space>]`: the schema of `space`, or of the session's space
+/// when it's absent.
+pub struct Describe<'a> {
+  pub _tab: ::flatbuffers::Table<'a>,
+}
+
+impl<'a> ::flatbuffers::Follow<'a> for Describe<'a> {
+  type Inner = Describe<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
+  }
+}
+
+impl<'a> Describe<'a> {
+  pub const VT_SPACE: ::flatbuffers::VOffsetT = 4;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
+    Describe { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args DescribeArgs<'args>
+  ) -> ::flatbuffers::WIPOffset<Describe<'bldr>> {
+    let mut builder = DescribeBuilder::new(_fbb);
+    if let Some(x) = args.space { builder.add_space(x); }
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn space(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Describe::VT_SPACE, None)}
+  }
+}
+
+impl ::flatbuffers::Verifiable for Describe<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut ::flatbuffers::Verifier, pos: usize
+  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
+    v.visit_table(pos)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("space", Self::VT_SPACE, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct DescribeArgs<'a> {
+    pub space: Option<::flatbuffers::WIPOffset<&'a str>>,
+}
+impl<'a> Default for DescribeArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    DescribeArgs {
+      space: None,
+    }
+  }
+}
+
+pub struct DescribeBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> DescribeBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_space(&mut self, space: ::flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Describe::VT_SPACE, space);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> DescribeBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    DescribeBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> ::flatbuffers::WIPOffset<Describe<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    ::flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl ::core::fmt::Debug for Describe<'_> {
+  fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+    let mut ds = f.debug_struct("Describe");
+      ds.field("space", &self.space());
+      ds.finish()
+  }
+}
 pub enum RequestOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -1501,6 +1709,36 @@ impl<'a> Request<'a> {
     }
   }
 
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn command_as_match(&self) -> Option<Match<'a>> {
+    if self.command_type() == Command::Match {
+      self.command().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { Match::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
+  #[inline]
+  #[allow(non_snake_case)]
+  pub fn command_as_describe(&self) -> Option<Describe<'a>> {
+    if self.command_type() == Command::Describe {
+      self.command().map(|t| {
+       // Safety:
+       // Created from a valid Table for this object
+       // Which contains a valid union in this slot
+       unsafe { Describe::init_from_table(t) }
+     })
+    } else {
+      None
+    }
+  }
+
 }
 
 impl ::flatbuffers::Verifiable for Request<'_> {
@@ -1512,6 +1750,8 @@ impl ::flatbuffers::Verifiable for Request<'_> {
      .visit_union::<Command, _>("command_type", Self::VT_COMMAND_TYPE, "command", Self::VT_COMMAND, false, |key, v, pos| {
         match key {
           Command::Insert => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Insert>>("Command::Insert", pos),
+          Command::Match => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Match>>("Command::Match", pos),
+          Command::Describe => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Describe>>("Command::Describe", pos),
           _ => Ok(()),
         }
      })?
@@ -1568,6 +1808,20 @@ impl ::core::fmt::Debug for Request<'_> {
       match self.command_type() {
         Command::Insert => {
           if let Some(x) = self.command_as_insert() {
+            ds.field("command", &x)
+          } else {
+            ds.field("command", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        Command::Match => {
+          if let Some(x) = self.command_as_match() {
+            ds.field("command", &x)
+          } else {
+            ds.field("command", &"InvalidFlatbuffer: Union discriminant does not match value.")
+          }
+        },
+        Command::Describe => {
+          if let Some(x) = self.command_as_describe() {
             ds.field("command", &x)
           } else {
             ds.field("command", &"InvalidFlatbuffer: Union discriminant does not match value.")

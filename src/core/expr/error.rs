@@ -32,6 +32,20 @@ pub enum ExprError {
         "expression has more than {limit} terms on one field in a conjunction"
     )]
     TooManyTermsOnKey { limit: usize },
+    /// An operator joins more subtrees than precede it. `at` is the
+    /// operator's position among the expression's ops, from 0.
+    #[error("operator {at} has fewer operands than it joins")]
+    MissingOperands { at: usize },
+    /// An `AND` or `OR` that joins nothing. `at` as above.
+    #[error("operator {at} joins no operands")]
+    NoOperands { at: usize },
+    /// The ops leave `subtrees` expressions instead of one: 0 when there
+    /// are no ops, 2 or more when operators are missing.
+    #[error("ops make {subtrees} expressions, not one")]
+    NotOneExpression { subtrees: usize },
+    /// The expression nests deeper than `limit`.
+    #[error("expression nests more than {limit} levels deep")]
+    TooDeep { limit: usize },
     /// From the lexer: input no token starts with.
     #[error(transparent)]
     Lex(#[from] LexError),

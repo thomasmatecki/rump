@@ -12,6 +12,13 @@ use crate::core::term::Conjunction;
 /// cap applies to the raw expansion, before simplification shrinks it.
 pub const MAX_CONJUNCTIONS: usize = 10_000;
 
+/// The deepest an expression may nest, counting each operator as one level.
+/// Normalization recurses once per level, so this bounds its stack: far
+/// deeper than any real rule, with room to spare on a 2 MB thread stack.
+/// Checked when an expression is built from ops that don't come from the
+/// grammar; see #50 for text.
+pub const MAX_DEPTH: usize = 1_000;
+
 /// An OR of conjunctions. Empty means `false`. A single empty conjunction
 /// means `true`.
 ///
