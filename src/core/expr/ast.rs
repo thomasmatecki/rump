@@ -4,12 +4,14 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
 
+use crate::core::expr::error::ExprError;
+use crate::core::expr::normalize::MAX_DEPTH;
 use crate::core::schema::{FieldId, Schema, Type, TypeMismatch};
 use crate::core::term::Term;
 
-/// An expression as parsed. The tree is private to
-/// [`expr`](crate::core::expr): outside it, an expression is only parsed,
-/// read for its terms, and normalized.
+/// An expression as parsed. Outside [`expr`](crate::core::expr), an
+/// expression is parsed or built with an [`ExprBuilder`], read (its
+/// [`ops`](Self::ops), or just its terms), and normalized.
 ///
 /// The tree is flat, one vector however many operators it has. `ops` holds
 /// it in post-order, each operator after its operands, with the terms in
@@ -61,11 +63,115 @@ impl<K> Default for BooleanExpr<K> {
     }
 }
 
+/// Builds a [`BooleanExpr`] from its ops in post-order, checking its shape
+/// as it goes: every operator has its operands, exactly one expression is
+/// left at the end, and it nests no deeper than [`MAX_DEPTH`]. For
+/// expressions that don't come from the grammar, such as a decoded
+/// [`wire::Expr`](crate::core::wire::Expr); the grammar's always have the
+/// right shape.
+///
+/// `NOT (a AND b) OR c`:
+///
+/// ```text
+/// term(a), term(b), and(2), not(), term(c), or(2), finish()
+/// ```
+#[derive(Debug)]
+pub struct ExprBuilder<K = String> {
+    expr: BooleanExpr<K>,
+    /// How deep each subtree appended and not yet joined nests, oldest
+    /// first. One entry when the expression is complete.
+    depths: Vec<usize>,
+    /// How many ops have been appended, for errors to say which one.
+    received: usize,
+}
+
+impl<K> ExprBuilder<K> {
+    pub fn new() -> Self {
+        Self {
+            expr: BooleanExpr::default(),
+            depths: Vec::new(),
+            received: 0,
+        }
+    }
+
+    /// Appends a leaf.
+    pub fn term(&mut self, term: Term<K>) {
+        self.received += 1;
+        self.expr.push_term(term);
+        self.depths.push(1);
+    }
+
+    /// Negates the subtree just appended.
+    pub fn not(&mut self) -> Result<(), ExprError> {
+        let at = self.received;
+        self.received += 1;
+        let depth = self
+            .depths
+            .last_mut()
+            .ok_or(ExprError::MissingOperands { at })?;
+        *depth += 1;
+        if *depth > MAX_DEPTH {
+            return Err(ExprError::TooDeep { limit: MAX_DEPTH });
+        }
+        self.expr.push_not();
+        Ok(())
+    }
+
+    /// Joins the `n` subtrees just appended with `AND`.
+    pub fn and(&mut self, n: u32) -> Result<(), ExprError> {
+        self.join(n)?;
+        self.expr.close_and(n);
+        Ok(())
+    }
+
+    /// Joins the `n` subtrees just appended with `OR`.
+    pub fn or(&mut self, n: u32) -> Result<(), ExprError> {
+        self.join(n)?;
+        self.expr.close_or(n);
+        Ok(())
+    }
+
+    /// The expression, if the ops made exactly one.
+    pub fn finish(self) -> Result<BooleanExpr<K>, ExprError> {
+        match self.depths.len() {
+            1 => Ok(self.expr),
+            subtrees => Err(ExprError::NotOneExpression { subtrees }),
+        }
+    }
+
+    /// Replaces the last `n` subtrees' depths with the joined subtree's.
+    /// Joining one subtree adds no operator, so no level.
+    fn join(&mut self, n: u32) -> Result<(), ExprError> {
+        let at = self.received;
+        self.received += 1;
+        let n = n as usize;
+        if n == 0 {
+            return Err(ExprError::NoOperands { at });
+        }
+        let Some(first) = self.depths.len().checked_sub(n) else {
+            return Err(ExprError::MissingOperands { at });
+        };
+        let deepest = self.depths.drain(first..).max().unwrap_or(0);
+        let depth = if n == 1 { deepest } else { deepest + 1 };
+        if depth > MAX_DEPTH {
+            return Err(ExprError::TooDeep { limit: MAX_DEPTH });
+        }
+        self.depths.push(depth);
+        Ok(())
+    }
+}
+
+impl<K> Default for ExprBuilder<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// One node of a [`BooleanExpr`], in post-order. An operator's operands are
 /// the subtrees just before it. The grammar extends a chain like
 /// `a OR b OR c` into one n-ary `Or(3)`.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub(super) enum Op<K = String> {
+pub enum Op<K = String> {
     Term(Term<K>),
     /// Negates the subtree before it.
     Not,
@@ -125,8 +231,8 @@ impl<K> BooleanExpr<K> {
         self.ops
     }
 
-    #[cfg(test)]
-    pub(super) fn ops(&self) -> &[Op<K>] {
+    /// The ops, in post-order.
+    pub fn ops(&self) -> &[Op<K>] {
         &self.ops
     }
 

@@ -9,3 +9,4 @@ pub mod lexer;
 pub mod schema;
 pub mod term;
 pub mod value;
+pub mod wire;

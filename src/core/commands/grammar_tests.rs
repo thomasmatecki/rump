@@ -4,7 +4,7 @@
 use lalrpop_util::ParseError;
 
 use crate::core::assignment::KeyValue;
-use crate::core::commands::ast::Command;
+use crate::core::commands::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
 use crate::core::document::{Document, DuplicateField};

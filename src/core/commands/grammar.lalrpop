@@ -6,7 +6,7 @@ use lalrpop_util::ParseError;
 use crate::core::lexer::Tok;
 use crate::core::assignment::KeyValue;
 use crate::core::value::{Value, ValueRef};
-use crate::core::commands::ast::Command;
+use crate::core::commands::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::document::Document;
 use crate::core::expr::grammar::ExprParser;

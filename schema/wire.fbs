@@ -1,0 +1,221 @@
+// What a rump client and server send each other, as FlatBuffers: a
+// `Request` from client to server, and a `Response` back for each one, in
+// the order the requests came. Each message is a frame, its length first;
+// a connection opens with a fixed preamble, then `Hello` and `Welcome`.
+// See `src/core/wire/frame.rs`.
+//
+// Evolving the schema: it must stay readable by peers built from an older
+// one, which CI checks with `flatc --conform` against main's. Add fields at
+// the end of a table, and union members at the end of the union. Never
+// remove, reorder or retype a field: mark it `(deprecated)`. A field added
+// later is never `required`. A change an older peer would misread (a new
+// command, or a field that changes what a message means) raises
+// `PROTOCOL_VERSION`, and a peer uses it only when the connection's
+// negotiated version is at least that.
+//
+// A command arrives already parsed, so the server doesn't parse text, and
+// it reads the buffer in place: strings and integer vectors are borrowed
+// from it, not copied. A client reads a response in place the same way.
+//
+// `root_type` is `Request`; a response is read with
+// `rump::core::wire::root_as_response`. Both carry the identifier `RUMP`.
+//
+// Compile with `flatc --rust -o <dir> schema/wire.fbs`. The generated
+// code must come from the same flatc version as the `flatbuffers` crate;
+// `.devcontainer/install-flatc.sh` installs it.
+
+namespace rump.wire;
+
+file_identifier "RUMP";
+file_extension "rump";
+
+// ---- Values ----------------------------------------------------------
+
+/// The integers `lo..=hi`, from an ordering comparison: `age > 20` is
+/// `[21, 9223372036854775807]`. A struct, so a vector of them is stored
+/// inline.
+struct Interval {
+  lo: long;
+  hi: long;
+}
+
+// ---- Expressions -----------------------------------------------------
+
+/// `key ∈ set`, or `key ∉ set` when `negated`. The set is `ints`, `strings`
+/// and every integer in `ranges` together. The grammar only ever fills one
+/// kind of value per term; the server's type check rejects a mix, as it
+/// does for parsed text.
+///
+/// Values are split by type rather than stored as a vector of `Value`, so
+/// integers are one inline vector the server reads without unpacking.
+table Term {
+  key: string (required);
+  negated: bool;
+  ints: [long];
+  strings: [string];
+  ranges: [Interval];
+}
+
+enum OpKind : ubyte {
+  /// The next term in `Expr.terms`.
+  Term,
+  /// Negates the subtree before it.
+  Not,
+  /// Joins the `arity` subtrees before it with AND.
+  And,
+  /// Joins the `arity` subtrees before it with OR.
+  Or,
+}
+
+/// One step of an expression in post-order.
+struct Op {
+  kind: OpKind;
+  /// For `And` and `Or`: how many subtrees they join. 0 otherwise.
+  arity: uint;
+}
+
+/// A boolean expression, laid out as rump stores one: `ops` in post-order,
+/// each operator after its operands. A `Term` op takes the next entry of
+/// `terms`, so `terms` has exactly one entry per `Term` op, in order.
+///
+/// `NOT (a AND b) OR c` is
+///
+/// ```text
+/// ops:   [Term, Term, And(2), Not, Term, Or(2)]
+/// terms: [a, b, c]
+/// ```
+///
+/// The server checks the shape when it reads one: every operator has its
+/// operands, one subtree is left at the end, and the term count matches.
+table Expr {
+  ops: [Op] (required);
+  terms: [Term];
+}
+
+// ---- Documents -------------------------------------------------------
+
+/// One `key=value`, of a document or of a `MATCH` assignment. Keys are
+/// unique within a document, and the server rejects a repeat, as it does
+/// for parsed text; an assignment may repeat one.
+///
+/// The value is `int` or `string`: exactly one is set. They're fields of
+/// their own rather than a union, whose members must be tables, so an
+/// integer is 8 bytes in place instead of a table of its own.
+table Field {
+  key: string (required);
+  int: long = null;
+  string: string;
+}
+
+/// What an `INSERT` stores and a `MATCH` returns, fields in written order.
+table Document {
+  fields: [Field];
+}
+
+// ---- Commands --------------------------------------------------------
+
+/// `INSERT <expr> MATCHING <document>`: store `document` under `expr`.
+table Insert {
+  expr: Expr (required);
+  document: Document (required);
+}
+
+/// `MATCH <assignment>`: every document whose expression `assignment`
+/// satisfies. A key may repeat, giving the attribute several values:
+/// `MATCH tag='a', tag='b'` is two fields with the key `tag`.
+table Match {
+  assignment: [Field] (required);
+}
+
+/// `DESCRIBE [<space>]`: the schema of `space`, or of the session's space
+/// when it's absent.
+table Describe {
+  space: string;
+}
+
+/// The first request on every connection, after the preamble: the highest
+/// protocol version the client speaks. The server answers `Welcome` with
+/// the version both use from then on, or `Failed` if it can't speak one
+/// that low. Not a command: it's only valid first, and only once.
+table Hello {
+  version: ushort;
+  /// The client's name and version, for logs.
+  client: string;
+}
+
+/// Every request a client can send. New ones go at the end, so the union's
+/// type tags of existing ones don't change.
+union Command { Insert, Match, Describe, Hello }
+
+/// One message from a client.
+table Request {
+  command: Command;
+}
+
+// ---- Responses -------------------------------------------------------
+
+/// An `INSERT` stored its document.
+table Inserted {}
+
+/// What a `MATCH` found: each matching document at most once, in the order
+/// they were inserted.
+table Documents {
+  documents: [Document] (required);
+}
+
+enum AttributeType : ubyte {
+  String,
+  Integer,
+}
+
+/// One attribute of a space's schema.
+table Attribute {
+  name: string (required);
+  kind: AttributeType;
+}
+
+/// A `DESCRIBE`: the space's attributes, by name.
+table Described {
+  attributes: [Attribute] (required);
+}
+
+/// Why a request failed, for clients to act on; `Failed.message` says it
+/// for people.
+enum Reason : ubyte {
+  /// The request isn't a valid message, or isn't a well-formed command:
+  /// a client bug, not the user's.
+  BadRequest,
+  /// An `INSERT` gave an attribute a type other than the space's.
+  TypeMismatch,
+  /// The space can't index the `INSERT`'s expression, e.g. it has too many
+  /// conjunctions.
+  InvalidExpression,
+  /// A `DESCRIBE` named a space that isn't open.
+  NoSuchSpace,
+  /// `Hello` offered only protocol versions the server no longer speaks.
+  UnsupportedVersion,
+}
+
+/// The request did nothing.
+table Failed {
+  reason: Reason;
+  message: string (required);
+}
+
+/// The answer to `Hello`: the protocol version the connection uses, at
+/// most the one the client offered.
+table Welcome {
+  version: ushort;
+  /// The server's name and version, for logs.
+  server: string;
+}
+
+/// What came of a request. New replies go at the end, as for `Command`.
+union Reply { Inserted, Documents, Described, Failed, Welcome }
+
+/// One message from the server, answering the request before it.
+table Response {
+  reply: Reply;
+}
+
+root_type Request;
