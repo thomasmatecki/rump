@@ -1,10 +1,15 @@
-// Commands a client sends a rump server, as FlatBuffers.
+// What a rump client and server send each other, as FlatBuffers: a
+// `Request` from client to server, and a `Response` back for each one, in
+// the order the requests came.
 //
 // A command arrives already parsed, so the server doesn't parse text, and
 // it reads the buffer in place: strings and integer vectors are borrowed
-// from it, not copied.
+// from it, not copied. A client reads a response in place the same way.
 //
-// Compile with `flatc --rust -o <dir> schema/command.fbs`. The generated
+// `root_type` is `Request`; a response is read with
+// `rump::core::wire::root_as_response`. Both carry the identifier `RUMP`.
+//
+// Compile with `flatc --rust -o <dir> schema/wire.fbs`. The generated
 // code must come from the same flatc version as the `flatbuffers` crate;
 // `.devcontainer/install-flatc.sh` installs it.
 
@@ -124,6 +129,62 @@ union Command { Insert, Match, Describe }
 /// One message from a client.
 table Request {
   command: Command;
+}
+
+// ---- Responses -------------------------------------------------------
+
+/// An `INSERT` stored its document.
+table Inserted {}
+
+/// What a `MATCH` found: each matching document at most once, in the order
+/// they were inserted.
+table Documents {
+  documents: [Document] (required);
+}
+
+enum AttributeType : ubyte {
+  String,
+  Integer,
+}
+
+/// One attribute of a space's schema.
+table Attribute {
+  name: string (required);
+  kind: AttributeType;
+}
+
+/// A `DESCRIBE`: the space's attributes, by name.
+table Described {
+  attributes: [Attribute] (required);
+}
+
+/// Why a request failed, for clients to act on; `Failed.message` says it
+/// for people.
+enum Reason : ubyte {
+  /// The request isn't a valid message, or isn't a well-formed command:
+  /// a client bug, not the user's.
+  BadRequest,
+  /// An `INSERT` gave an attribute a type other than the space's.
+  TypeMismatch,
+  /// The space can't index the `INSERT`'s expression, e.g. it has too many
+  /// conjunctions.
+  InvalidExpression,
+  /// A `DESCRIBE` named a space that isn't open.
+  NoSuchSpace,
+}
+
+/// The request did nothing.
+table Failed {
+  reason: Reason;
+  message: string (required);
+}
+
+/// What came of a request. New replies go at the end, as for `Command`.
+union Reply { Inserted, Documents, Described, Failed }
+
+/// One message from the server, answering the request before it.
+table Response {
+  reply: Reply;
 }
 
 root_type Request;

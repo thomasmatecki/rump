@@ -1,9 +1,11 @@
-//! The wire format: commands as FlatBuffers, for clients in any language.
+//! The wire format: requests and responses as FlatBuffers, for clients in
+//! any language.
 //!
-//! The types are generated from `schema/command.fbs` into `generated.rs`,
-//! which is committed, so building rump doesn't need `flatc`. They are views: each reads its fields out of the message's
-//! bytes when asked, without copying them. Read a message with
-//! [`root_as_request`], which verifies it first.
+//! The types are generated from `schema/wire.fbs` into `generated.rs`,
+//! which is committed, so building rump doesn't need `flatc`. They are
+//! views: each reads its fields out of the message's bytes when asked,
+//! without copying them. Read a request with [`root_as_request`] and a
+//! response with [`root_as_response`]; both verify the message first.
 //!
 //! After changing the schema, regenerate with `scripts/generate-wire.sh`. It
 //! needs the `flatc` that `.devcontainer/install-flatc.sh` installs, the same
@@ -21,7 +23,24 @@ mod decode;
 mod encode;
 
 pub use decode::{DecodeError, decode};
-pub use encode::encode;
+pub use encode::{encode, encode_document};
+
+/// Verifies `buf` as a [`Response`] and reads it. The schema's root type is
+/// [`Request`], so `flatc` generates this only for requests.
+pub fn root_as_response(
+    buf: &[u8],
+) -> Result<Response<'_>, flatbuffers::InvalidFlatbuffer> {
+    flatbuffers::root::<Response>(buf)
+}
+
+/// Finishes `fbb`'s message with `root` and the schema's identifier, as
+/// [`finish_request_buffer`] does for a request.
+pub fn finish_response_buffer<'a, A: flatbuffers::Allocator + 'a>(
+    fbb: &mut flatbuffers::FlatBufferBuilder<'a, A>,
+    root: flatbuffers::WIPOffset<Response<'a>>,
+) {
+    fbb.finish(root, Some(REQUEST_IDENTIFIER));
+}
 
 #[cfg(test)]
 mod tests {

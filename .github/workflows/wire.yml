@@ -1,6 +1,6 @@
 name: Wire
 # Checks that src/core/wire/generated.rs is what flatc generates from
-# schema/command.fbs. The generated code is committed so that building rump
+# schema/wire.fbs. The generated code is committed so that building rump
 # doesn't need flatc; this job builds flatc, as the devcontainer does, at the
 # flatbuffers crate's version, and fails if the committed file is stale.
 # Runs only when one of the files involved changes.

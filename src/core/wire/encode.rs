@@ -128,7 +128,8 @@ fn encode_term<'fbb>(
     )
 }
 
-fn encode_document<'fbb>(
+/// Writes `document`, for a request's `INSERT` or a response's `MATCH`.
+pub fn encode_document<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
     document: &Document,
 ) -> WIPOffset<wire::Document<'fbb>> {

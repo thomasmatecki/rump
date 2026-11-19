@@ -5,6 +5,7 @@ pub mod console;
 pub mod engine;
 pub mod network;
 pub mod registry;
+pub mod reply;
 pub mod session;
 pub mod space;
 
