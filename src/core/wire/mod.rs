@@ -81,24 +81,22 @@ mod tests {
         );
 
         let id = b.create_string("id");
-        let eight = Int::create(b, &IntArgs { value: 8 });
         let id_field = Field::create(
             b,
             &FieldArgs {
                 key: Some(id),
-                value_type: Value::Int,
-                value: Some(eight.as_union_value()),
+                int: Some(8),
+                string: None,
             },
         );
         let name = b.create_string("name");
         let x = b.create_string("x");
-        let x = Str::create(b, &StrArgs { value: Some(x) });
         let name_field = Field::create(
             b,
             &FieldArgs {
                 key: Some(name),
-                value_type: Value::Str,
-                value: Some(x.as_union_value()),
+                int: None,
+                string: Some(x),
             },
         );
         let fields = b.create_vector(&[id_field, name_field]);
@@ -161,8 +159,8 @@ mod tests {
 
         let fields = insert.document().fields().unwrap();
         assert_eq!(fields.get(0).key(), "id");
-        assert_eq!(fields.get(0).value_as_int().unwrap().value(), 8);
-        assert_eq!(fields.get(1).value_as_str().unwrap().value(), "x");
+        assert_eq!(fields.get(0).int(), Some(8));
+        assert_eq!(fields.get(1).string(), Some("x"));
     }
 
     #[test]

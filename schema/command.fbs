@@ -15,18 +15,6 @@ file_extension "rump";
 
 // ---- Values ----------------------------------------------------------
 
-table Int {
-  value: long;
-}
-
-table Str {
-  value: string (required);
-}
-
-/// One attribute value: an integer or a string. FlatBuffers unions hold
-/// tables, so each kind is wrapped in one.
-union Value { Int, Str }
-
 /// The integers `lo..=hi`, from an ordering comparison: `age > 20` is
 /// `[21, 9223372036854775807]`. A struct, so a vector of them is stored
 /// inline.
@@ -93,9 +81,14 @@ table Expr {
 /// One `key=value`, of a document or of a `MATCH` assignment. Keys are
 /// unique within a document, and the server rejects a repeat, as it does
 /// for parsed text; an assignment may repeat one.
+///
+/// The value is `int` or `string`: exactly one is set. They're fields of
+/// their own rather than a union, whose members must be tables, so an
+/// integer is 8 bytes in place instead of a table of its own.
 table Field {
   key: string (required);
-  value: Value;
+  int: long = null;
+  string: string;
 }
 
 /// What an `INSERT` stores and a `MATCH` returns, fields in written order.

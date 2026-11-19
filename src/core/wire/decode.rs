@@ -41,6 +41,9 @@ pub enum DecodeError {
     /// A document or assignment field with no value.
     #[error("field {0} has no value")]
     NoValue(String),
+    /// A field with both an integer and a string value.
+    #[error("field {0} has two values")]
+    TwoValues(String),
     #[error(transparent)]
     Expr(#[from] ExprError),
     #[error(transparent)]
@@ -143,12 +146,13 @@ fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {
 
 /// `field`'s value, borrowed from the message.
 fn value<'a>(field: wire::Field<'a>) -> Result<ValueRef<'a>, DecodeError> {
-    if let Some(i) = field.value_as_int() {
-        Ok(ValueRef::Integer(i.value()))
-    } else if let Some(s) = field.value_as_str() {
-        Ok(ValueRef::String(s.value()))
-    } else {
-        Err(DecodeError::NoValue(field.key().to_string()))
+    match (field.int(), field.string()) {
+        (Some(i), None) => Ok(ValueRef::Integer(i)),
+        (None, Some(s)) => Ok(ValueRef::String(s)),
+        (None, None) => Err(DecodeError::NoValue(field.key().to_string())),
+        (Some(_), Some(_)) => {
+            Err(DecodeError::TwoValues(field.key().to_string()))
+        }
     }
 }
 
@@ -160,8 +164,8 @@ mod tests {
     use crate::core::commands::grammar::CommandParser;
     use crate::core::expr::normalize::MAX_DEPTH;
     use crate::core::wire::{
-        DocumentArgs, ExprArgs, FieldArgs, InsertArgs, Int, IntArgs, Op,
-        OpKind, RequestArgs, TermArgs,
+        DocumentArgs, ExprArgs, FieldArgs, InsertArgs, Op, OpKind, RequestArgs,
+        TermArgs,
     };
 
     /// An `INSERT` whose expression is `ops` over `terms` terms `a ∈ {i}`,
@@ -205,19 +209,12 @@ mod tests {
             .iter()
             .map(|&(key, value)| {
                 let key = b.create_string(key);
-                let value = value.map(|v| {
-                    Int::create(&mut b, &IntArgs { value: v }).as_union_value()
-                });
-                let value_type = match value {
-                    Some(_) => wire::Value::Int,
-                    None => wire::Value::NONE,
-                };
                 wire::Field::create(
                     &mut b,
                     &FieldArgs {
                         key: Some(key),
-                        value_type,
-                        value,
+                        int: value,
+                        string: None,
                     },
                 )
             })
@@ -356,6 +353,35 @@ mod tests {
         let bytes =
             encode(&[term()], 1, None, &[("id", Some(1)), ("id", Some(2))]);
         assert_eq!(decode(&bytes), Err(DuplicateField("id".into()).into()));
+    }
+
+    #[test]
+    fn a_field_with_two_values_is_an_error() {
+        let mut b = FlatBufferBuilder::new();
+        let key = Some(b.create_string("a"));
+        let string = Some(b.create_string("x"));
+        let field = wire::Field::create(
+            &mut b,
+            &FieldArgs {
+                key,
+                int: Some(1),
+                string,
+            },
+        );
+        let assignment = Some(b.create_vector(&[field]));
+        let m = wire::Match::create(&mut b, &wire::MatchArgs { assignment });
+        let request = wire::Request::create(
+            &mut b,
+            &RequestArgs {
+                command_type: wire::Command::Match,
+                command: Some(m.as_union_value()),
+            },
+        );
+        wire::finish_request_buffer(&mut b, request);
+        assert_eq!(
+            decode(b.finished_data()),
+            Err(DecodeError::TwoValues("a".into()))
+        );
     }
 
     #[test]

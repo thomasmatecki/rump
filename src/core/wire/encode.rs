@@ -145,29 +145,20 @@ fn encode_field<'fbb>(
     key: &str,
     value: ValueRef<'_>,
 ) -> WIPOffset<wire::Field<'fbb>> {
-    let key = fbb.create_string(key);
-    let (value_type, value) = match value {
-        ValueRef::Integer(value) => (
-            wire::Value::Int,
-            wire::Int::create(fbb, &wire::IntArgs { value }).as_union_value(),
-        ),
-        ValueRef::String(s) => {
-            let value = Some(fbb.create_string(s));
-            (
-                wire::Value::Str,
-                wire::Str::create(fbb, &wire::StrArgs { value })
-                    .as_union_value(),
-            )
-        }
-    };
-    wire::Field::create(
-        fbb,
-        &wire::FieldArgs {
-            key: Some(key),
-            value_type,
-            value: Some(value),
+    let key = Some(fbb.create_string(key));
+    let args = match value {
+        ValueRef::Integer(i) => wire::FieldArgs {
+            key,
+            int: Some(i),
+            string: None,
         },
-    )
+        ValueRef::String(s) => wire::FieldArgs {
+            key,
+            int: None,
+            string: Some(fbb.create_string(s)),
+        },
+    };
+    wire::Field::create(fbb, &args)
 }
 
 #[cfg(test)]

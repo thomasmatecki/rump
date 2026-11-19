@@ -11,98 +11,6 @@ pub mod wire {
 
 
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MIN_VALUE: u8 = 0;
-#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_VALUE: u8 = 2;
-#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-#[allow(non_camel_case_types)]
-pub const ENUM_VALUES_VALUE: [Value; 3] = [
-  Value::NONE,
-  Value::Int,
-  Value::Str,
-];
-
-/// One attribute value: an integer or a string. FlatBuffers unions hold
-/// tables, so each kind is wrapped in one.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-#[repr(transparent)]
-pub struct Value(pub u8);
-#[allow(non_upper_case_globals)]
-impl Value {
-  pub const NONE: Self = Self(0);
-  pub const Int: Self = Self(1);
-  pub const Str: Self = Self(2);
-
-  pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 2;
-  pub const ENUM_VALUES: &'static [Self] = &[
-    Self::NONE,
-    Self::Int,
-    Self::Str,
-  ];
-  /// Returns the variant's name or "" if unknown.
-  pub fn variant_name(self) -> Option<&'static str> {
-    match self {
-      Self::NONE => Some("NONE"),
-      Self::Int => Some("Int"),
-      Self::Str => Some("Str"),
-      _ => None,
-    }
-  }
-}
-impl ::core::fmt::Debug for Value {
-  fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
-    if let Some(name) = self.variant_name() {
-      f.write_str(name)
-    } else {
-      f.write_fmt(format_args!("<UNKNOWN {:?}>", self.0))
-    }
-  }
-}
-impl<'a> ::flatbuffers::Follow<'a> for Value {
-  type Inner = Self;
-  #[inline]
-  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
-    let b = unsafe { ::flatbuffers::read_scalar_at::<u8>(buf, loc) };
-    Self(b)
-  }
-}
-
-impl ::flatbuffers::Push for Value {
-    type Output = Value;
-    #[inline]
-    unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
-        unsafe { ::flatbuffers::emplace_scalar::<u8>(dst, self.0) };
-    }
-}
-
-impl ::flatbuffers::EndianScalar for Value {
-  type Scalar = u8;
-  #[inline]
-  fn to_little_endian(self) -> u8 {
-    self.0.to_le()
-  }
-  #[inline]
-  #[allow(clippy::wrong_self_convention)]
-  fn from_little_endian(v: u8) -> Self {
-    let b = u8::from_le(v);
-    Self(b)
-  }
-}
-
-impl<'a> ::flatbuffers::Verifiable for Value {
-  #[inline]
-  fn run_verifier(
-    v: &mut ::flatbuffers::Verifier, pos: usize
-  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
-    u8::run_verifier(v, pos)
-  }
-}
-
-impl ::flatbuffers::SimpleToVerifyInSlice for Value {}
-pub struct ValueUnionTableOffset {}
-
-#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_OP_KIND: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MAX_OP_KIND: u8 = 3;
@@ -553,199 +461,6 @@ impl<'a> Op {
 
 }
 
-pub enum IntOffset {}
-#[derive(Copy, Clone, PartialEq)]
-
-pub struct Int<'a> {
-  pub _tab: ::flatbuffers::Table<'a>,
-}
-
-impl<'a> ::flatbuffers::Follow<'a> for Int<'a> {
-  type Inner = Int<'a>;
-  #[inline]
-  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
-    Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
-  }
-}
-
-impl<'a> Int<'a> {
-  pub const VT_VALUE: ::flatbuffers::VOffsetT = 4;
-
-  #[inline]
-  pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
-    Int { _tab: table }
-  }
-  #[allow(unused_mut)]
-  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
-    _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
-    args: &'args IntArgs
-  ) -> ::flatbuffers::WIPOffset<Int<'bldr>> {
-    let mut builder = IntBuilder::new(_fbb);
-    builder.add_value(args.value);
-    builder.finish()
-  }
-
-
-  #[inline]
-  pub fn value(&self) -> i64 {
-    // Safety:
-    // Created from valid Table for this object
-    // which contains a valid value in this slot
-    unsafe { self._tab.get::<i64>(Int::VT_VALUE, Some(0)).unwrap()}
-  }
-}
-
-impl ::flatbuffers::Verifiable for Int<'_> {
-  #[inline]
-  fn run_verifier(
-    v: &mut ::flatbuffers::Verifier, pos: usize
-  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
-    v.visit_table(pos)?
-     .visit_field::<i64>("value", Self::VT_VALUE, false)?
-     .finish();
-    Ok(())
-  }
-}
-pub struct IntArgs {
-    pub value: i64,
-}
-impl<'a> Default for IntArgs {
-  #[inline]
-  fn default() -> Self {
-    IntArgs {
-      value: 0,
-    }
-  }
-}
-
-pub struct IntBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
-  fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
-  start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
-}
-impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> IntBuilder<'a, 'b, A> {
-  #[inline]
-  pub fn add_value(&mut self, value: i64) {
-    self.fbb_.push_slot::<i64>(Int::VT_VALUE, value, 0);
-  }
-  #[inline]
-  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> IntBuilder<'a, 'b, A> {
-    let start = _fbb.start_table();
-    IntBuilder {
-      fbb_: _fbb,
-      start_: start,
-    }
-  }
-  #[inline]
-  pub fn finish(self) -> ::flatbuffers::WIPOffset<Int<'a>> {
-    let o = self.fbb_.end_table(self.start_);
-    ::flatbuffers::WIPOffset::new(o.value())
-  }
-}
-
-impl ::core::fmt::Debug for Int<'_> {
-  fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-    let mut ds = f.debug_struct("Int");
-      ds.field("value", &self.value());
-      ds.finish()
-  }
-}
-pub enum StrOffset {}
-#[derive(Copy, Clone, PartialEq)]
-
-pub struct Str<'a> {
-  pub _tab: ::flatbuffers::Table<'a>,
-}
-
-impl<'a> ::flatbuffers::Follow<'a> for Str<'a> {
-  type Inner = Str<'a>;
-  #[inline]
-  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
-    Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
-  }
-}
-
-impl<'a> Str<'a> {
-  pub const VT_VALUE: ::flatbuffers::VOffsetT = 4;
-
-  #[inline]
-  pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
-    Str { _tab: table }
-  }
-  #[allow(unused_mut)]
-  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
-    _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
-    args: &'args StrArgs<'args>
-  ) -> ::flatbuffers::WIPOffset<Str<'bldr>> {
-    let mut builder = StrBuilder::new(_fbb);
-    if let Some(x) = args.value { builder.add_value(x); }
-    builder.finish()
-  }
-
-
-  #[inline]
-  pub fn value(&self) -> &'a str {
-    // Safety:
-    // Created from valid Table for this object
-    // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Str::VT_VALUE, None).unwrap()}
-  }
-}
-
-impl ::flatbuffers::Verifiable for Str<'_> {
-  #[inline]
-  fn run_verifier(
-    v: &mut ::flatbuffers::Verifier, pos: usize
-  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
-    v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("value", Self::VT_VALUE, true)?
-     .finish();
-    Ok(())
-  }
-}
-pub struct StrArgs<'a> {
-    pub value: Option<::flatbuffers::WIPOffset<&'a str>>,
-}
-impl<'a> Default for StrArgs<'a> {
-  #[inline]
-  fn default() -> Self {
-    StrArgs {
-      value: None, // required field
-    }
-  }
-}
-
-pub struct StrBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
-  fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
-  start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
-}
-impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> StrBuilder<'a, 'b, A> {
-  #[inline]
-  pub fn add_value(&mut self, value: ::flatbuffers::WIPOffset<&'b  str>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Str::VT_VALUE, value);
-  }
-  #[inline]
-  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> StrBuilder<'a, 'b, A> {
-    let start = _fbb.start_table();
-    StrBuilder {
-      fbb_: _fbb,
-      start_: start,
-    }
-  }
-  #[inline]
-  pub fn finish(self) -> ::flatbuffers::WIPOffset<Str<'a>> {
-    let o = self.fbb_.end_table(self.start_);
-    self.fbb_.required(o, Str::VT_VALUE,"value");
-    ::flatbuffers::WIPOffset::new(o.value())
-  }
-}
-
-impl ::core::fmt::Debug for Str<'_> {
-  fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-    let mut ds = f.debug_struct("Str");
-      ds.field("value", &self.value());
-      ds.finish()
-  }
-}
 pub enum TermOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -1051,6 +766,10 @@ pub enum FieldOffset {}
 /// One `key=value`, of a document or of a `MATCH` assignment. Keys are
 /// unique within a document, and the server rejects a repeat, as it does
 /// for parsed text; an assignment may repeat one.
+///
+/// The value is `int` or `string`: exactly one is set. They're fields of
+/// their own rather than a union, whose members must be tables, so an
+/// integer is 8 bytes in place instead of a table of its own.
 pub struct Field<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
@@ -1065,8 +784,8 @@ impl<'a> ::flatbuffers::Follow<'a> for Field<'a> {
 
 impl<'a> Field<'a> {
   pub const VT_KEY: ::flatbuffers::VOffsetT = 4;
-  pub const VT_VALUE_TYPE: ::flatbuffers::VOffsetT = 6;
-  pub const VT_VALUE: ::flatbuffers::VOffsetT = 8;
+  pub const VT_INT: ::flatbuffers::VOffsetT = 6;
+  pub const VT_STRING: ::flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -1078,9 +797,9 @@ impl<'a> Field<'a> {
     args: &'args FieldArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Field<'bldr>> {
     let mut builder = FieldBuilder::new(_fbb);
-    if let Some(x) = args.value { builder.add_value(x); }
+    if let Some(x) = args.int { builder.add_int(x); }
+    if let Some(x) = args.string { builder.add_string(x); }
     if let Some(x) = args.key { builder.add_key(x); }
-    builder.add_value_type(args.value_type);
     builder.finish()
   }
 
@@ -1093,49 +812,19 @@ impl<'a> Field<'a> {
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Field::VT_KEY, None).unwrap()}
   }
   #[inline]
-  pub fn value_type(&self) -> Value {
+  pub fn int(&self) -> Option<i64> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<Value>(Field::VT_VALUE_TYPE, Some(Value::NONE)).unwrap()}
+    unsafe { self._tab.get::<i64>(Field::VT_INT, None)}
   }
   #[inline]
-  pub fn value(&self) -> Option<::flatbuffers::Table<'a>> {
+  pub fn string(&self) -> Option<&'a str> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Table<'a>>>(Field::VT_VALUE, None)}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Field::VT_STRING, None)}
   }
-  #[inline]
-  #[allow(non_snake_case)]
-  pub fn value_as_int(&self) -> Option<Int<'a>> {
-    if self.value_type() == Value::Int {
-      self.value().map(|t| {
-       // Safety:
-       // Created from a valid Table for this object
-       // Which contains a valid union in this slot
-       unsafe { Int::init_from_table(t) }
-     })
-    } else {
-      None
-    }
-  }
-
-  #[inline]
-  #[allow(non_snake_case)]
-  pub fn value_as_str(&self) -> Option<Str<'a>> {
-    if self.value_type() == Value::Str {
-      self.value().map(|t| {
-       // Safety:
-       // Created from a valid Table for this object
-       // Which contains a valid union in this slot
-       unsafe { Str::init_from_table(t) }
-     })
-    } else {
-      None
-    }
-  }
-
 }
 
 impl ::flatbuffers::Verifiable for Field<'_> {
@@ -1145,29 +834,24 @@ impl ::flatbuffers::Verifiable for Field<'_> {
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("key", Self::VT_KEY, true)?
-     .visit_union::<Value, _>("value_type", Self::VT_VALUE_TYPE, "value", Self::VT_VALUE, false, |key, v, pos| {
-        match key {
-          Value::Int => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Int>>("Value::Int", pos),
-          Value::Str => v.verify_union_variant::<::flatbuffers::ForwardsUOffset<Str>>("Value::Str", pos),
-          _ => Ok(()),
-        }
-     })?
+     .visit_field::<i64>("int", Self::VT_INT, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("string", Self::VT_STRING, false)?
      .finish();
     Ok(())
   }
 }
 pub struct FieldArgs<'a> {
     pub key: Option<::flatbuffers::WIPOffset<&'a str>>,
-    pub value_type: Value,
-    pub value: Option<::flatbuffers::WIPOffset<::flatbuffers::UnionWIPOffset>>,
+    pub int: Option<i64>,
+    pub string: Option<::flatbuffers::WIPOffset<&'a str>>,
 }
 impl<'a> Default for FieldArgs<'a> {
   #[inline]
   fn default() -> Self {
     FieldArgs {
       key: None, // required field
-      value_type: Value::NONE,
-      value: None,
+      int: None,
+      string: None,
     }
   }
 }
@@ -1182,12 +866,12 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> FieldBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Field::VT_KEY, key);
   }
   #[inline]
-  pub fn add_value_type(&mut self, value_type: Value) {
-    self.fbb_.push_slot::<Value>(Field::VT_VALUE_TYPE, value_type, Value::NONE);
+  pub fn add_int(&mut self, int: i64) {
+    self.fbb_.push_slot_always::<i64>(Field::VT_INT, int);
   }
   #[inline]
-  pub fn add_value(&mut self, value: ::flatbuffers::WIPOffset<::flatbuffers::UnionWIPOffset>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Field::VT_VALUE, value);
+  pub fn add_string(&mut self, string: ::flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Field::VT_STRING, string);
   }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> FieldBuilder<'a, 'b, A> {
@@ -1209,27 +893,8 @@ impl ::core::fmt::Debug for Field<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Field");
       ds.field("key", &self.key());
-      ds.field("value_type", &self.value_type());
-      match self.value_type() {
-        Value::Int => {
-          if let Some(x) = self.value_as_int() {
-            ds.field("value", &x)
-          } else {
-            ds.field("value", &"InvalidFlatbuffer: Union discriminant does not match value.")
-          }
-        },
-        Value::Str => {
-          if let Some(x) = self.value_as_str() {
-            ds.field("value", &x)
-          } else {
-            ds.field("value", &"InvalidFlatbuffer: Union discriminant does not match value.")
-          }
-        },
-        _ => {
-          let x: Option<()> = None;
-          ds.field("value", &x)
-        },
-      };
+      ds.field("int", &self.int());
+      ds.field("string", &self.string());
       ds.finish()
   }
 }
