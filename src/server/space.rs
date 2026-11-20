@@ -87,10 +87,10 @@ impl<E: Engine> Space<E> {
         }
     }
 
-    /// Checks `expr` against the schema, adding the attributes it names
-    /// that the schema doesn't have yet, replaces their names with ids, then
-    /// has the engine prepare it. Takes the schema's write lock only if
-    /// there are new attributes, and only the engine's read lock.
+    /// Checks `expr` against the schema, adding the attributes it names that
+    /// the schema doesn't have yet, replaces their names with ids, then has the
+    /// engine prepare it. Takes the schema's write lock only if there are new
+    /// attributes, and only the engine's read lock.
     fn prepare(&self, expr: BooleanExpr) -> Result<E::Prepared, ExecuteError> {
         let attributes = expr.attributes()?;
         let schema = read(&self.schema);

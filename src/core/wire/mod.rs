@@ -24,6 +24,9 @@ mod encode;
 pub mod frame;
 pub mod handshake;
 
+/// Where a server listens, and a client connects, unless told otherwise.
+pub const DEFAULT_ADDR: &str = "127.0.0.1:5311";
+
 pub use decode::{DecodeError, decode};
 pub use encode::{encode, encode_document};
 

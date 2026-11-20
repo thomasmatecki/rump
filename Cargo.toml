@@ -12,6 +12,7 @@ hashbrown = { version = "0.15", default-features = false, features = ["equivalen
 lalrpop-util = "0.23.1"
 rustyline = { version = "19.0.0", features = ["derive"] }
 thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "io-std", "time"] }
 
 [dev-dependencies]
 criterion = "0.8.2"

@@ -1,35 +1,124 @@
-//! Connects to a server and sends it commands. A stub for now: TODO(#19).
+//! Connects to a server and sends it commands: each line of input is parsed
+//! here, sent as a FlatBuffers request, and the reply printed as the
+//! server's console prints it.
 
-use std::io::{self, Read, Write};
+use std::fmt;
+use std::io;
 
+use clap::Parser;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader, BufStream};
+use tokio::net::{TcpStream, ToSocketAddrs};
+
+use crate::core::commands::Command;
+use crate::core::commands::grammar::CommandParser;
+use crate::core::document::write_documents;
+use crate::core::value::ValueRef;
 use crate::core::wire::frame::{
     read_frame, read_preamble, write_frame, write_preamble,
 };
 use crate::core::wire::handshake::{PROTOCOL_VERSION, encode_hello};
-use crate::core::wire::root_as_response;
+use crate::core::wire::{self, DEFAULT_ADDR, root_as_response};
 
 /// How the client names itself in `Hello`.
 pub const CLIENT: &str = concat!("rump ", env!("CARGO_PKG_VERSION"));
 
-/// Does nothing yet.
-pub fn run() {}
+/// Sends commands to a rump server.
+#[derive(Debug, Parser)]
+#[command(name = "rump-client", version)]
+pub struct Args {
+    /// The server's address.
+    #[arg(long, default_value = DEFAULT_ADDR)]
+    pub addr: String,
+}
+
+/// Connects to the server at `args.addr` and sends it each line of stdin
+/// as a command, printing each reply, until end of input. A line that
+/// doesn't parse prints its error and isn't sent.
+pub fn run(args: Args) -> io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        let mut connection = Connection::connect(&args.addr).await?;
+        let parser = CommandParser::new();
+        let mut lines = BufReader::new(tokio::io::stdin()).lines();
+        while let Some(line) = lines.next_line().await? {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            match parser.parse_str(line) {
+                Ok(command) => {
+                    let response = connection.request(&command).await?;
+                    println!("{}", Printed(response));
+                }
+                Err(error) => println!("error: invalid command: {error}"),
+            }
+        }
+        Ok(())
+    })
+}
+
+/// A connection to a server, past the handshake.
+pub struct Connection<S = BufStream<TcpStream>> {
+    stream: S,
+    /// The last reply, which [`request`](Self::request)'s result reads in
+    /// place.
+    buf: Vec<u8>,
+    /// The protocol version agreed with the server.
+    pub version: u16,
+}
+
+impl Connection {
+    /// Connects to `addr` and opens the connection.
+    pub async fn connect(addr: impl ToSocketAddrs) -> io::Result<Self> {
+        let stream = TcpStream::connect(addr).await?;
+        stream.set_nodelay(true)?;
+        Connection::open(BufStream::new(stream)).await
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
+    /// Opens a connection over `stream` with the handshake.
+    pub async fn open(mut stream: S) -> io::Result<Self> {
+        let mut buf = Vec::new();
+        let version = handshake(&mut stream, &mut buf).await?;
+        Ok(Connection {
+            stream,
+            buf,
+            version,
+        })
+    }
+
+    /// Sends `command` and returns the server's reply, read in place from
+    /// the connection's buffer until the next request.
+    pub async fn request(
+        &mut self,
+        command: &Command<'_>,
+    ) -> io::Result<wire::Response<'_>> {
+        write_frame(&mut self.stream, &wire::encode(command)).await?;
+        if !read_frame(&mut self.stream, &mut self.buf).await? {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        root_as_response(&self.buf).map_err(invalid)
+    }
+}
 
 /// Opens a connection on the client's side: sends the preamble and
 /// `Hello`, offering [`PROTOCOL_VERSION`], and reads the server's answers.
 /// Returns the protocol version the connection uses. Fails if the server
 /// speaks another framing or refuses the version, with its message.
-pub fn handshake(stream: &mut (impl Read + Write)) -> io::Result<u16> {
-    write_preamble(stream)?;
-    read_preamble(stream)?;
-    write_frame(stream, &encode_hello(PROTOCOL_VERSION, CLIENT))?;
-    let mut buf = Vec::new();
-    if !read_frame(stream, &mut buf)? {
+pub async fn handshake(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    buf: &mut Vec<u8>,
+) -> io::Result<u16> {
+    write_preamble(stream).await?;
+    read_preamble(stream).await?;
+    write_frame(stream, &encode_hello(PROTOCOL_VERSION, CLIENT)).await?;
+    if !read_frame(stream, buf).await? {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
-    let invalid =
-        |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
-    let response =
-        root_as_response(&buf).map_err(|e| invalid(e.to_string()))?;
+    let response = root_as_response(buf).map_err(invalid)?;
     if let Some(welcome) = response.reply_as_welcome() {
         match welcome.version() {
             v if v <= PROTOCOL_VERSION => Ok(v),
@@ -38,91 +127,140 @@ pub fn handshake(stream: &mut (impl Read + Write)) -> io::Result<u16> {
             ))),
         }
     } else if let Some(failed) = response.reply_as_failed() {
-        Err(invalid(failed.message().to_string()))
+        Err(invalid(failed.message()))
     } else {
-        Err(invalid(
-            "server didn't answer Hello with Welcome".to_string(),
-        ))
+        Err(invalid("server didn't answer Hello with Welcome"))
     }
 }
 
-#[cfg(all(test, unix))]
-mod tests {
-    use std::os::unix::net::UnixStream;
-    use std::thread;
+fn invalid(message: impl ToString) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.to_string())
+}
 
+/// A reply as the server's console prints it: `<<inserted`, the documents,
+/// the schema, or `error: …`.
+pub struct Printed<'a>(pub wire::Response<'a>);
+
+impl fmt::Display for Printed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let response = self.0;
+        if response.reply_as_inserted().is_some() {
+            f.write_str("<<inserted")
+        } else if let Some(documents) = response.reply_as_documents() {
+            write_documents(
+                f,
+                documents.documents().iter().map(PrintedDocument),
+            )
+        } else if let Some(described) = response.reply_as_described() {
+            writeln!(f, "<<{{")?;
+            writeln!(f, "    fields={{")?;
+            for a in described.attributes() {
+                let ty = match a.kind() {
+                    wire::AttributeType::Integer => "integer",
+                    _ => "string",
+                };
+                writeln!(f, "        {}=({ty})", a.name())?;
+            }
+            writeln!(f, "    }}")?;
+            write!(f, "}}")
+        } else if let Some(failed) = response.reply_as_failed() {
+            write!(f, "error: {}", failed.message())
+        } else {
+            write!(f, "error: unexpected reply {:?}", response.reply_type())
+        }
+    }
+}
+
+/// `{k=v, …}`, as a stored document prints.
+struct PrintedDocument<'a>(wire::Document<'a>);
+
+impl fmt::Display for PrintedDocument<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{{")?;
+        for (i, field) in self.0.fields().into_iter().flatten().enumerate() {
+            if i > 0 {
+                write!(f, ", ")?;
+            }
+            let value = match (field.int(), field.string()) {
+                (Some(i), _) => ValueRef::Integer(i),
+                (_, Some(s)) => ValueRef::String(s),
+                _ => return write!(f, "{}=?", field.key()),
+            };
+            write!(f, "{}={value}", field.key())?;
+        }
+        write!(f, "}}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
     use flatbuffers::FlatBufferBuilder;
+    use tokio::io::{DuplexStream, duplex};
 
     use super::*;
     use crate::core::wire::Reason;
     use crate::server::network;
 
-    /// Runs the server's handshake on one end of a socket pair, and `client`
-    /// on the other.
-    fn connect<T: Send + 'static>(
-        client: impl FnOnce(&mut UnixStream) -> T + Send + 'static,
+    /// Runs the server's handshake on one end of an in-memory stream, and
+    /// `client` on the other.
+    async fn connect<T>(
+        client: impl AsyncFnOnce(&mut DuplexStream) -> T,
     ) -> (io::Result<u16>, T) {
-        let (mut c, mut s) = UnixStream::pair().unwrap();
-        let client = thread::spawn(move || client(&mut c));
-        let server = network::handshake(
-            &mut s,
-            &mut Vec::new(),
-            &mut FlatBufferBuilder::new(),
-        );
-        (server, client.join().unwrap())
+        let (mut c, mut s) = duplex(1024);
+        let mut buf = Vec::new();
+        let mut fbb = FlatBufferBuilder::new();
+        tokio::join!(
+            network::handshake(&mut s, &mut buf, &mut fbb),
+            client(&mut c)
+        )
     }
 
-    #[test]
-    fn both_ends_agree_on_the_version() {
-        let (server, client) = connect(handshake);
+    /// The reason of the `Failed` the server answers `hello` with.
+    async fn refused(c: &mut DuplexStream, hello: &[u8]) -> Reason {
+        write_preamble(c).await.unwrap();
+        read_preamble(c).await.unwrap();
+        write_frame(c, hello).await.unwrap();
+        let mut buf = Vec::new();
+        read_frame(c, &mut buf).await.unwrap();
+        let response = root_as_response(&buf).unwrap();
+        response.reply_as_failed().unwrap().reason()
+    }
+
+    #[tokio::test]
+    async fn both_ends_agree_on_the_version() {
+        let (server, client) =
+            connect(async |c| handshake(c, &mut Vec::new()).await).await;
         assert_eq!(server.unwrap(), PROTOCOL_VERSION);
         assert_eq!(client.unwrap(), PROTOCOL_VERSION);
     }
 
-    /// A client offering a version too old hears why before the server hangs up.
-    #[test]
-    fn an_unsupported_version_is_refused_with_a_reason() {
-        let (server, reason) = connect(|c| {
-            write_preamble(c).unwrap();
-            read_preamble(c).unwrap();
-            write_frame(c, &encode_hello(0, "old")).unwrap();
-            let mut buf = Vec::new();
-            read_frame(c, &mut buf).unwrap();
-            root_as_response(&buf)
-                .unwrap()
-                .reply_as_failed()
-                .unwrap()
-                .reason()
-        });
+    /// A client offering a version too old hears why before the server
+    /// hangs up.
+    #[tokio::test]
+    async fn an_unsupported_version_is_refused_with_a_reason() {
+        let (server, reason) =
+            connect(async |c| refused(c, &encode_hello(0, "old")).await).await;
         assert_eq!(server.unwrap_err().kind(), io::ErrorKind::InvalidData);
         assert_eq!(reason, Reason::UnsupportedVersion);
     }
 
-    #[test]
-    fn a_connection_must_open_with_hello() {
-        let (server, reason) = connect(|c| {
-            write_preamble(c).unwrap();
-            read_preamble(c).unwrap();
-            let describe =
-                crate::core::commands::Command::Describe { space: None };
-            write_frame(c, &crate::core::wire::encode(&describe)).unwrap();
-            let mut buf = Vec::new();
-            read_frame(c, &mut buf).unwrap();
-            root_as_response(&buf)
-                .unwrap()
-                .reply_as_failed()
-                .unwrap()
-                .reason()
-        });
+    #[tokio::test]
+    async fn a_connection_must_open_with_hello() {
+        let describe = wire::encode(&Command::Describe { space: None });
+        let (server, reason) =
+            connect(async |c| refused(c, &describe).await).await;
         assert!(server.is_err());
         assert_eq!(reason, Reason::BadRequest);
     }
 
     /// A peer that isn't a rump client is dropped without a reply.
-    #[test]
-    fn another_protocol_is_dropped() {
-        let (server, _) =
-            connect(|c| c.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap());
+    #[tokio::test]
+    async fn another_protocol_is_dropped() {
+        use tokio::io::AsyncWriteExt;
+        let (server, _) = connect(async |c| {
+            c.write_all(b"GET / HTTP/1.1\r\n\r\n").await.unwrap();
+        })
+        .await;
         assert_eq!(server.unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
 }
