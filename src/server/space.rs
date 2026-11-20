@@ -90,9 +90,7 @@ impl<E: Engine> Space<E> {
                     Ok(assignment) => assignment,
                     Err(e) => return f(Err(e)),
                 };
-                self.engine.match_(&assignment, |documents| {
-                    f(Ok(Response::Documents(documents)))
-                })
+                f(Ok(Response::Documents(self.engine.match_(&assignment))))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
             Command::Describe { .. } => {
