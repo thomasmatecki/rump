@@ -124,6 +124,7 @@ impl ExecuteError {
             ExecuteError::Schema(_) => Reason::TypeMismatch,
             ExecuteError::Engine(_) => Reason::InvalidExpression,
             ExecuteError::NoSuchSpace(_) => Reason::NoSuchSpace,
+            ExecuteError::NoSuchField(_) => Reason::NoSuchField,
         }
     }
 }

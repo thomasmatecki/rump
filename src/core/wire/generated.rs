@@ -293,15 +293,16 @@ impl ::flatbuffers::SimpleToVerifyInSlice for AttributeType {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REASON: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_REASON: u8 = 4;
+pub const ENUM_MAX_REASON: u8 = 5;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_REASON: [Reason; 5] = [
+pub const ENUM_VALUES_REASON: [Reason; 6] = [
   Reason::BadRequest,
   Reason::TypeMismatch,
   Reason::InvalidExpression,
   Reason::NoSuchSpace,
   Reason::UnsupportedVersion,
+  Reason::NoSuchField,
 ];
 
 /// Why a request failed, for clients to act on; `Failed.message` says it
@@ -323,15 +324,18 @@ impl Reason {
   pub const NoSuchSpace: Self = Self(3);
   /// `Hello` offered only protocol versions the server no longer speaks.
   pub const UnsupportedVersion: Self = Self(4);
+  /// A `MATCH` named an attribute the space's schema doesn't have.
+  pub const NoSuchField: Self = Self(5);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 4;
+  pub const ENUM_MAX: u8 = 5;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::BadRequest,
     Self::TypeMismatch,
     Self::InvalidExpression,
     Self::NoSuchSpace,
     Self::UnsupportedVersion,
+    Self::NoSuchField,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -341,6 +345,7 @@ impl Reason {
       Self::InvalidExpression => Some("InvalidExpression"),
       Self::NoSuchSpace => Some("NoSuchSpace"),
       Self::UnsupportedVersion => Some("UnsupportedVersion"),
+      Self::NoSuchField => Some("NoSuchField"),
       _ => None,
     }
   }

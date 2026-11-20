@@ -14,6 +14,8 @@ use super::{Engine, FieldAssignment, InvalidExpression};
 /// pointing back at it.
 pub struct DnfEngine {
     index: ConjunctionIndex<FieldId>,
+    // TODO(#57): store documents where they never move, so a match's
+    // result needn't borrow the engine's lock.
     documents: Vec<Document>,
     /// Addressed by conjunction id; the document each conjunction maps to.
     owners: Vec<usize>,

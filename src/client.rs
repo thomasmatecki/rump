@@ -1,17 +1,21 @@
 //! Connects to a server and sends it commands: each line of input is parsed
 //! here, sent as a FlatBuffers request, and the reply printed as the
-//! server's console prints it.
+//! server's console prints it. Input goes through
+//! [`core::repl`](crate::core::repl), as the console's does, so a terminal
+//! gets the same line editing, history, hints, completion and continuation
+//! lines.
 
 use std::fmt;
-use std::io;
+use std::io::{self, IsTerminal, Write};
 
 use clap::Parser;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader, BufStream};
+use tokio::io::{AsyncRead, AsyncWrite, BufStream};
 use tokio::net::{TcpStream, ToSocketAddrs};
+use tokio::runtime::Runtime;
 
 use crate::core::commands::Command;
-use crate::core::commands::grammar::CommandParser;
 use crate::core::document::write_documents;
+use crate::core::repl;
 use crate::core::value::ValueRef;
 use crate::core::wire::frame::{
     read_frame, read_preamble, write_frame, write_preamble,
@@ -31,32 +35,39 @@ pub struct Args {
     pub addr: String,
 }
 
-/// Connects to the server at `args.addr` and sends it each line of stdin
-/// as a command, printing each reply, until end of input. A line that
-/// doesn't parse prints its error and isn't sent.
+/// Connects to the server at `args.addr` and sends it each command read
+/// from stdin, printing each reply, until end of input: through a line
+/// editor on a terminal, one command per line when piped. A line that
+/// doesn't parse prints its error and isn't sent. The prompt names the
+/// server.
 pub fn run(args: Args) -> io::Result<()> {
+    // One thread: the prompt waits on the user, then on one reply at a time.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(async {
-        let mut connection = Connection::connect(&args.addr).await?;
-        let parser = CommandParser::new();
-        let mut lines = BufReader::new(tokio::io::stdin()).lines();
-        while let Some(line) = lines.next_line().await? {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            match parser.parse_str(line) {
-                Ok(command) => {
-                    let response = connection.request(&command).await?;
-                    println!("{}", Printed(response));
-                }
-                Err(error) => println!("error: invalid command: {error}"),
-            }
-        }
-        Ok(())
-    })
+    let mut connection = runtime.block_on(Connection::connect(&args.addr))?;
+    let prompt = || format!("{}> ", args.addr);
+    let mut execute = |command: Command<'_>, output: &mut dyn Write| {
+        send(&runtime, &mut connection, &command, output)
+    };
+    if io::stdin().is_terminal() {
+        repl::run_interactive(prompt, |c, out| execute(c, out))
+    } else {
+        repl::run(io::stdin().lock(), io::stdout().lock(), prompt, |c, out| {
+            execute(c, out)
+        })
+    }
+}
+
+/// Sends `command` and prints the reply.
+fn send(
+    runtime: &Runtime,
+    connection: &mut Connection,
+    command: &Command<'_>,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let response = runtime.block_on(connection.request(command))?;
+    writeln!(output, "{}", Printed(response))
 }
 
 /// A connection to a server, past the handshake.
