@@ -11,10 +11,13 @@ pub mod space;
 
 use std::io::{self, IsTerminal};
 use std::sync::{
-    Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+    Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard,
+    RwLockWriteGuard,
 };
 
 use clap::Parser;
+
+use crate::core::wire::DEFAULT_ADDR;
 
 use crate::server::registry::Registry;
 use crate::server::session::Session;
@@ -27,16 +30,26 @@ pub struct Args {
     /// Read commands from the terminal instead of a network socket.
     #[arg(long)]
     pub console: bool,
+
+    /// The address to listen on.
+    #[arg(long, default_value = DEFAULT_ADDR)]
+    pub addr: String,
 }
 
 /// One [`Registry`] of spaces for the life of the process, whichever mode
 /// serves it. The console is one session, on
 /// [`DEFAULT_SPACE`](session::DEFAULT_SPACE).
 pub fn run(args: Args) -> io::Result<()> {
-    let registry = Registry::default();
+    let registry = Arc::new(Registry::default());
 
     if !args.console {
-        return network::serve(&registry);
+        // A thread per core, each running connections' tasks.
+        let runtime = tokio::runtime::Runtime::new()?;
+        return runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind(&args.addr).await?;
+            eprintln!("rump-server: listening on {}", listener.local_addr()?);
+            network::serve(listener, registry).await
+        });
     }
     let session = Session::new(&registry);
     if io::stdin().is_terminal() {
@@ -47,8 +60,8 @@ pub fn run(args: Args) -> io::Result<()> {
 }
 
 // The server's locks ignore poisoning: a command that panics leaves what it
-// guards as it was at the panic, possibly half-updated, and later commands
-// use it anyway rather than failing every one after it.
+// guards as it was at the panic, possibly half-updated, and later commands use
+// it anyway rather than failing every one after it.
 
 /// Takes `lock`'s read lock, even if a holder of the write lock panicked.
 fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
