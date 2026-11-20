@@ -56,6 +56,7 @@ impl<'r> Session<'r> {
                     }
                 }
             }
+            // TODO(#60): borrow `self.space` rather than clone it.
             _ => Arc::clone(&self.space),
         };
         space.execute(command, f)

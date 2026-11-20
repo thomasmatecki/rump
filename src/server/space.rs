@@ -25,6 +25,7 @@ use super::{read, write};
 /// compare with values of two types, or of a type other than the schema's.
 /// An attribute stays in the schema even if the engine then rejects the
 /// expression that added it.
+// TODO(#59): snapshot reads, so a `MATCH` never waits for an `INSERT`.
 pub struct Space<E: Engine = DnfEngine> {
     pub name: String,
     schema: RwLock<Schema>,
@@ -34,9 +35,12 @@ pub struct Space<E: Engine = DnfEngine> {
 /// Why a command didn't run.
 #[derive(Debug, thiserror::Error)]
 pub enum ExecuteError {
-    /// An `INSERT` named an attribute with a type other than the space's.
+    /// An `INSERT` or `MATCH` named an attribute with a type other than the space's.
     #[error(transparent)]
     Schema(#[from] TypeMismatch),
+    /// A`MATCH` with a field that doesn't exist in the schema.
+    #[error("no field named {0}")]
+    NoSuchField(String),
     /// The engine can't index the expression.
     #[error(transparent)]
     Engine(#[from] InvalidExpression),
@@ -75,9 +79,15 @@ impl<E: Engine> Space<E> {
                 f(Ok(Response::Inserted))
             }
             Command::Match { assignment } => {
-                let assignment = self.resolve(&assignment);
+                let assignment = match self.resolve(&assignment) {
+                    Ok(assignment) => assignment,
+                    Err(e) => return f(Err(e)),
+                };
                 let engine = read(&self.engine);
-                f(Ok(Response::Documents(engine.match_(&assignment))))
+                // TODO(#57): release the lock before `f` encodes the reply.
+                let match_ = engine.match_(&assignment);
+                let response = Response::Documents(match_);
+                f(Ok(response))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
             Command::Describe { .. } => {
@@ -109,15 +119,38 @@ impl<E: Engine> Space<E> {
 
     /// `assignment` with each field name replaced by its id, leaving out
     /// the names the schema doesn't have: no stored expression tests them.
+    /// Fails on the first value of a type other than its field's.
     fn resolve<'a>(
         &self,
         assignment: &[KeyValue<'a, &str>],
-    ) -> Vec<KeyValue<'a, FieldId>> {
+    ) -> Result<Vec<KeyValue<'a, FieldId>>, ExecuteError> {
         let schema = read(&self.schema);
 
         assignment
             .iter()
-            .filter_map(|kv| Some(KeyValue::new(schema.id(kv.key)?, kv.value)))
+            .filter_map(|kv| {
+                let field = schema.field(kv.key)?;
+                // TODO(#54): strict mode: fail on a field the schema doesn't have rather than leave it out:
+                //                .ok_or_else(|| {
+                //                    ExecuteError::NoSuchField(kv.key.to_string())
+                //                })?;
+
+                let expected = *field.ty();
+                let actual = kv.value.ty();
+                if expected != actual {
+                    return Some(Err(TypeMismatch {
+                        attribute: kv.key.to_string(),
+                        expected,
+                        actual,
+                    }
+                    .into()));
+                }
+
+                Some(Ok(KeyValue {
+                    key: field.id(),
+                    value: kv.value,
+                }))
+            })
             .collect()
     }
 }
@@ -164,6 +197,10 @@ mod tests {
             run(&space, "MATCH {b=2 unknown=3}"),
             "<<[\n    {id=1}\n]",
             "a field the schema doesn't have is left out"
+        );
+        assert_eq!(
+            run(&space, "MATCH {b='x'}"),
+            "error: attribute b is integer, not string",
         );
     }
 

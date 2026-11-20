@@ -194,6 +194,8 @@ enum Reason : ubyte {
   NoSuchSpace,
   /// `Hello` offered only protocol versions the server no longer speaks.
   UnsupportedVersion,
+  /// A `MATCH` named an attribute the space's schema doesn't have.
+  NoSuchField,
 }
 
 /// The request did nothing.

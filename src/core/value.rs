@@ -15,13 +15,6 @@ pub enum Value {
     Integer(i64),
 }
 
-/// A borrowed [`Value`], e.g. one pointing into the text of a `MATCH`.
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
-pub enum ValueRef<'a> {
-    String(&'a str),
-    Integer(i64),
-}
-
 impl Value {
     pub fn as_ref(&self) -> ValueRef<'_> {
         match self {
@@ -29,18 +22,27 @@ impl Value {
             Value::Integer(i) => ValueRef::Integer(*i),
         }
     }
-
-    pub fn ty(&self) -> Type {
-        match self {
-            Value::String(_) => Type::String,
-            Value::Integer(_) => Type::Integer,
-        }
-    }
 }
 
 impl Hash for Value {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.as_ref().hash(state);
+    }
+}
+
+/// A borrowed [`Value`], e.g. one pointing into the text of a `MATCH`.
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
+pub enum ValueRef<'a> {
+    String(&'a str),
+    Integer(i64),
+}
+
+impl ValueRef<'_> {
+    pub fn ty(&self) -> Type {
+        match self {
+            ValueRef::String(_) => Type::String,
+            ValueRef::Integer(_) => Type::Integer,
+        }
     }
 }
 

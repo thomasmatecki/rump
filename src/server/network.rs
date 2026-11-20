@@ -74,6 +74,7 @@ async fn connection(stream: TcpStream, registry: &Registry) -> io::Result<()> {
     let session = Session::new(registry);
     while read_frame(&mut stream, &mut buf).await? {
         match decode(&buf) {
+            // TODO(#58): don't block this worker thread on a space's lock.
             Ok(command) => session.execute(command, |result| {
                 encode_reply(&mut fbb, &result);
             }),

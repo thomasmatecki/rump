@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::core::value::Value;
+use crate::core::value::{Value, ValueRef};
 
 /// An attribute compared with values of a type other than the one it has:
 /// `expected` is the type the attribute already has, `actual` the one given.
@@ -38,11 +38,19 @@ impl Type {
     /// in `a IN {}`. Fails on the first value whose type differs from the
     /// first value's.
     pub fn of(values: &[Value]) -> Result<Option<Type>, DifferingTypes> {
-        let Some((first, rest)) = values.split_first() else {
+        Type::of_ref(values.iter().map(Value::as_ref))
+    }
+
+    /// Like [`of`](Self::of), for borrowed values, such as an assignment's
+    /// pointing into a command: copies none of them.
+    pub fn of_ref<'a>(
+        values: impl IntoIterator<Item = ValueRef<'a>>,
+    ) -> Result<Option<Type>, DifferingTypes> {
+        let mut values = values.into_iter().map(|v| v.ty());
+        let Some(first) = values.next() else {
             return Ok(None);
         };
-        let first = first.ty();
-        match rest.iter().map(Value::ty).find(|&ty| ty != first) {
+        match values.find(|&ty| ty != first) {
             Some(other) => Err(DifferingTypes { first, other }),
             None => Ok(Some(first)),
         }
@@ -79,17 +87,26 @@ impl FieldId {
     pub const UNTYPED: FieldId = FieldId(u32::MAX);
 }
 
+/// What a [`Schema`] holds for one attribute.
+#[derive(Debug, Clone, Copy)]
+pub struct Field {
+    id: FieldId,
+    ty: Type,
+}
+
+impl Field {
+    pub fn id(&self) -> FieldId {
+        self.id
+    }
+    pub fn ty(&self) -> &Type {
+        &self.ty
+    }
+}
+
 /// The type and id of each attribute a space has accepted.
 #[derive(Debug, Default)]
 pub struct Schema {
     fields: BTreeMap<String, Field>,
-}
-
-/// What a [`Schema`] holds for one attribute.
-#[derive(Debug, Clone, Copy)]
-struct Field {
-    id: FieldId,
-    ty: Type,
 }
 
 impl Schema {
@@ -98,9 +115,14 @@ impl Schema {
         self.fields.iter().map(|(name, f)| (name.as_str(), f.ty))
     }
 
+    /// The id and type of `name`, if the schema has it.
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.get(name)
+    }
+
     /// The type of `name`, if the schema has it.
     pub fn get(&self, name: &str) -> Option<Type> {
-        self.fields.get(name).map(|f| f.ty)
+        self.field(name).map(|f| f.ty)
     }
 
     /// The id of `name`, if the schema has it.
@@ -201,6 +223,20 @@ mod tests {
         let ints = [Value::Integer(1), Value::Integer(2)];
         assert_eq!(Type::of(&ints), Ok(Some(Type::Integer)));
         assert_eq!(Type::of(&[Value::from("x")]), Ok(Some(Type::String)));
+    }
+
+    #[test]
+    fn borrowed_values_have_one_type_or_none() {
+        assert_eq!(Type::of_ref([]), Ok(None));
+        let ints = [ValueRef::Integer(1), ValueRef::Integer(2)];
+        assert_eq!(Type::of_ref(ints), Ok(Some(Type::Integer)));
+        assert_eq!(
+            Type::of_ref([ValueRef::from("x"), ValueRef::Integer(1)]),
+            Err(DifferingTypes {
+                first: Type::String,
+                other: Type::Integer,
+            })
+        );
     }
 
     #[test]
