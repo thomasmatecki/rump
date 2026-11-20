@@ -6,6 +6,7 @@ pub mod document;
 pub mod expr;
 pub mod index;
 pub mod lexer;
+pub mod logging;
 pub mod repl;
 pub mod schema;
 pub mod term;

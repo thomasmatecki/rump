@@ -44,6 +44,18 @@ pub enum Command<'a> {
 /// A command parse error, quoting the offending token from the input.
 pub type Error<'i> = ParseError<usize, Tok<'i>, CommandError>;
 
+impl Command<'_> {
+    /// The command's keyword, e.g. for logs: `INSERT`, `MATCH` or
+    /// `DESCRIBE`.
+    pub fn keyword(&self) -> &'static str {
+        match self {
+            Command::Insert { .. } => "INSERT",
+            Command::Match { .. } => "MATCH",
+            Command::Describe { .. } => "DESCRIBE",
+        }
+    }
+}
+
 impl grammar::CommandParser {
     /// Lexes `input` with the command keywords and parses it.
     pub fn parse_str<'i>(

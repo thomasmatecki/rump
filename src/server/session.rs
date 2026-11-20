@@ -37,9 +37,11 @@ impl<'r> Session<'r> {
         &self.space
     }
 
-    /// Runs `command` in the session's space, or for a `DESCRIBE` that
-    /// names one, in that space, and passes the result to `f`. Fails if the
-    /// named space isn't open.
+    /// Runs `command` in the session's space, or for a `DESCRIBE` that names
+    /// one, in that space, and passes the result to `f`. Fails if the named
+    /// space isn't open.
+    ///
+    #[tracing::instrument(name = "session", level = "debug", skip_all)]
     pub fn execute<R>(
         &self,
         command: Command,

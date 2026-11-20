@@ -90,7 +90,7 @@ pub fn run_interactive(
     if let Some(path) = &history
         && let Err(e) = editor.save_history(path)
     {
-        eprintln!("could not save history to {}: {e}", path.display());
+        tracing::warn!(path = %path.display(), error = %e, "history save failed");
     }
     Ok(())
 }
@@ -109,6 +109,7 @@ fn parse_and<W: Write>(
     }
     match parser.parse_str(line) {
         Ok(command) => execute(command, output),
+        // TODO(#62): `syntax error[code]:` with a caret under the spot.
         Err(error) => writeln!(output, "error: invalid command: {error}"),
     }
 }

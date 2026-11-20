@@ -1105,11 +1105,11 @@ mod tests {
         };
         assert_eq!(matches(&[kv("age", 10), kv("state", "CA")]), [r0, r3]);
         assert_eq!(matches(&[kv("age", 8)]), [r0, r2]);
-        assert_eq!(matches(&[kv("age", 13)]), []);
+        assert_eq!(matches(&[kv("age", 13)]), [] as [usize; 0]);
         assert_eq!(matches(&[kv("age", 27)]), [r1]);
         assert_eq!(matches(&[kv("age", i64::MAX)]), [r1]);
         // A string value is never in a range.
-        assert_eq!(matches(&[kv("age", "10")]), []);
+        assert_eq!(matches(&[kv("age", "10")]), [] as [usize; 0]);
     }
 
     /// The example the wiki's RANGE-PREDICATES page traces: its block
@@ -1172,7 +1172,7 @@ mod tests {
         let matches = |assignment: &[KeyValue<'_, String>]| {
             index.match_iter(assignment).collect::<Vec<_>>()
         };
-        assert_eq!(matches(&[kv("age", 30)]), []);
+        assert_eq!(matches(&[kv("age", 30)]), [] as [usize; 0]);
         assert_eq!(matches(&[kv("age", 20)]), [id]);
         assert_eq!(matches(&[]), [id]);
     }

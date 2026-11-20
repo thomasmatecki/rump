@@ -17,6 +17,7 @@ use std::sync::{
 
 use clap::Parser;
 
+use crate::core::logging::{self, LogFormat};
 use crate::core::wire::DEFAULT_ADDR;
 
 use crate::server::registry::Registry;
@@ -34,12 +35,25 @@ pub struct Args {
     /// The address to listen on.
     #[arg(long, default_value = DEFAULT_ADDR)]
     pub addr: String,
+
+    /// What to log, in `RUST_LOG`'s syntax: a level (`debug`) or
+    /// per-module directives (`rump=debug,tokio=warn`). Overrides
+    /// `RUST_LOG`. Defaults to `info`, or `warn` with `--console`, so log
+    /// lines don't interleave with the prompt.
+    #[arg(long, value_name = "DIRECTIVES")]
+    pub log_level: Option<String>,
+
+    /// How log lines look. Logs always go to stderr.
+    #[arg(long, value_enum, default_value_t)]
+    pub log_format: LogFormat,
 }
 
 /// One [`Registry`] of spaces for the life of the process, whichever mode
 /// serves it. The console is one session, on
 /// [`DEFAULT_SPACE`](session::DEFAULT_SPACE).
 pub fn run(args: Args) -> io::Result<()> {
+    let default_level = if args.console { "warn" } else { "info" };
+    logging::init(args.log_level.as_deref(), default_level, args.log_format)?;
     let registry = Arc::new(Registry::default());
 
     if !args.console {
@@ -47,7 +61,7 @@ pub fn run(args: Args) -> io::Result<()> {
         let runtime = tokio::runtime::Runtime::new()?;
         return runtime.block_on(async {
             let listener = tokio::net::TcpListener::bind(&args.addr).await?;
-            eprintln!("rump-server: listening on {}", listener.local_addr()?);
+            tracing::info!(addr = %listener.local_addr()?, "listening");
             network::serve(listener, registry).await
         });
     }
