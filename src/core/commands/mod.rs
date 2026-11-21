@@ -46,13 +46,17 @@ pub type Error<'i> = ParseError<usize, Tok<'i>, CommandError>;
 
 impl Command<'_> {
     /// The command's keyword, e.g. for logs: `INSERT`, `MATCH` or
-    /// `DESCRIBE`.
+    /// `DESCRIBE`, spelled as the lexer's [`COMMAND_KEYWORDS`] spells it.
     pub fn keyword(&self) -> &'static str {
-        match self {
-            Command::Insert { .. } => "INSERT",
-            Command::Match { .. } => "MATCH",
-            Command::Describe { .. } => "DESCRIBE",
-        }
+        let tok = match self {
+            Command::Insert { .. } => Tok::Insert,
+            Command::Match { .. } => Tok::Match,
+            Command::Describe { .. } => Tok::Describe,
+        };
+        COMMAND_KEYWORDS
+            .iter()
+            .find_map(|&(word, t)| (t == tok).then_some(word))
+            .expect("every command starts with a keyword")
     }
 }
 

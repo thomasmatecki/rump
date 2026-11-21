@@ -173,3 +173,25 @@ fn parse_describe_is_a_keyword() {
     assert!(parser.parse_str("DESCRIBE DESCRIBE").is_err());
     assert!(parser.parse_str("MATCH {DESCRIBE=1}").is_err());
 }
+
+/// `Command::keyword`, completion and the parser all spell keywords from
+/// the lexer's `COMMAND_KEYWORDS`: each command's text starts with its
+/// `keyword()`, and each keyword lexes back to its token, which prints as
+/// the keyword in parse errors.
+#[test]
+fn keywords_agree_with_the_parser() {
+    use crate::core::lexer::{COMMAND_KEYWORDS, Lexer};
+
+    let parser = grammar::CommandParser::new();
+    for text in ["INSERT a = 1 MATCHING {}", "MATCH {a=1}", "DESCRIBE"] {
+        let command = parser.parse_str(text).unwrap();
+        assert!(text.starts_with(command.keyword()), "{text}");
+    }
+    for &(word, tok) in COMMAND_KEYWORDS {
+        let lexed: Vec<_> = Lexer::new(word, COMMAND_KEYWORDS)
+            .map(|t| t.unwrap().1)
+            .collect();
+        assert_eq!(lexed, [tok]);
+        assert_eq!(tok.to_string(), word);
+    }
+}
