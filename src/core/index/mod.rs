@@ -398,25 +398,56 @@ mod tests {
     use super::match_list::MatchList;
     use super::query::KeyGroups;
     use super::*;
+    use crate::core::schema::FieldId;
     use crate::core::term::Term;
     use crate::core::value::{Value, ValueRef};
 
     use test_case::test_case;
 
-    /// A `MATCH` pair for an index keyed by field names.
+    // Fields by id, as a space's engine keys its index. Numbered in name
+    // order, so posting keys sort as the doc comment's table lists them.
+    const AGE: FieldId = FieldId::new(0);
+    const GENDER: FieldId = FieldId::new(1);
+    const STATE: FieldId = FieldId::new(2);
+    const TAG: FieldId = FieldId::new(3);
+    const COLOR: FieldId = FieldId::new(4);
+    const INCOME: FieldId = FieldId::new(5);
+    const ZIP: FieldId = FieldId::new(6);
+    const A: FieldId = FieldId::new(7);
+    const B: FieldId = FieldId::new(8);
+    /// A `MATCH` pair.
     fn kv<'a>(
-        key: &str,
+        key: FieldId,
         value: impl Into<ValueRef<'a>>,
-    ) -> KeyValue<'a, String> {
-        KeyValue::new(key.to_string(), value)
+    ) -> KeyValue<'a, FieldId> {
+        KeyValue::new(key, value)
     }
 
-    impl ConjunctionIndex<String> {
+    /// `key ∈ values`
+    fn is_in(key: FieldId, values: Vec<Value>) -> Term<FieldId> {
+        term(key, false, values)
+    }
+
+    /// `key ∉ values`
+    fn not_in(key: FieldId, values: Vec<Value>) -> Term<FieldId> {
+        term(key, true, values)
+    }
+
+    fn term(key: FieldId, negated: bool, values: Vec<Value>) -> Term<FieldId> {
+        Term {
+            key,
+            negated,
+            values,
+            ranges: Vec::new(),
+        }
+    }
+
+    impl ConjunctionIndex<FieldId> {
         /// A [`MatchList`] over the size-`size` bucket for `assignment`, to
         /// check one bucket; queries scan every bucket through `match_iter`.
         fn match_lists_for(
             &self,
-            assignment: &[KeyValue<'_, String>],
+            assignment: &[KeyValue<'_, FieldId>],
             size: usize,
         ) -> MatchList<'_> {
             let mut iter = MatchIter::new(self, assignment);
@@ -433,86 +464,77 @@ mod tests {
     }
 
     /// The simplified conjunction of `terms`, which must be satisfiable.
-    fn conj(terms: Vec<Term>) -> Conjunction<String> {
+    fn conj(terms: Vec<Term<FieldId>>) -> Conjunction<FieldId> {
         Conjunction::simplify(&terms).expect("satisfiable")
     }
 
     /// age ∈ {3}
-    fn c0() -> Vec<Term> {
-        vec![Term::is_in("age", vec![Value::Integer(3)])]
+    fn c0() -> Vec<Term<FieldId>> {
+        vec![is_in(AGE, vec![Value::Integer(3)])]
     }
 
     /// age ∈ {3} ∧ state ∈ {NY}
-    fn c1() -> Vec<Term> {
+    fn c1() -> Vec<Term<FieldId>> {
         vec![
-            Term::is_in("age", vec![Value::Integer(3)]),
-            Term::is_in("state", vec![Value::from("NY")]),
+            is_in(AGE, vec![Value::Integer(3)]),
+            is_in(STATE, vec![Value::from("NY")]),
         ]
     }
 
     /// age ∈ {3} ∧ gender ∈ {F}
-    fn c2() -> Vec<Term> {
+    fn c2() -> Vec<Term<FieldId>> {
         vec![
-            Term::is_in("age", vec![Value::Integer(3)]),
-            Term::is_in("gender", vec![Value::from("F")]),
+            is_in(AGE, vec![Value::Integer(3)]),
+            is_in(GENDER, vec![Value::from("F")]),
         ]
     }
 
     /// age ∈ {3} ∧ gender ∈ {M} ∧ state ∉ {CA}
-    fn c3() -> Vec<Term> {
+    fn c3() -> Vec<Term<FieldId>> {
         vec![
-            Term::is_in("age", vec![Value::Integer(3)]),
-            Term::is_in("gender", vec![Value::from("M")]),
-            Term::not_in("state", vec![Value::from("CA")]),
+            is_in(AGE, vec![Value::Integer(3)]),
+            is_in(GENDER, vec![Value::from("M")]),
+            not_in(STATE, vec![Value::from("CA")]),
         ]
     }
 
     /// state ∈ {CA} ∧ gender ∈ {M}
-    fn c4() -> Vec<Term> {
+    fn c4() -> Vec<Term<FieldId>> {
         vec![
-            Term::is_in("state", vec![Value::from("CA")]),
-            Term::is_in("gender", vec![Value::from("M")]),
+            is_in(STATE, vec![Value::from("CA")]),
+            is_in(GENDER, vec![Value::from("M")]),
         ]
     }
 
     /// age ∈ {3, 4}
-    fn c5() -> Vec<Term> {
-        vec![Term::is_in(
-            "age",
-            vec![Value::Integer(3), Value::Integer(4)],
-        )]
+    fn c5() -> Vec<Term<FieldId>> {
+        vec![is_in(AGE, vec![Value::Integer(3), Value::Integer(4)])]
     }
 
     /// state ∉ {CA, NY}
-    fn c6() -> Vec<Term> {
-        vec![Term::not_in(
-            "state",
-            vec![Value::from("CA"), Value::from("NY")],
-        )]
+    fn c6() -> Vec<Term<FieldId>> {
+        vec![not_in(STATE, vec![Value::from("CA"), Value::from("NY")])]
     }
 
     /// The example in [`ConjunctionIndex`]'s doc comment, c0 to c5,
     /// inserted in order.
-    fn doc_example() -> ConjunctionIndex<String> {
+    fn doc_example() -> ConjunctionIndex<FieldId> {
         let i = Value::Integer;
         let s = |v: &str| Value::from(v);
         let mut index = ConjunctionIndex::new();
         for terms in [
-            vec![Term::is_in("age", vec![i(3)])],
+            vec![is_in(AGE, vec![i(3)])],
+            vec![is_in(AGE, vec![i(3)]), is_in(STATE, vec![s("NY")])],
             vec![
-                Term::is_in("age", vec![i(3)]),
-                Term::is_in("state", vec![s("NY")]),
+                is_in(AGE, vec![i(3)]),
+                is_in(GENDER, vec![s("M")]),
+                not_in(STATE, vec![s("CA")]),
             ],
+            vec![is_in(AGE, vec![i(3), i(4)])],
+            vec![not_in(STATE, vec![s("CA"), s("NY")])],
             vec![
-                Term::is_in("age", vec![i(3)]),
-                Term::is_in("gender", vec![s("M")]),
-                Term::not_in("state", vec![s("CA")]),
-            ],
-            vec![Term::is_in("age", vec![i(3), i(4)])],
-            vec![Term::not_in("state", vec![s("CA"), s("NY")])],
-            vec![
-                Term::is_in("tag", vec![s("a"), s("b")]),
-                Term::is_in("tag", vec![s("b"), s("c")]),
+                is_in(TAG, vec![s("a"), s("b")]),
+                is_in(TAG, vec![s("b"), s("c")]),
             ],
         ] {
             index.insert(conj(terms));
@@ -541,7 +563,7 @@ mod tests {
                             .collect()
                     })
                     .collect();
-                ((key.key.as_str(), key.ordinal, key.value.clone()), buckets)
+                ((key.key, key.ordinal, key.value.clone()), buckets)
             })
             .collect();
         rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
@@ -552,27 +574,27 @@ mod tests {
             rows,
             vec![
                 (
-                    ("age", 0, i(3)),
+                    (AGE, 0, i(3)),
                     vec![
                         vec![],
                         vec![(0, yes), (3, yes)],
                         vec![(1, yes), (2, yes)]
                     ]
                 ),
-                (("age", 0, i(4)), vec![vec![], vec![(3, yes)]]),
-                (("gender", 0, s("M")), vec![vec![], vec![], vec![(2, yes)]]),
+                ((AGE, 0, i(4)), vec![vec![], vec![(3, yes)]]),
+                ((GENDER, 0, s("M")), vec![vec![], vec![], vec![(2, yes)]]),
                 (
-                    ("state", 0, s("CA")),
+                    (STATE, 0, s("CA")),
                     vec![vec![(4, no)], vec![], vec![(2, no)]]
                 ),
                 (
-                    ("state", 0, s("NY")),
+                    (STATE, 0, s("NY")),
                     vec![vec![(4, no)], vec![], vec![(1, yes)]]
                 ),
-                (("tag", 0, s("a")), c5.clone()),
-                (("tag", 0, s("b")), c5.clone()),
-                (("tag", 1, s("b")), c5.clone()),
-                (("tag", 1, s("c")), c5),
+                ((TAG, 0, s("a")), c5.clone()),
+                ((TAG, 0, s("b")), c5.clone()),
+                ((TAG, 1, s("b")), c5.clone()),
+                ((TAG, 1, s("c")), c5),
             ]
         );
         assert_eq!(index.zero, vec![PostingEntry::new(4, false)]);
@@ -585,11 +607,11 @@ mod tests {
     fn conjunction_index_doc_example_walkthrough() {
         let index = doc_example();
         let assignment = [
-            kv("age", 3),
-            kv("gender", "M"),
-            kv("state", "CA"),
-            kv("tag", "b"),
-            kv("tag", "c"),
+            kv(AGE, 3),
+            kv(GENDER, "M"),
+            kv(STATE, "CA"),
+            kv(TAG, "b"),
+            kv(TAG, "c"),
         ];
 
         // (age, 0), (gender, 0), (state, 0), (tag, 0) and (tag, 1): five
@@ -623,7 +645,7 @@ mod tests {
 
         inverted_index.insert(conj(c0()));
 
-        let assignment = vec![kv("age", 3)];
+        let assignment = vec![kv(AGE, 3)];
 
         let match_list = inverted_index.match_lists_for(&assignment, k);
         assert_eq!(match_list.size(), expected);
@@ -644,10 +666,10 @@ mod tests {
         inverted_index.insert(conj(c0()));
 
         let assignment = vec![
-            kv("age", 3),
-            kv("state", "CA"),
-            kv("gender", "M"),
-            kv("income", "High"),
+            kv(AGE, 3),
+            kv(STATE, "CA"),
+            kv(GENDER, "M"),
+            kv(INCOME, "High"),
         ];
 
         let match_list = inverted_index.match_lists_for(&assignment, k);
@@ -668,7 +690,7 @@ mod tests {
 
         inverted_index.insert(conj(c1()));
 
-        let assignment = vec![kv("age", 3), kv("state", "NY")];
+        let assignment = vec![kv(AGE, 3), kv(STATE, "NY")];
 
         let match_list = inverted_index.match_lists_for(&assignment, k);
         assert_eq!(match_list.size(), expected);
@@ -702,8 +724,7 @@ mod tests {
         inverted_index.insert(conj(c5()));
         inverted_index.insert(conj(c6()));
 
-        let assignment =
-            vec![kv("age", 3), kv("state", "CA"), kv("gender", "M")];
+        let assignment = vec![kv(AGE, 3), kv(STATE, "CA"), kv(GENDER, "M")];
 
         let match_list = inverted_index.match_lists_for(&assignment, k);
         print!("match_list: {:?}", match_list);
@@ -713,12 +734,14 @@ mod tests {
     #[test_case(c0() ; "single term match")]
     #[test_case(c4() ; "double term match")]
     #[test_case(c5() ; "single two item term match")]
-    fn conjunction_index_match_iter_matches_assignment(conjunction: Vec<Term>) {
+    fn conjunction_index_match_iter_matches_assignment(
+        conjunction: Vec<Term<FieldId>>,
+    ) {
         let mut inverted_index = ConjunctionIndex::new();
         inverted_index.insert(conj(conjunction));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[kv("age", 3), kv("state", "CA"), kv("gender", "M")])
+            .match_iter(&[kv(AGE, 3), kv(STATE, "CA"), kv(GENDER, "M")])
             .collect();
 
         assert_eq!(matches, vec![0]);
@@ -729,13 +752,13 @@ mod tests {
     #[test_case(c3() ; "one of three terms not match")]
     #[test_case(c6() ; "one item one term not match")]
     fn conjunction_index_match_iter_mismatches_assignment(
-        conjunction: Vec<Term>,
+        conjunction: Vec<Term<FieldId>>,
     ) {
         let mut inverted_index = ConjunctionIndex::new();
         inverted_index.insert(conj(conjunction));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[kv("age", 3), kv("state", "CA"), kv("gender", "M")])
+            .match_iter(&[kv(AGE, 3), kv(STATE, "CA"), kv(GENDER, "M")])
             .collect();
         assert_eq!(matches.len(), 0);
     }
@@ -753,7 +776,7 @@ mod tests {
         inverted_index.insert(conj(c6()));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[kv("age", 3), kv("state", "CA"), kv("gender", "M")])
+            .match_iter(&[kv(AGE, 3), kv(STATE, "CA"), kv(GENDER, "M")])
             .collect();
 
         assert_eq!(matches.len(), 3);
@@ -766,8 +789,8 @@ mod tests {
     fn conjunction_index_match_iter_multivalued_assignment_yields_one_match() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(vec![Term::is_in(
-            "tag",
+        inverted_index.insert(conj(vec![is_in(
+            TAG,
             vec![
                 Value::String("a".to_string()),
                 Value::String("b".to_string()),
@@ -775,7 +798,7 @@ mod tests {
         )]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[kv("tag", "a"), kv("tag", "b")])
+            .match_iter(&[kv(TAG, "a"), kv(TAG, "b")])
             .collect();
 
         assert_eq!(matches, vec![0]);
@@ -788,23 +811,23 @@ mod tests {
         let mut inverted_index = ConjunctionIndex::new();
 
         inverted_index.insert(conj(vec![
-            Term::is_in(
-                "tag",
+            is_in(
+                TAG,
                 vec![
                     Value::String("a".to_string()),
                     Value::String("b".to_string()),
                 ],
             ),
-            Term::is_in("color", vec![Value::String("red".to_string())]),
+            is_in(COLOR, vec![Value::String("red".to_string())]),
         ]));
 
-        let tags = vec![kv("tag", "a"), kv("tag", "b")];
+        let tags = vec![kv(TAG, "a"), kv(TAG, "b")];
         let matches: Vec<ConjunctionId> =
             inverted_index.match_iter(&tags).collect();
         assert!(matches.is_empty(), "color is absent, got {:?}", matches);
 
         let mut with_color = tags.clone();
-        with_color.push(kv("color", "red"));
+        with_color.push(kv(COLOR, "red"));
         let matches: Vec<ConjunctionId> =
             inverted_index.match_iter(&with_color).collect();
         assert_eq!(matches, vec![0]);
@@ -817,12 +840,12 @@ mod tests {
         let mut inverted_index = ConjunctionIndex::new();
 
         inverted_index.insert(conj(vec![
-            Term::is_in("tag", vec![Value::String("a".to_string())]),
-            Term::not_in("tag", vec![Value::String("b".to_string())]),
+            is_in(TAG, vec![Value::String("a".to_string())]),
+            not_in(TAG, vec![Value::String("b".to_string())]),
         ]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[kv("tag", "a"), kv("tag", "b")])
+            .match_iter(&[kv(TAG, "a"), kv(TAG, "b")])
             .collect();
         assert!(matches.is_empty(), "tag = b is excluded, got {:?}", matches);
     }
@@ -838,7 +861,7 @@ mod tests {
         inverted_index.insert(conj(c6()));
 
         let matches: Vec<ConjunctionId> =
-            inverted_index.match_iter(&[kv("state", "TX")]).collect();
+            inverted_index.match_iter(&[kv(STATE, "TX")]).collect();
 
         assert_eq!(matches, vec![0]);
     }
@@ -852,7 +875,7 @@ mod tests {
         inverted_index.insert(conj(c6()));
 
         let matches: Vec<ConjunctionId> =
-            inverted_index.match_iter(&[kv("age", 3)]).collect();
+            inverted_index.match_iter(&[kv(AGE, 3)]).collect();
 
         assert_eq!(matches, vec![0]);
     }
@@ -864,18 +887,16 @@ mod tests {
         let mut inverted_index = ConjunctionIndex::new();
 
         inverted_index.insert(conj(c6()));
-        inverted_index
-            .insert(conj(vec![Term::not_in("age", vec![Value::Integer(3)])]));
-        inverted_index
-            .insert(conj(vec![Term::is_in("age", vec![Value::Integer(3)])]));
+        inverted_index.insert(conj(vec![not_in(AGE, vec![Value::Integer(3)])]));
+        inverted_index.insert(conj(vec![is_in(AGE, vec![Value::Integer(3)])]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[kv("state", "CA"), kv("age", 4)])
+            .match_iter(&[kv(STATE, "CA"), kv(AGE, 4)])
             .collect();
         assert_eq!(matches, vec![1]);
 
         let matches: Vec<ConjunctionId> =
-            inverted_index.match_iter(&[kv("age", 3)]).collect();
+            inverted_index.match_iter(&[kv(AGE, 3)]).collect();
         assert_eq!(matches, vec![0, 2]);
     }
 
@@ -884,13 +905,13 @@ mod tests {
     fn conjunction_index_match_iter_duplicate_values_in_term() {
         let mut inverted_index = ConjunctionIndex::new();
 
-        inverted_index.insert(conj(vec![Term::is_in(
-            "age",
+        inverted_index.insert(conj(vec![is_in(
+            AGE,
             vec![Value::Integer(3), Value::Integer(3)],
         )]));
 
         let matches: Vec<ConjunctionId> =
-            inverted_index.match_iter(&[kv("age", 3)]).collect();
+            inverted_index.match_iter(&[kv(AGE, 3)]).collect();
 
         assert_eq!(matches, vec![0]);
     }
@@ -902,13 +923,13 @@ mod tests {
         let mut inverted_index = ConjunctionIndex::new();
 
         inverted_index.insert(conj(vec![
-            Term::is_in("b", vec![Value::Integer(2)]),
-            Term::not_in("b", vec![Value::Integer(3)]),
-            Term::is_in("b", vec![Value::Integer(2), Value::Integer(3)]),
+            is_in(B, vec![Value::Integer(2)]),
+            not_in(B, vec![Value::Integer(3)]),
+            is_in(B, vec![Value::Integer(2), Value::Integer(3)]),
         ]));
 
         let matches: Vec<ConjunctionId> =
-            inverted_index.match_iter(&[kv("b", 2)]).collect();
+            inverted_index.match_iter(&[kv(B, 2)]).collect();
 
         assert_eq!(matches, vec![0]);
     }
@@ -922,13 +943,13 @@ mod tests {
         let s = |v: &str| Value::String(v.to_string());
 
         inverted_index.insert(conj(vec![
-            Term::is_in("tag", vec![s("a"), s("b")]),
-            Term::is_in("tag", vec![s("b"), s("c")]),
+            is_in(TAG, vec![s("a"), s("b")]),
+            is_in(TAG, vec![s("b"), s("c")]),
         ]));
 
         let size_2 = |ordinal, v| {
             let probe = PostingKeyRef {
-                key: "tag",
+                key: &TAG,
                 ordinal,
                 shift: 0,
                 value: ValueRef::String(v),
@@ -951,26 +972,26 @@ mod tests {
         let mut inverted_index = ConjunctionIndex::new();
 
         inverted_index.insert(conj(vec![
-            Term::is_in("tag", vec![Value::String("a".to_string())]),
-            Term::is_in("tag", vec![Value::String("b".to_string())]),
+            is_in(TAG, vec![Value::String("a".to_string())]),
+            is_in(TAG, vec![Value::String("b".to_string())]),
         ]));
 
         let matches: Vec<ConjunctionId> = inverted_index
-            .match_iter(&[kv("tag", "a"), kv("tag", "b")])
+            .match_iter(&[kv(TAG, "a"), kv(TAG, "b")])
             .collect();
 
         assert_eq!(matches, vec![0]);
     }
 
-    fn strings(key: &str, values: &[&str]) -> Term {
-        Term::is_in(key, values.iter().map(|&v| Value::from(v)).collect())
+    fn strings(key: FieldId, values: &[&str]) -> Term<FieldId> {
+        is_in(key, values.iter().map(|&v| Value::from(v)).collect())
     }
 
     fn matches(
-        index: &ConjunctionIndex<String>,
+        index: &ConjunctionIndex<FieldId>,
         tags: &[&str],
     ) -> Vec<ConjunctionId> {
-        let assignment: Vec<_> = tags.iter().map(|&v| kv("tag", v)).collect();
+        let assignment: Vec<_> = tags.iter().map(|&v| kv(TAG, v)).collect();
         index.match_iter(&assignment).collect()
     }
 
@@ -979,16 +1000,15 @@ mod tests {
     #[test]
     fn conjunction_index_repeated_positive_terms_each_need_a_value() {
         let mut index = ConjunctionIndex::new();
-        index
-            .insert(conj(vec![strings("tag", &["a"]), strings("tag", &["b"])]));
+        index.insert(conj(vec![strings(TAG, &["a"]), strings(TAG, &["b"])]));
         index.insert(conj(vec![
-            strings("tag", &["a", "b"]),
-            strings("tag", &["b", "c"]),
+            strings(TAG, &["a", "b"]),
+            strings(TAG, &["b", "c"]),
         ]));
         index.insert(conj(vec![
-            strings("tag", &["a"]),
-            strings("tag", &["b"]),
-            strings("tag", &["c"]),
+            strings(TAG, &["a"]),
+            strings(TAG, &["b"]),
+            strings(TAG, &["c"]),
         ]));
 
         assert_eq!(matches(&index, &["a"]), Vec::<ConjunctionId>::new());
@@ -1004,9 +1024,9 @@ mod tests {
     fn conjunction_index_repeated_positive_terms_with_an_exclusion() {
         let mut index = ConjunctionIndex::new();
         index.insert(conj(vec![
-            strings("tag", &["a"]),
-            strings("tag", &["b"]),
-            Term::not_in("tag", vec![Value::from("x")]),
+            strings(TAG, &["a"]),
+            strings(TAG, &["b"]),
+            not_in(TAG, vec![Value::from("x")]),
         ]));
 
         assert_eq!(matches(&index, &["a", "b"]), vec![0]);
@@ -1018,7 +1038,7 @@ mod tests {
 
     /// `match_iter` borrows the index immutably, so several queries can be in
     /// flight at once.
-    /// The index takes any [`Key`], not just field names: here, integer
+    /// The index takes any [`Key`], not just `FieldId`s: here, plain integer
     /// ids, with a repeated key and an exclusion.
     #[test]
     fn conjunction_index_keyed_by_integers() {
@@ -1059,7 +1079,7 @@ mod tests {
 
         inverted_index.insert(conj(c0()));
 
-        let assignment = vec![kv("age", 3)];
+        let assignment = vec![kv(AGE, 3)];
         let first = inverted_index.match_iter(&assignment);
         let second = inverted_index.match_iter(&assignment);
 
@@ -1074,15 +1094,15 @@ mod tests {
         inverted_index.insert(conj(c1()));
         let before = inverted_index.posting_list_count();
 
-        let assignment = vec![kv("age", 3)];
+        let assignment = vec![kv(AGE, 3)];
         let _ = inverted_index.match_lists_for(&assignment, 0);
 
         assert_eq!(inverted_index.posting_list_count(), before);
     }
 
     /// `key ∈ [lo, hi]`.
-    fn range(key: &str, lo: i64, hi: i64) -> Term {
-        let mut term = Term::is_in(key, vec![]);
+    fn range(key: FieldId, lo: i64, hi: i64) -> Term<FieldId> {
+        let mut term = is_in(key, vec![]);
         term.ranges
             .push(crate::core::term::Interval::new(lo, hi).unwrap());
         term
@@ -1091,32 +1111,32 @@ mod tests {
     #[test]
     fn conjunction_index_matches_ranges() {
         let mut index = ConjunctionIndex::new();
-        let r0 = index.insert(conj(vec![range("age", 5, 12)]));
-        let r1 = index.insert(conj(vec![range("age", 20, i64::MAX)]));
-        let r2 = index.insert(conj(vec![Term::is_in("age", vec![8.into()])]));
+        let r0 = index.insert(conj(vec![range(AGE, 5, 12)]));
+        let r1 = index.insert(conj(vec![range(AGE, 20, i64::MAX)]));
+        let r2 = index.insert(conj(vec![is_in(AGE, vec![8.into()])]));
         let r3 = index.insert(conj(vec![
-            range("age", 5, 12),
-            Term::is_in("state", vec!["CA".into()]),
+            range(AGE, 5, 12),
+            is_in(STATE, vec!["CA".into()]),
         ]));
-        let matches = |assignment: &[KeyValue<'_, String>]| {
+        let matches = |assignment: &[KeyValue<'_, FieldId>]| {
             let mut ids: Vec<_> = index.match_iter(assignment).collect();
             ids.sort_unstable();
             ids
         };
-        assert_eq!(matches(&[kv("age", 10), kv("state", "CA")]), [r0, r3]);
-        assert_eq!(matches(&[kv("age", 8)]), [r0, r2]);
-        assert_eq!(matches(&[kv("age", 13)]), [] as [usize; 0]);
-        assert_eq!(matches(&[kv("age", 27)]), [r1]);
-        assert_eq!(matches(&[kv("age", i64::MAX)]), [r1]);
+        assert_eq!(matches(&[kv(AGE, 10), kv(STATE, "CA")]), [r0, r3]);
+        assert_eq!(matches(&[kv(AGE, 8)]), [r0, r2]);
+        assert_eq!(matches(&[kv(AGE, 13)]), [] as [usize; 0]);
+        assert_eq!(matches(&[kv(AGE, 27)]), [r1]);
+        assert_eq!(matches(&[kv(AGE, i64::MAX)]), [r1]);
         // A string value is never in a range.
-        assert_eq!(matches(&[kv("age", "10")]), [] as [usize; 0]);
+        assert_eq!(matches(&[kv(AGE, "10")]), [] as [usize; 0]);
     }
 
     /// The example the wiki's RANGE-PREDICATES page traces: its block
     /// counts, ordinals, shifts and both queries.
     #[test]
     fn conjunction_index_range_walkthrough() {
-        let shifts = |r: Term| {
+        let shifts = |r: Term<FieldId>| {
             let mut s: Vec<u8> = r
                 .ranges
                 .iter()
@@ -1127,37 +1147,37 @@ mod tests {
             s
         };
         assert_eq!(
-            range::blocks(range("age", 14, i64::MAX).ranges[0]).count(),
+            range::blocks(range(AGE, 14, i64::MAX).ranges[0]).count(),
             219
         );
         assert_eq!(
-            range::blocks(range("age", i64::MIN, 29).ranges[0]).count(),
+            range::blocks(range(AGE, i64::MIN, 29).ranges[0]).count(),
             23
         );
-        assert_eq!(shifts(range("age", i64::MIN, 29)), [60, 4, 0]);
+        assert_eq!(shifts(range(AGE, i64::MIN, 29)), [60, 4, 0]);
 
         let mut index = ConjunctionIndex::new();
-        let mut r3 = range("age", 14, i64::MAX);
+        let mut r3 = range(AGE, 14, i64::MAX);
         r3.negated = true;
-        let r0 = index.insert(conj(vec![range("age", 14, i64::MAX)]));
-        let r1 = index.insert(conj(vec![range("age", i64::MIN, 29)]));
+        let r0 = index.insert(conj(vec![range(AGE, 14, i64::MAX)]));
+        let r1 = index.insert(conj(vec![range(AGE, i64::MIN, 29)]));
         let r2c =
-            conj(vec![range("age", 14, i64::MAX), range("age", i64::MIN, 29)]);
+            conj(vec![range(AGE, 14, i64::MAX), range(AGE, i64::MIN, 29)]);
         // `(-∞, 29]` sorts first, so it's ordinal 0.
-        assert_eq!(r2c.terms()[0], range("age", i64::MIN, 29));
+        assert_eq!(r2c.terms()[0], range(AGE, i64::MIN, 29));
         let r2 = index.insert(r2c);
         let r3 = index.insert(conj(vec![r3]));
         assert_eq!(index.max_ordinal, 1);
         // Shifts 4 to 60.
-        assert_eq!(index.shifts["age"], 0x0888_8888_8888_8888);
+        assert_eq!(index.shifts[&AGE], 0x0888_8888_8888_8888);
 
-        let matches = |assignment: &[KeyValue<'_, String>]| {
+        let matches = |assignment: &[KeyValue<'_, FieldId>]| {
             let mut ids: Vec<_> = index.match_iter(assignment).collect();
             ids.sort_unstable();
             ids
         };
-        assert_eq!(matches(&[kv("age", 25)]), [r0, r1, r2]);
-        assert_eq!(matches(&[kv("age", 10), kv("age", 40)]), [r0, r1, r2]);
+        assert_eq!(matches(&[kv(AGE, 25)]), [r0, r1, r2]);
+        assert_eq!(matches(&[kv(AGE, 10), kv(AGE, 40)]), [r0, r1, r2]);
         assert_eq!(matches(&[]), [r3]);
     }
 
@@ -1166,14 +1186,14 @@ mod tests {
     #[test]
     fn conjunction_index_excludes_ranges() {
         let mut index = ConjunctionIndex::new();
-        let mut excluded = range("age", 21, i64::MAX);
+        let mut excluded = range(AGE, 21, i64::MAX);
         excluded.negated = true;
         let id = index.insert(conj(vec![excluded]));
-        let matches = |assignment: &[KeyValue<'_, String>]| {
+        let matches = |assignment: &[KeyValue<'_, FieldId>]| {
             index.match_iter(assignment).collect::<Vec<_>>()
         };
-        assert_eq!(matches(&[kv("age", 30)]), [] as [usize; 0]);
-        assert_eq!(matches(&[kv("age", 20)]), [id]);
+        assert_eq!(matches(&[kv(AGE, 30)]), [] as [usize; 0]);
+        assert_eq!(matches(&[kv(AGE, 20)]), [id]);
         assert_eq!(matches(&[]), [id]);
     }
 
@@ -1182,10 +1202,10 @@ mod tests {
     #[test]
     fn conjunction_index_records_shifts_per_key() {
         let mut index = ConjunctionIndex::new();
-        index.insert(conj(vec![range("age", 0, 1000)]));
-        index.insert(conj(vec![Term::is_in("zip", vec![5.into()])]));
+        index.insert(conj(vec![range(AGE, 0, 1000)]));
+        index.insert(conj(vec![is_in(ZIP, vec![5.into()])]));
         assert_eq!(index.shifts.len(), 1);
-        assert_eq!(index.shifts["age"], (1 << 3) | (1 << 7));
+        assert_eq!(index.shifts[&AGE], (1 << 3) | (1 << 7));
     }
 
     mod brute_force {
@@ -1193,7 +1213,7 @@ mod tests {
 
         use super::*;
 
-        const KEYS: [&str; 2] = ["a", "b"];
+        const KEYS: [FieldId; 2] = [A, B];
 
         /// A range end: small, so ranges overlap the values, or far out,
         /// so blocks reach high shifts.
@@ -1209,7 +1229,7 @@ mod tests {
         /// A term on one of two keys with values from `1..=3`, often
         /// repeating a key so conjunctions get several terms on one. One
         /// in three also holds a range.
-        fn arb_term() -> impl Strategy<Value = Term> {
+        fn arb_term() -> impl Strategy<Value = Term<FieldId>> {
             (
                 0..KEYS.len(),
                 any::<bool>(),
@@ -1219,7 +1239,7 @@ mod tests {
                 .prop_map(|(k, negated, values, range)| {
                     let values =
                         values.into_iter().map(Value::Integer).collect();
-                    let mut term = Term::new(KEYS[k], negated, values);
+                    let mut term = term(KEYS[k], negated, values);
                     term.ranges.extend(range.and_then(|(a, b)| {
                         crate::core::term::Interval::new(a.min(b), a.max(b))
                     }));
@@ -1240,13 +1260,13 @@ mod tests {
 
         /// Each key with zero to three values.
         fn arb_assignment()
-        -> impl Strategy<Value = Vec<KeyValue<'static, String>>> {
+        -> impl Strategy<Value = Vec<KeyValue<'static, FieldId>>> {
             prop::collection::vec(prop::collection::vec(arb_value(), 0..=3), 2)
                 .prop_map(|per_key| {
                     KEYS.iter()
                         .zip(per_key)
                         .flat_map(|(key, values)| {
-                            values.into_iter().map(move |v| kv(key, v))
+                            values.into_iter().map(move |v| kv(*key, v))
                         })
                         .collect()
                 })
@@ -1254,8 +1274,8 @@ mod tests {
 
         /// `∈`: some assigned value of the key is in the set. `∉`: none is.
         fn holds(
-            conjunction: &Conjunction<String>,
-            assignment: &[KeyValue<'_, String>],
+            conjunction: &Conjunction<FieldId>,
+            assignment: &[KeyValue<'_, FieldId>],
         ) -> bool {
             conjunction.terms().iter().all(|t| {
                 let hit = assignment
@@ -1274,7 +1294,7 @@ mod tests {
                     prop::collection::vec(arb_term(), 1..=4), 1..=8),
                 assignment in arb_assignment(),
             ) {
-                let conjunctions: Vec<Conjunction<String>> = conjunctions
+                let conjunctions: Vec<Conjunction<FieldId>> = conjunctions
                     .iter()
                     .filter_map(Conjunction::simplify)
                     .collect();
