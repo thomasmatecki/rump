@@ -16,7 +16,7 @@ use tokio::runtime::Runtime;
 use crate::core::commands::Command;
 use crate::core::document::write_documents;
 use crate::core::logging::{self, LogFormat};
-use crate::core::repl;
+use crate::core::repl::{self, Shell};
 use crate::core::value::ValueRef;
 use crate::core::wire::frame::{
     read_frame, read_preamble, write_frame, write_preamble,
@@ -49,12 +49,7 @@ pub fn run(args: Args) -> io::Result<()> {
     if !io::stdin().is_terminal() {
         return run_piped(&args.addr, io::stdin().lock(), io::stdout().lock());
     }
-    let (runtime, mut connection) = connect(&args.addr)?;
-    let prompt = prompt(connection.space.as_deref(), &args.addr);
-    repl::run_interactive(
-        || prompt.clone(),
-        |command, output| send(&runtime, &mut connection, &command, output),
-    )
+    repl::run_interactive(&mut Client::connect(&args.addr)?)
 }
 
 /// Like [`run`] on piped input: sends each command read from `input` to
@@ -65,24 +60,7 @@ pub fn run_piped(
     input: impl BufRead,
     output: impl Write,
 ) -> io::Result<()> {
-    let (runtime, mut connection) = connect(addr)?;
-    let prompt = prompt(connection.space.as_deref(), addr);
-    repl::run(
-        input,
-        output,
-        || prompt.clone(),
-        |command, output| send(&runtime, &mut connection, &command, output),
-    )
-}
-
-/// Connects to `addr` on a runtime of one thread: the prompt waits on the
-/// user, then on one reply at a time.
-fn connect(addr: &str) -> io::Result<(Runtime, Connection)> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let connection = runtime.block_on(Connection::connect(addr))?;
-    Ok((runtime, connection))
+    repl::run(&mut Client::connect(addr)?, input, output)
 }
 
 /// `<space>@<addr>> `, so the user can see which space and server their
@@ -95,15 +73,47 @@ fn prompt(space: Option<&str>, addr: &str) -> String {
     }
 }
 
-/// Sends `command` and prints the reply.
-fn send(
-    runtime: &Runtime,
-    connection: &mut Connection,
-    command: &Command<'_>,
-    output: &mut dyn Write,
-) -> io::Result<()> {
-    let response = runtime.block_on(connection.request(command))?;
-    writeln!(output, "{}", Printed(response))
+/// The REPL's side of a connection: sends each command and prints the
+/// reply.
+struct Client {
+    /// One thread: the prompt waits on the user, then on one reply at a
+    /// time.
+    runtime: Runtime,
+    connection: Connection,
+    addr: String,
+}
+
+impl Client {
+    /// Connects to `addr`.
+    fn connect(addr: &str) -> io::Result<Self> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let connection = runtime.block_on(Connection::connect(addr))?;
+        Ok(Client {
+            runtime,
+            connection,
+            addr: addr.to_owned(),
+        })
+    }
+}
+
+impl Shell for Client {
+    /// Reads the connection's space each time, so it follows the session.
+    fn prompt(&self) -> String {
+        prompt(self.connection.space.as_deref(), &self.addr)
+    }
+
+    /// Sends `command` and prints the reply.
+    fn execute<W: Write>(
+        &mut self,
+        command: Command<'_>,
+        output: &mut W,
+    ) -> io::Result<()> {
+        let response =
+            self.runtime.block_on(self.connection.request(&command))?;
+        writeln!(output, "{}", Printed(response))
+    }
 }
 
 /// A connection to a server, past the handshake.
@@ -114,7 +124,9 @@ pub struct Connection<S = BufStream<TcpStream>> {
     buf: Vec<u8>,
     /// The protocol version agreed with the server.
     pub version: u16,
-    /// The space the session started in, if the server said.
+    /// The session's space, if the server said: the one it started in, from
+    /// `Welcome`. The prompt reads it before each line, so a reply that
+    /// moves the session to another space only needs to update it here.
     pub space: Option<String>,
 }
 
