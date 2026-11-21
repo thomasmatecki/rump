@@ -172,7 +172,7 @@ impl fmt::Display for Interval {
 /// Always in [simplified](Self::simplify) form, which is its only
 /// constructor, so the index can post one as is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Conjunction<K = String> {
+pub struct Conjunction<K> {
     terms: Vec<Term<K>>,
 }
 

@@ -1,7 +1,6 @@
 //! Posting lists, and the keys the index stores them under: the
 //! per-(key, value) storage of the index.
 
-use std::borrow::Borrow;
 use std::fmt;
 
 use hashbrown::Equivalent;
@@ -92,9 +91,8 @@ pub type PostingList = Vec<PostingEntry>;
 /// ordinal is a `u16` so the shift fits beside a `FieldId` key without
 /// growing the key past 32 bytes.
 ///
-/// Hashes as its [`PostingKeyRef`]: the fields hash in the same order, the key
-/// as whatever it borrows as (`Borrow`'s contract), and a [`Value`] as its
-/// [`ValueRef`].
+/// Hashes as its [`PostingKeyRef`]: the fields hash in the same order, and a
+/// [`Value`] as its [`ValueRef`].
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(super) struct PostingKey<K> {
     pub(super) key: K,
@@ -106,10 +104,10 @@ pub(super) struct PostingKey<K> {
 const _: () = assert!(size_of::<PostingKey<u32>>() == 32);
 
 /// A borrowed [`PostingKey`], to look one up without copying its key or
-/// value. Its key is any `Q` the index's key borrows as (`String` as `str`).
+/// value.
 #[derive(Hash)]
-pub(super) struct PostingKeyRef<'a, Q: ?Sized> {
-    pub(super) key: &'a Q,
+pub(super) struct PostingKeyRef<'a, K> {
+    pub(super) key: &'a K,
     pub(super) ordinal: Ordinal,
     pub(super) shift: u8,
     pub(super) value: ValueRef<'a>,
@@ -128,11 +126,9 @@ impl<K: Clone> PostingKeyRef<'_, K> {
     }
 }
 
-impl<K: Borrow<Q>, Q: ?Sized + Eq> Equivalent<PostingKey<K>>
-    for PostingKeyRef<'_, Q>
-{
+impl<K: Eq> Equivalent<PostingKey<K>> for PostingKeyRef<'_, K> {
     fn equivalent(&self, owned: &PostingKey<K>) -> bool {
-        self.key == owned.key.borrow()
+        *self.key == owned.key
             && self.ordinal == owned.ordinal
             && self.shift == owned.shift
             && self.value == owned.value.as_ref()
