@@ -16,22 +16,29 @@ use super::{Engine, FieldAssignment, InvalidExpression};
 /// One `INSERT` stores one document but may add several conjunctions, all
 /// pointing back at it.
 ///
-/// Matches share a read lock. An insert normalizes its expression before
-/// taking any lock, alongside matches and other inserts, and takes the
-/// write lock only to append the result.
+/// Documents live outside the lock, in an append-only vector whose
+/// elements never move, so a match's result points at them without
+/// holding the lock: a `MATCH` holds the read lock only while it matches,
+/// not while its reply is encoded. An insert normalizes its expression and
+/// stores its document before taking any lock, and takes the write lock
+/// only to index the conjunctions.
 // TODO(#59): snapshot reads, so a `MATCH` never waits for an `INSERT`.
 #[derive(Default)]
 pub struct DnfEngine {
+    /// Addressed by document id. Never shrinks, and a push never moves
+    /// what's there, so `&Document`s stay valid for the engine's life.
+    /// That's why it's a `boxcar::Vec`: it grows by adding buckets, never
+    /// by reallocating, so a push needs only `&self`. A `std` `Vec` moves
+    /// its elements when it grows, so a match's references would need the
+    /// lock held until they're dropped (#57).
+    documents: boxcar::Vec<Document>,
+    /// What the lock guards.
     state: RwLock<State>,
 }
 
-/// What the lock guards.
 #[derive(Default)]
 struct State {
     index: ConjunctionIndex<FieldId>,
-    // TODO(#57): store documents where they never move, so a match's
-    // result needn't borrow the engine's lock.
-    documents: Vec<Document>,
     /// Addressed by conjunction id; the document each conjunction maps to.
     owners: Vec<usize>,
 }
@@ -61,9 +68,12 @@ impl Engine for DnfEngine {
         let dnf = DisjunctiveNormalForm::try_from(expr)
             .map_err(|e| InvalidExpression(e.to_string()))?;
 
+        // No match sees the document until a conjunction points at it, and
+        // those are only added under the write lock below. Concurrent
+        // inserts get ids in the order they push.
+        let doc_id = self.documents.push(document);
+
         let mut state = write(&self.state);
-        let doc_id = state.documents.len();
-        state.documents.push(document);
         for conjunction in dnf {
             let conj_id = state.index.insert(conjunction);
             debug_assert_eq!(conj_id, state.owners.len());
@@ -72,22 +82,85 @@ impl Engine for DnfEngine {
         Ok(())
     }
 
-    fn match_<R>(
-        &self,
-        assignment: &FieldAssignment<'_>,
-        f: impl FnOnce(Vec<&Document>) -> R,
-    ) -> R {
-        let state = read(&self.state);
-        let mut doc_ids: Vec<_> = state
-            .index
-            .match_iter(assignment)
-            .map(|conj_id| state.owners[conj_id])
-            .collect();
+    fn match_(&self, assignment: &FieldAssignment<'_>) -> Vec<&Document> {
+        let mut doc_ids: Vec<_> = {
+            let state = read(&self.state);
+            state
+                .index
+                .match_iter(assignment)
+                .map(|conj_id| state.owners[conj_id])
+                .collect()
+        };
         doc_ids.sort_unstable();
         doc_ids.dedup();
+        doc_ids.into_iter().map(|id| &self.documents[id]).collect()
+    }
+}
 
-        let documents = doc_ids.into_iter().map(|id| &state.documents[id]);
-        // TODO(#57): release the lock before `f` encodes the reply.
-        f(documents.collect())
+#[cfg(test)]
+mod tests {
+    use std::thread;
+
+    use super::*;
+    use crate::core::assignment::KeyValue;
+    use crate::core::expr::ast::ExprBuilder;
+    use crate::core::term::Term;
+    use crate::core::value::{Value, ValueRef};
+
+    const A: FieldId = FieldId::new(0);
+
+    /// `a = n`, storing `{n=n}`.
+    fn insert(engine: &DnfEngine, n: i64) {
+        let mut expr = ExprBuilder::<FieldId>::new();
+        expr.term(Term {
+            key: A,
+            negated: false,
+            values: vec![Value::Integer(n)],
+            ranges: Vec::new(),
+        });
+        let document =
+            Document::new(vec![("n".into(), Value::Integer(n))]).unwrap();
+        engine.insert(expr.finish().unwrap(), document).unwrap();
+    }
+
+    fn a_is(n: i64) -> [KeyValue<'static, FieldId>; 1] {
+        [KeyValue::new(A, ValueRef::Integer(n))]
+    }
+
+    /// A match's documents outlive the lock: they stay valid, and unchanged,
+    /// while inserts grow the engine, even from another thread.
+    #[test]
+    fn a_result_outlives_later_inserts() {
+        let engine = DnfEngine::new();
+        insert(&engine, 7);
+        let found = engine.match_(&a_is(7));
+
+        thread::scope(|s| {
+            s.spawn(|| (0..10_000).for_each(|n| insert(&engine, 100 + n)));
+        });
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].get("n"), Some(&Value::Integer(7)));
+        assert_eq!(engine.match_(&a_is(5_000)).len(), 1);
+    }
+
+    /// Matches and inserts on one engine from many threads at once, with
+    /// each insert seen by the matches after it.
+    #[test]
+    fn matches_and_inserts_run_together() {
+        let engine = DnfEngine::new();
+        thread::scope(|s| {
+            for t in 0..4 {
+                let engine = &engine;
+                s.spawn(move || {
+                    for i in 0..500 {
+                        let n = t * 1_000 + i;
+                        insert(engine, n);
+                        assert_eq!(engine.match_(&a_is(n)).len(), 1);
+                    }
+                });
+            }
+        });
+        assert_eq!(engine.documents.count(), 2_000);
     }
 }

@@ -22,8 +22,9 @@ pub use dnf::DnfEngine;
 ///
 /// An engine is shared by every session using its space, so it takes
 /// `&self` and does its own locking. How is up to it: [`DnfEngine`]
-/// normalizes an inserted expression before taking any lock, and holds a
-/// write lock only to append it, so the costly step doesn't block matches.
+/// normalizes an inserted expression before taking any lock, holds a
+/// write lock only to index it, and holds the read lock only while it
+/// matches, not while the result is used.
 ///
 /// An engine sees fields by their [`FieldId`]s, never their names: the
 /// space maps names to ids with its schema first.
@@ -39,17 +40,12 @@ pub trait Engine: Send + Sync {
         document: Document,
     ) -> Result<(), InvalidExpression>;
 
-    /// `MATCH`: hands `f` every stored document whose expression
-    /// `assignment` satisfies, in insertion order, each at most once, and
-    /// returns what `f` does. The documents are borrowed from the engine, so
-    /// a match copies none of them; `f` runs while the engine holds them
-    /// still, so it mustn't insert. An attribute may repeat in
-    /// `assignment`, giving it several values.
-    fn match_<R>(
-        &self,
-        assignment: &FieldAssignment<'_>,
-        f: impl FnOnce(Vec<&Document>) -> R,
-    ) -> R;
+    /// `MATCH`: every stored document whose expression `assignment`
+    /// satisfies, in insertion order, each at most once. The documents are
+    /// borrowed from the engine, so a match copies none of them, but not
+    /// from a lock: inserts may run while they're held. An attribute may
+    /// repeat in `assignment`, giving it several values.
+    fn match_(&self, assignment: &FieldAssignment<'_>) -> Vec<&Document>;
 }
 
 /// A `MATCH`'s attributes, by field id, values borrowed from the command.
