@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795282096959,
+  "lastUpdate": 1795283482064,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -3564,6 +3564,114 @@ window.BENCHMARK_DATA = {
             "value": 86.61,
             "unit": "% of baseline",
             "extra": "head 20.8 µs, baseline 24.0 µs, noise 0.1%, AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c58b0e4572589c77d2f9bc7499b3828abb0e078a",
+          "message": "[performance] Release the engine's lock before a MATCH reply is encoded (#57) (#64)\n\n* [performance] Release the engine's lock before a MATCH reply is encoded\n\nDnfEngine stores documents in a boxcar::Vec outside its RwLock. Pushes\nnever move existing elements, so a match's &Documents stay valid without\nthe lock: match_ holds the read lock only while it matches, and returns\nplain references again instead of taking a callback. An INSERT no longer\nwaits for in-flight replies to be encoded, and MATCHes queued behind it\nno longer wait for them either.\n\nAn insert pushes its document before taking the write lock; no match\nsees it until a conjunction points at it, which happens under the lock.\n\nFixes #57\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [readability] Say why DnfEngine's documents are a boxcar::Vec\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-21T12:42:29-05:00",
+          "tree_id": "2d0b9621c532f1e23ae565aae9fb03396f7cfe66",
+          "url": "https://github.com/thomasmatecki/rump/commit/c58b0e4572589c77d2f9bc7499b3828abb0e078a"
+        },
+        "date": 1795283481104,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 73.86,
+            "unit": "% of baseline",
+            "extra": "head 4,140.7 µs, baseline 5,606.5 µs, noise 1.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 61.53,
+            "unit": "% of baseline",
+            "extra": "head 3,535.7 µs, baseline 5,746.6 µs, noise 2.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 34.35,
+            "unit": "% of baseline",
+            "extra": "head 421.1 µs, baseline 1,225.7 µs, noise 0.5%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 27.63,
+            "unit": "% of baseline",
+            "extra": "head 3,499.3 µs, baseline 12,662.8 µs, noise 4.7%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 27.03,
+            "unit": "% of baseline",
+            "extra": "head 36,635.5 µs, baseline 135,555.3 µs, noise 9.7%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 95.39,
+            "unit": "% of baseline",
+            "extra": "head 8.6 µs, baseline 9.0 µs, noise 0.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 99.35,
+            "unit": "% of baseline",
+            "extra": "head 71.9 µs, baseline 72.4 µs, noise 0.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 95.68,
+            "unit": "% of baseline",
+            "extra": "head 1,261.7 µs, baseline 1,318.8 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 79.54,
+            "unit": "% of baseline",
+            "extra": "head 268.3 µs, baseline 337.3 µs, noise 3.6%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 87.85,
+            "unit": "% of baseline",
+            "extra": "head 2,939.9 µs, baseline 3,346.4 µs, noise 0.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 85.99,
+            "unit": "% of baseline",
+            "extra": "head 25,433.6 µs, baseline 29,576.2 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 77.96,
+            "unit": "% of baseline",
+            "extra": "head 0.4 µs, baseline 0.5 µs, noise 0.8%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 74.1,
+            "unit": "% of baseline",
+            "extra": "head 2.5 µs, baseline 3.3 µs, noise 2.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 74.7,
+            "unit": "% of baseline",
+            "extra": "head 24.8 µs, baseline 33.2 µs, noise 0.2%, AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
