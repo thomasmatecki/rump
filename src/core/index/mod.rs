@@ -14,7 +14,7 @@ use std::marker::PhantomData;
 use crate::core::term::Conjunction;
 use posting::{ConjunctionId, PostingEntry, PostingList};
 pub use query::{KeyPostings, MatchIter};
-pub use store::{DocumentStore, PostingStore};
+pub use store::{AtomStore, DocumentStore, PostingStore};
 
 /// What the index needs of a key: to hash and compare it for lookups, to
 /// order a query's pairs into groups, and to copy it into the index. Field
