@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795283482064,
+  "lastUpdate": 1795302191304,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -3672,6 +3672,114 @@ window.BENCHMARK_DATA = {
             "value": 74.7,
             "unit": "% of baseline",
             "extra": "head 24.8 µs, baseline 33.2 µs, noise 0.2%, AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bb51705c25850c1953fff1cbb05a2adf6ff38333",
+          "message": "Client: check it prints what the console prints (#19); name the space in its prompt (#68)\n\n* Check that the client prints what the console prints\n\nThe last check #19 asked for: the same sessions run through the client\nagainst a live server and through the server's console print the same\nreplies, prompts aside. The client's piped loop is now\nclient::run_piped, so a test can give it its own input and output; run\nuses it for piped stdin. A client with no server to reach fails with\nConnectionRefused.\n\nThe rest of #19 landed in #55 and #61, with FlatBuffers frames in place\nof rkyv, --addr in place of --connect, and a one-thread tokio runtime in\nplace of a blocking socket.\n\nFixes #19\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [ergonomics] Name the session's space in the client's prompt\n\nThe server now sends the space a session starts in as Welcome.space, a\nnew field at the end of the table, and the client's prompt reads\n`default@127.0.0.1:5311> `, like the console's `default> `. The server\ncreates the session before the handshake so the name comes from it. A\nserver older than the field sends no space, and the client falls back\nto the `<addr>> ` prompt.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [readability] Run the REPL against a Shell, not a pair of closures\n\nThe client's prompt now reads the connection's space on each line\ninstead of a copy taken at connect, so a reply that moves the session to\nanother space only needs to update `Connection::space`.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [readability] Run the client's handshake as a method of Connection\n\n`Connection::connect` builds the connection and has it run the handshake,\nwhich sets its version and space; `Connection::open` and the free\n`handshake` go.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [ergonomics] Keep console history only with --console-history\n\nThe server's console no longer reads or writes `~/.rump_history` unless\nasked; up-arrow still recalls the current run's lines. The client keeps\nits history as before.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [readability] Split the client into a module: Client, Connection, Printed\n\n`mod.rs` keeps the entry points and helpers; the REPL's `Client` goes in\n`shell.rs` (a `client/client.rs` trips clippy's `module_inception`),\n`Connection` and its handshake tests in `connection.rs`, and the reply\nprinting in `printed.rs`.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-21T17:53:13-05:00",
+          "tree_id": "95fe56cc93ccc0ffb4f2c42f49fa4fc10e8a1950",
+          "url": "https://github.com/thomasmatecki/rump/commit/bb51705c25850c1953fff1cbb05a2adf6ff38333"
+        },
+        "date": 1795302190717,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 76.82,
+            "unit": "% of baseline",
+            "extra": "head 5,211.5 µs, baseline 6,784.2 µs, noise 0.6%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 61.71,
+            "unit": "% of baseline",
+            "extra": "head 4,113.6 µs, baseline 6,666.4 µs, noise 0.1%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 30.63,
+            "unit": "% of baseline",
+            "extra": "head 497.5 µs, baseline 1,624.1 µs, noise 12.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 28.07,
+            "unit": "% of baseline",
+            "extra": "head 4,178.8 µs, baseline 14,889.0 µs, noise 1.6%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 26.17,
+            "unit": "% of baseline",
+            "extra": "head 41,738.6 µs, baseline 159,511.3 µs, noise 4.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 92.04,
+            "unit": "% of baseline",
+            "extra": "head 10.3 µs, baseline 11.2 µs, noise 2.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 85.27,
+            "unit": "% of baseline",
+            "extra": "head 136.7 µs, baseline 160.4 µs, noise 10.1%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 91.75,
+            "unit": "% of baseline",
+            "extra": "head 1,449.4 µs, baseline 1,579.8 µs, noise 0.6%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 84.47,
+            "unit": "% of baseline",
+            "extra": "head 392.6 µs, baseline 464.9 µs, noise 0.1%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 87.33,
+            "unit": "% of baseline",
+            "extra": "head 3,413.7 µs, baseline 3,909.1 µs, noise 0.4%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 85.46,
+            "unit": "% of baseline",
+            "extra": "head 29,499.8 µs, baseline 34,519.5 µs, noise 0.2%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 78.95,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.7 µs, noise 1.4%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 71.15,
+            "unit": "% of baseline",
+            "extra": "head 3.0 µs, baseline 4.2 µs, noise 0.2%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 71.83,
+            "unit": "% of baseline",
+            "extra": "head 30.2 µs, baseline 42.1 µs, noise 0.5%, AMD EPYC 7763 64-Core Processor"
           }
         ]
       }
