@@ -140,3 +140,27 @@ fn describe_prints_a_spaces_schema() {
         )
     );
 }
+
+/// An expression nested far past the limit is rejected rather than
+/// overflowing the stack, and the session goes on.
+#[test]
+fn a_deeply_nested_insert_is_rejected() {
+    let levels = 100_000;
+    let expr = format!(
+        "{}a = 1{}",
+        "a = 1 AND (".repeat(levels),
+        ")".repeat(levels)
+    );
+    let output = session(&format!(
+        "INSERT {expr} MATCHING {{id=1}}\n\
+         INSERT a = 1 MATCHING {{id=2}}\n\
+         MATCH {{a=1}}\n"
+    ));
+    assert_eq!(
+        output,
+        "default> error: invalid expression: expression nests more than 256 levels deep\n\
+         default> <<inserted\n\
+         default> <<[\n    {id=2}\n]\n\
+         default> \n"
+    );
+}

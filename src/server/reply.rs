@@ -8,8 +8,9 @@
 
 use flatbuffers::{FlatBufferBuilder, UnionWIPOffset, WIPOffset};
 
+use crate::core::expr::error::ExprError;
 use crate::core::schema::{Schema, Type};
-use crate::core::wire::{self, Reason};
+use crate::core::wire::{self, DecodeError, Reason};
 
 use super::engine::Response;
 use super::space::ExecuteError;
@@ -26,7 +27,7 @@ pub fn encode_reply<'b>(
 }
 
 /// Writes a `Failed` reply, also for a request that didn't decode
-/// ([`Reason::BadRequest`]).
+/// ([`DecodeError::reason`]).
 pub fn encode_failure<'b>(
     fbb: &'b mut FlatBufferBuilder<'_>,
     reason: Reason,
@@ -125,6 +126,20 @@ impl ExecuteError {
             ExecuteError::Engine(_) => Reason::InvalidExpression,
             ExecuteError::NoSuchSpace(_) => Reason::NoSuchSpace,
             ExecuteError::NoSuchField(_) => Reason::NoSuchField,
+        }
+    }
+}
+
+impl DecodeError {
+    /// Why the request failed, as a response gives it. An expression nested
+    /// too deep is the user's to fix, as it would be from text; any other
+    /// failure is a client bug.
+    pub fn reason(&self) -> Reason {
+        match self {
+            DecodeError::Expr(ExprError::TooDeep { .. }) => {
+                Reason::InvalidExpression
+            }
+            _ => Reason::BadRequest,
         }
     }
 }
