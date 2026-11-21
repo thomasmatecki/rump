@@ -248,16 +248,10 @@ impl<K> BooleanExpr<K> {
     /// field names by their ids.
     pub fn map_keys<J>(self, mut f: impl FnMut(K) -> J) -> BooleanExpr<J> {
         let ops = self.ops.into_iter().map(|op| match op {
-            Op::Term(Term {
-                key,
-                negated,
-                values,
-                ranges,
-            }) => Op::Term(Term {
+            Op::Term(Term { key, negated, test }) => Op::Term(Term {
                 key: f(key),
                 negated,
-                values,
-                ranges,
+                test,
             }),
             Op::Not => Op::Not,
             Op::And(n) => Op::And(n),

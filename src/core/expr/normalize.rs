@@ -622,7 +622,8 @@ mod tests {
                 let bounds = range.map(|(lo, hi)| {
                     (lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX))
                 });
-                term.ranges
+                term.test
+                    .ranges
                     .extend(bounds.and_then(|(lo, hi)| Interval::new(lo, hi)));
                 term
             })

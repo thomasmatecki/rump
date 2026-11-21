@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use crate::core::assignment::KeyValue;
     use crate::core::expr::ast::ExprBuilder;
-    use crate::core::term::Term;
+    use crate::core::term::{Predicate, Term};
     use crate::core::value::{Value, ValueRef};
 
     const A: FieldId = FieldId::new(0);
@@ -115,8 +115,10 @@ mod tests {
         expr.term(Term {
             key: A,
             negated: false,
-            values: vec![Value::Integer(n)],
-            ranges: Vec::new(),
+            test: Predicate {
+                values: vec![Value::Integer(n)],
+                ranges: Vec::new(),
+            },
         });
         let document =
             Document::new(vec![("n".into(), Value::Integer(n))]).unwrap();

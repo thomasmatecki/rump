@@ -221,7 +221,7 @@ impl<K: Key> ConjunctionIndex<K> {
                 .expect("more than MAX_TERMS_PER_KEY `∈` terms on one key");
             self.max_ordinal = self.max_ordinal.max(ordinal);
             let entry = PostingEntry::new(id, term.negated);
-            for value in &term.values {
+            for value in &term.test.values {
                 self.post_at(
                     &term.key,
                     ordinal,
@@ -231,7 +231,7 @@ impl<K: Key> ConjunctionIndex<K> {
                     entry,
                 );
             }
-            for &range in &term.ranges {
+            for &range in &term.test.ranges {
                 self.post_range(&term.key, ordinal, range, size, entry);
             }
         }
@@ -388,7 +388,7 @@ mod tests {
     use super::query::KeyGroups;
     use super::*;
     use crate::core::schema::FieldId;
-    use crate::core::term::Term;
+    use crate::core::term::{Predicate, Term};
     use crate::core::value::{Value, ValueRef};
 
     use test_case::test_case;
@@ -426,8 +426,7 @@ mod tests {
         Term {
             key,
             negated,
-            values,
-            ranges: Vec::new(),
+            test: Predicate::of(values),
         }
     }
 
@@ -1032,8 +1031,9 @@ mod tests {
         let term = |key: u32, negated, values: &[i64]| Term {
             key,
             negated,
-            values: values.iter().map(|&v| Value::Integer(v)).collect(),
-            ranges: Vec::new(),
+            test: Predicate::of(
+                values.iter().map(|&v| Value::Integer(v)).collect(),
+            ),
         };
         let mut index = ConjunctionIndex::<u32>::new();
         let both = index.insert(
@@ -1092,7 +1092,8 @@ mod tests {
     /// `key ∈ [lo, hi]`.
     fn range(key: FieldId, lo: i64, hi: i64) -> Term<FieldId> {
         let mut term = is_in(key, vec![]);
-        term.ranges
+        term.test
+            .ranges
             .push(crate::core::term::Interval::new(lo, hi).unwrap());
         term
     }
@@ -1127,6 +1128,7 @@ mod tests {
     fn conjunction_index_range_walkthrough() {
         let shifts = |r: Term<FieldId>| {
             let mut s: Vec<u8> = r
+                .test
                 .ranges
                 .iter()
                 .flat_map(|&iv| range::blocks(iv))
@@ -1136,11 +1138,11 @@ mod tests {
             s
         };
         assert_eq!(
-            range::blocks(range(AGE, 14, i64::MAX).ranges[0]).count(),
+            range::blocks(range(AGE, 14, i64::MAX).test.ranges[0]).count(),
             219
         );
         assert_eq!(
-            range::blocks(range(AGE, i64::MIN, 29).ranges[0]).count(),
+            range::blocks(range(AGE, i64::MIN, 29).test.ranges[0]).count(),
             23
         );
         assert_eq!(shifts(range(AGE, i64::MIN, 29)), [60, 4, 0]);
@@ -1229,7 +1231,7 @@ mod tests {
                     let values =
                         values.into_iter().map(Value::Integer).collect();
                     let mut term = term(KEYS[k], negated, values);
-                    term.ranges.extend(range.and_then(|(a, b)| {
+                    term.test.ranges.extend(range.and_then(|(a, b)| {
                         crate::core::term::Interval::new(a.min(b), a.max(b))
                     }));
                     term
