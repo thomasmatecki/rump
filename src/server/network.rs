@@ -11,10 +11,13 @@
 //!
 //! Logs: each connection's events are in a `conn` span carrying its id,
 //! `conn_id`, unique for the server's life, and the client's address.
-//! Opening and closing are `info`; each request is a
-//! `debug` event with its command, duration and reply size; a client
-//! that misbehaves is a `warn`, one that hangs up partway through a
-//! message only a `debug`, as is closing one that's idle or stalled.
+//! Opening and closing are `info`, closing an idle one included; each
+//! request is a `debug` event with its command, duration and reply size; a
+//! client that misbehaves is a `warn`, as is closing one that stalls
+//! mid-message, and one that hangs up partway through a message only a
+//! `debug`. Reaching the connection limit is a `warn`, as accepting pauses
+//! until a connection closes, and accepting again an `info` with how long
+//! it paused.
 //!
 //! [`Limits`] bound what clients can hold: how many connections are open
 //! at once, how long one may sit idle between messages, and how long a
@@ -116,10 +119,22 @@ pub async fn serve(
     // new clients queue in the kernel's listen backlog.
     let slots = Arc::new(Semaphore::new(limits.max_connections));
     loop {
-        let permit = Arc::clone(&slots)
-            .acquire_owned()
-            .await
-            .expect("the semaphore is never closed");
+        let permit = match Arc::clone(&slots).try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                warn!(
+                    max_connections = limits.max_connections,
+                    "connection limit reached, not accepting until one closes"
+                );
+                let waiting = Instant::now();
+                let permit = Arc::clone(&slots)
+                    .acquire_owned()
+                    .await
+                    .expect("the semaphore is never closed");
+                info!(paused = ?waiting.elapsed(), "accepting again");
+                permit
+            }
+        };
         let (stream, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
             Err(e) => {
@@ -166,8 +181,16 @@ async fn serve_connection(
             debug!("closed mid-message");
         }
         Err(e) => match e.get_ref().and_then(|e| e.downcast_ref()) {
-            Some(Timeout::Idle) => debug!("closed idle"),
-            Some(Timeout::Stalled) => debug!("closed stalled"),
+            Some(Timeout::Idle) => info!(
+                idle_timeout = ?limits.idle_timeout,
+                elapsed = ?opened.elapsed(),
+                "closed idle"
+            ),
+            Some(Timeout::Stalled) => warn!(
+                frame_deadline = ?limits.frame_deadline,
+                elapsed = ?opened.elapsed(),
+                "closed stalled"
+            ),
             None => warn!(error = %e, "failed"),
         },
     }
