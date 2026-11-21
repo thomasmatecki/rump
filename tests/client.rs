@@ -60,7 +60,7 @@ fn through_client(input: &str) -> String {
         .expect("client runs");
     String::from_utf8(output)
         .unwrap()
-        .replace(&format!("{addr}> "), "> ")
+        .replace(&format!("default@{addr}> "), "> ")
 }
 
 /// `input` through the console, on fresh spaces, with each prompt replaced

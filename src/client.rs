@@ -50,8 +50,9 @@ pub fn run(args: Args) -> io::Result<()> {
         return run_piped(&args.addr, io::stdin().lock(), io::stdout().lock());
     }
     let (runtime, mut connection) = connect(&args.addr)?;
+    let prompt = prompt(connection.space.as_deref(), &args.addr);
     repl::run_interactive(
-        || prompt(&args.addr),
+        || prompt.clone(),
         |command, output| send(&runtime, &mut connection, &command, output),
     )
 }
@@ -65,10 +66,11 @@ pub fn run_piped(
     output: impl Write,
 ) -> io::Result<()> {
     let (runtime, mut connection) = connect(addr)?;
+    let prompt = prompt(connection.space.as_deref(), addr);
     repl::run(
         input,
         output,
-        || prompt(addr),
+        || prompt.clone(),
         |command, output| send(&runtime, &mut connection, &command, output),
     )
 }
@@ -83,9 +85,14 @@ fn connect(addr: &str) -> io::Result<(Runtime, Connection)> {
     Ok((runtime, connection))
 }
 
-/// `<addr>> `, so the user can see which server their commands go to.
-fn prompt(addr: &str) -> String {
-    format!("{addr}> ")
+/// `<space>@<addr>> `, so the user can see which space and server their
+/// commands go to, as the console's `<space>> ` does; `<addr>> ` from a
+/// server that doesn't say its space.
+fn prompt(space: Option<&str>, addr: &str) -> String {
+    match space {
+        Some(space) => format!("{space}@{addr}> "),
+        None => format!("{addr}> "),
+    }
 }
 
 /// Sends `command` and prints the reply.
@@ -107,6 +114,8 @@ pub struct Connection<S = BufStream<TcpStream>> {
     buf: Vec<u8>,
     /// The protocol version agreed with the server.
     pub version: u16,
+    /// The space the session started in, if the server said.
+    pub space: Option<String>,
 }
 
 impl Connection {
@@ -122,11 +131,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     /// Opens a connection over `stream` with the handshake.
     pub async fn open(mut stream: S) -> io::Result<Self> {
         let mut buf = Vec::new();
-        let version = handshake(&mut stream, &mut buf).await?;
+        let (version, space) = handshake(&mut stream, &mut buf).await?;
         Ok(Connection {
             stream,
             buf,
             version,
+            space,
         })
     }
 
@@ -146,12 +156,13 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
 
 /// Opens a connection on the client's side: sends the preamble and
 /// `Hello`, offering [`PROTOCOL_VERSION`], and reads the server's answers.
-/// Returns the protocol version the connection uses. Fails if the server
-/// speaks another framing or refuses the version, with its message.
+/// Returns the protocol version the connection uses, and the space its
+/// session starts in if the server says. Fails if the server speaks another
+/// framing or refuses the version, with its message.
 pub async fn handshake(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     buf: &mut Vec<u8>,
-) -> io::Result<u16> {
+) -> io::Result<(u16, Option<String>)> {
     write_preamble(stream).await?;
     read_preamble(stream).await?;
     write_frame(stream, &encode_hello(PROTOCOL_VERSION, CLIENT)).await?;
@@ -161,7 +172,9 @@ pub async fn handshake(
     let response = root_as_response(buf).map_err(invalid)?;
     if let Some(welcome) = response.reply_as_welcome() {
         match welcome.version() {
-            v if v <= PROTOCOL_VERSION => Ok(v),
+            v if v <= PROTOCOL_VERSION => {
+                Ok((v, welcome.space().map(String::from)))
+            }
             v => Err(invalid(format!(
                 "server chose version {v}, above the {PROTOCOL_VERSION} offered"
             ))),
@@ -250,7 +263,7 @@ mod tests {
         let mut buf = Vec::new();
         let mut fbb = FlatBufferBuilder::new();
         tokio::join!(
-            network::handshake(&mut s, &mut buf, &mut fbb),
+            network::handshake(&mut s, &mut buf, &mut fbb, "default"),
             client(&mut c)
         )
     }
@@ -271,7 +284,47 @@ mod tests {
         let (server, client) =
             connect(async |c| handshake(c, &mut Vec::new()).await).await;
         assert_eq!(server.unwrap(), PROTOCOL_VERSION);
-        assert_eq!(client.unwrap(), PROTOCOL_VERSION);
+        let (version, space) = client.unwrap();
+        assert_eq!(version, PROTOCOL_VERSION);
+        assert_eq!(space.as_deref(), Some("default"));
+    }
+
+    /// A server older than `Welcome.space` doesn't say its space; the
+    /// client connects anyway.
+    #[tokio::test]
+    async fn a_welcome_without_a_space_still_connects() {
+        let (mut c, mut s) = duplex(1024);
+        let server = async {
+            read_preamble(&mut s).await.unwrap();
+            write_preamble(&mut s).await.unwrap();
+            read_frame(&mut s, &mut Vec::new()).await.unwrap();
+            let mut fbb = FlatBufferBuilder::new();
+            let welcome = wire::Welcome::create(
+                &mut fbb,
+                &wire::WelcomeArgs {
+                    version: PROTOCOL_VERSION,
+                    ..Default::default()
+                },
+            );
+            let response = wire::Response::create(
+                &mut fbb,
+                &wire::ResponseArgs {
+                    reply_type: wire::Reply::Welcome,
+                    reply: Some(welcome.as_union_value()),
+                },
+            );
+            wire::finish_response_buffer(&mut fbb, response);
+            write_frame(&mut s, fbb.finished_data()).await.unwrap();
+        };
+        let mut buf = Vec::new();
+        let (_, client) = tokio::join!(server, handshake(&mut c, &mut buf));
+        assert_eq!(client.unwrap(), (PROTOCOL_VERSION, None));
+    }
+
+    #[test]
+    fn the_prompt_names_the_space_when_known() {
+        assert_eq!(prompt(Some("default"), "h:1"), "default@h:1> ");
+        assert_eq!(prompt(None, "h:1"), "h:1> ");
     }
 
     /// A client offering a version too old hears why before the server

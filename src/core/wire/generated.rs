@@ -2468,6 +2468,7 @@ impl<'a> ::flatbuffers::Follow<'a> for Welcome<'a> {
 impl<'a> Welcome<'a> {
   pub const VT_VERSION: ::flatbuffers::VOffsetT = 4;
   pub const VT_SERVER: ::flatbuffers::VOffsetT = 6;
+  pub const VT_SPACE: ::flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -2479,6 +2480,7 @@ impl<'a> Welcome<'a> {
     args: &'args WelcomeArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Welcome<'bldr>> {
     let mut builder = WelcomeBuilder::new(_fbb);
+    if let Some(x) = args.space { builder.add_space(x); }
     if let Some(x) = args.server { builder.add_server(x); }
     builder.add_version(args.version);
     builder.finish()
@@ -2500,6 +2502,15 @@ impl<'a> Welcome<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Welcome::VT_SERVER, None)}
   }
+  /// The space the session starts in, for the client's prompt. Absent from
+  /// servers older than the field.
+  #[inline]
+  pub fn space(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Welcome::VT_SPACE, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Welcome<'_> {
@@ -2510,6 +2521,7 @@ impl ::flatbuffers::Verifiable for Welcome<'_> {
     v.visit_table(pos)?
      .visit_field::<u16>("version", Self::VT_VERSION, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("server", Self::VT_SERVER, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("space", Self::VT_SPACE, false)?
      .finish();
     Ok(())
   }
@@ -2517,6 +2529,7 @@ impl ::flatbuffers::Verifiable for Welcome<'_> {
 pub struct WelcomeArgs<'a> {
     pub version: u16,
     pub server: Option<::flatbuffers::WIPOffset<&'a str>>,
+    pub space: Option<::flatbuffers::WIPOffset<&'a str>>,
 }
 impl<'a> Default for WelcomeArgs<'a> {
   #[inline]
@@ -2524,6 +2537,7 @@ impl<'a> Default for WelcomeArgs<'a> {
     WelcomeArgs {
       version: 0,
       server: None,
+      space: None,
     }
   }
 }
@@ -2540,6 +2554,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> WelcomeBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_server(&mut self, server: ::flatbuffers::WIPOffset<&'b  str>) {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Welcome::VT_SERVER, server);
+  }
+  #[inline]
+  pub fn add_space(&mut self, space: ::flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Welcome::VT_SPACE, space);
   }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> WelcomeBuilder<'a, 'b, A> {
@@ -2561,6 +2579,7 @@ impl ::core::fmt::Debug for Welcome<'_> {
     let mut ds = f.debug_struct("Welcome");
       ds.field("version", &self.version());
       ds.field("server", &self.server());
+      ds.field("space", &self.space());
       ds.finish()
   }
 }

@@ -112,9 +112,11 @@ async fn connection(stream: TcpStream, registry: &Registry) -> io::Result<u64> {
     let mut buf = Vec::new();
     let mut fbb = FlatBufferBuilder::new();
 
-    let version = handshake(&mut stream, &mut buf, &mut fbb).await?;
-    debug!(version, "handshake");
+    // Before the handshake, which tells the client the session's space.
     let session = Session::new(registry);
+    let space = &session.space().name;
+    let version = handshake(&mut stream, &mut buf, &mut fbb, space).await?;
+    debug!(version, "handshake");
     let mut requests = 0;
 
     while read_frame(&mut stream, &mut buf).await? {
@@ -158,11 +160,13 @@ async fn connection(stream: TcpStream, registry: &Registry) -> io::Result<u64> {
 /// version the connection uses. Fails, after telling the client why with a
 /// `Failed` reply when it can, if the client speaks another framing, opens with
 /// another request, or offers only versions too old. `buf` and `fbb` are the
-/// connection's, for the requests and replies after.
+/// connection's, for the requests and replies after; `space` is the one its
+/// session starts in.
 pub async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     buf: &mut Vec<u8>,
     fbb: &mut FlatBufferBuilder<'_>,
+    space: &str,
 ) -> io::Result<u16> {
     read_preamble(stream).await?;
     write_preamble(stream).await?;
@@ -176,7 +180,9 @@ pub async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
             (reply, Err(message))
         }
         Ok(hello) => match negotiate(hello.version()) {
-            Ok(version) => (encode_welcome(fbb, version, SERVER), Ok(version)),
+            Ok(version) => {
+                (encode_welcome(fbb, version, SERVER, space), Ok(version))
+            }
             Err(e) => {
                 let message = e.to_string();
                 let reply =
