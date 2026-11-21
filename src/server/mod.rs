@@ -55,6 +55,9 @@ pub fn run(args: Args) -> io::Result<()> {
     let default_level = if args.console { "warn" } else { "info" };
     logging::init(args.log_level.as_deref(), default_level, args.log_format)?;
     let registry = Arc::new(Registry::default());
+    // Opened now rather than by the first session, so the log says at
+    // startup which space sessions start in.
+    registry.open(session::DEFAULT_SPACE);
 
     if !args.console {
         // A thread per core, each running connections' tasks.
