@@ -89,6 +89,11 @@ pub struct Args {
     /// Write log lines to stdout as well as stderr.
     #[arg(long)]
     pub log_stdout: bool,
+
+    /// The longest request a client may send, in bytes, up to the default
+    /// of 16 MiB. A connection that announces a longer one is closed.
+    #[arg(long, value_name = "BYTES", default_value_t = MAX_FRAME, value_parser = parse_max_frame)]
+    pub max_frame: usize,
 }
 
 impl Args {
@@ -99,6 +104,7 @@ impl Args {
             idle_timeout: (self.idle_timeout > 0)
                 .then(|| Duration::from_secs(self.idle_timeout)),
             frame_deadline: Duration::from_secs(self.frame_deadline),
+            max_frame: self.max_frame,
         }
     }
 }
@@ -134,7 +140,7 @@ pub fn run(args: Args) -> io::Result<()> {
             tracing::info!(
                 addr = %listener.local_addr()?,
                 workers = runtime_workers(),
-                max_frame = MAX_FRAME,
+                max_frame = limits.max_frame,
                 max_connections = limits.max_connections,
                 idle_timeout = ?limits.idle_timeout,
                 frame_deadline = ?limits.frame_deadline,
@@ -148,6 +154,14 @@ pub fn run(args: Args) -> io::Result<()> {
         console::run_interactive(&session, args.console_history)
     } else {
         console::run(&session, io::stdin().lock(), io::stdout().lock())
+    }
+}
+
+/// Parses `--max-frame`: a length frames can't exceed anyway.
+fn parse_max_frame(arg: &str) -> Result<usize, String> {
+    match arg.parse::<usize>().map_err(|e| e.to_string())? {
+        max if max > MAX_FRAME => Err(format!("over {MAX_FRAME}")),
+        max => Ok(max),
     }
 }
 
