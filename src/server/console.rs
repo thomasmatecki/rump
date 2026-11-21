@@ -21,9 +21,10 @@ pub fn run(
 }
 
 /// Like [`run`], on the terminal through a line editor, against the
-/// caller's `session`. Ctrl-C, or Ctrl-D on an empty line, exits.
-pub fn run_interactive(session: &Session) -> io::Result<()> {
-    repl::run_interactive(&mut { session })
+/// caller's `session`. Ctrl-C, or Ctrl-D on an empty line, exits. Lines
+/// are kept in `~/.rump_history` only with `history`.
+pub fn run_interactive(session: &Session, history: bool) -> io::Result<()> {
+    repl::run_interactive(&mut { session }, history)
 }
 
 impl Shell for &Session<'_> {

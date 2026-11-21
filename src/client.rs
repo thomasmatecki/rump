@@ -49,7 +49,7 @@ pub fn run(args: Args) -> io::Result<()> {
     if !io::stdin().is_terminal() {
         return run_piped(&args.addr, io::stdin().lock(), io::stdout().lock());
     }
-    repl::run_interactive(&mut Client::connect(&args.addr)?)
+    repl::run_interactive(&mut Client::connect(&args.addr)?, true)
 }
 
 /// Like [`run`] on piped input: sends each command read from `input` to

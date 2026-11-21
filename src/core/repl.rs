@@ -2,8 +2,9 @@
 //! a [`Shell`] to run and print: the server's `--console` runs it against a
 //! session, the client sends it to a server.
 //!
-//! On a terminal, [`run_interactive`] gives line editing, history (saved to
-//! `~/.rump_history`), hints from history, keyword completion on Tab, and
+//! On a terminal, [`run_interactive`] gives line editing, history (kept
+//! in `~/.rump_history` if asked), hints from history, keyword completion
+//! on Tab, and
 //! continuation lines while a `{`, `(` or `'` is open. Piped input goes
 //! through [`run`], one command per line. Either way, blank lines and `#`
 //! comments are skipped, and a line that doesn't parse prints its error
@@ -61,8 +62,13 @@ pub fn run<W: Write>(
 }
 
 /// Like [`run`], on the terminal through a line editor, printing to
-/// stdout. Ctrl-C, or Ctrl-D on an empty line, exits.
-pub fn run_interactive(shell: &mut impl Shell) -> io::Result<()> {
+/// stdout. Ctrl-C, or Ctrl-D on an empty line, exits. Up-arrow recalls
+/// earlier lines; with `history`, also those of earlier runs, loaded from
+/// `~/.rump_history` and saved back on exit.
+pub fn run_interactive(
+    shell: &mut impl Shell,
+    history: bool,
+) -> io::Result<()> {
     let config = Config::builder()
         .auto_add_history(true)
         .history_ignore_space(true)
@@ -74,7 +80,7 @@ pub fn run_interactive(shell: &mut impl Shell) -> io::Result<()> {
         Editor::with_config(config).map_err(io::Error::other)?;
     editor.set_helper(Some(CommandHelper::default()));
 
-    let history = history_path();
+    let history = history.then(history_path).flatten();
     if let Some(path) = &history {
         // Missing on first run.
         let _ = editor.load_history(path);
