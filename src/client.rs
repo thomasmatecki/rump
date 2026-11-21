@@ -131,25 +131,58 @@ pub struct Connection<S = BufStream<TcpStream>> {
 }
 
 impl Connection {
-    /// Connects to `addr` and opens the connection.
+    /// Connects to `addr` and runs the handshake.
     pub async fn connect(addr: impl ToSocketAddrs) -> io::Result<Self> {
         let stream = TcpStream::connect(addr).await?;
         stream.set_nodelay(true)?;
-        Connection::open(BufStream::new(stream)).await
+        let mut connection = Connection::new(BufStream::new(stream));
+        connection.handshake().await?;
+        Ok(connection)
     }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
-    /// Opens a connection over `stream` with the handshake.
-    pub async fn open(mut stream: S) -> io::Result<Self> {
-        let mut buf = Vec::new();
-        let (version, space) = handshake(&mut stream, &mut buf).await?;
-        Ok(Connection {
+    /// A connection over `stream` that hasn't run the handshake: its
+    /// `version` and `space` are unset until [`handshake`](Self::handshake).
+    fn new(stream: S) -> Self {
+        Connection {
             stream,
-            buf,
-            version,
-            space,
-        })
+            buf: Vec::new(),
+            version: 0,
+            space: None,
+        }
+    }
+
+    /// Opens the connection on the client's side: sends the preamble and
+    /// `Hello`, offering [`PROTOCOL_VERSION`], and reads the server's
+    /// answers. Sets the protocol version the connection uses, and the
+    /// space its session starts in if the server says. Fails if the server
+    /// speaks another framing or refuses the version, with its message.
+    async fn handshake(&mut self) -> io::Result<()> {
+        let stream = &mut self.stream;
+        write_preamble(stream).await?;
+        read_preamble(stream).await?;
+        write_frame(stream, &encode_hello(PROTOCOL_VERSION, CLIENT)).await?;
+        if !read_frame(stream, &mut self.buf).await? {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let response = root_as_response(&self.buf).map_err(invalid)?;
+        if let Some(welcome) = response.reply_as_welcome() {
+            match welcome.version() {
+                v if v <= PROTOCOL_VERSION => {
+                    self.version = v;
+                    self.space = welcome.space().map(String::from);
+                    Ok(())
+                }
+                v => Err(invalid(format!(
+                    "server chose version {v}, above the {PROTOCOL_VERSION} offered"
+                ))),
+            }
+        } else if let Some(failed) = response.reply_as_failed() {
+            Err(invalid(failed.message()))
+        } else {
+            Err(invalid("server didn't answer Hello with Welcome"))
+        }
     }
 
     /// Sends `command` and returns the server's reply, read in place from
@@ -163,38 +196,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         root_as_response(&self.buf).map_err(invalid)
-    }
-}
-
-/// Opens a connection on the client's side: sends the preamble and
-/// `Hello`, offering [`PROTOCOL_VERSION`], and reads the server's answers.
-/// Returns the protocol version the connection uses, and the space its
-/// session starts in if the server says. Fails if the server speaks another
-/// framing or refuses the version, with its message.
-pub async fn handshake(
-    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    buf: &mut Vec<u8>,
-) -> io::Result<(u16, Option<String>)> {
-    write_preamble(stream).await?;
-    read_preamble(stream).await?;
-    write_frame(stream, &encode_hello(PROTOCOL_VERSION, CLIENT)).await?;
-    if !read_frame(stream, buf).await? {
-        return Err(io::ErrorKind::UnexpectedEof.into());
-    }
-    let response = root_as_response(buf).map_err(invalid)?;
-    if let Some(welcome) = response.reply_as_welcome() {
-        match welcome.version() {
-            v if v <= PROTOCOL_VERSION => {
-                Ok((v, welcome.space().map(String::from)))
-            }
-            v => Err(invalid(format!(
-                "server chose version {v}, above the {PROTOCOL_VERSION} offered"
-            ))),
-        }
-    } else if let Some(failed) = response.reply_as_failed() {
-        Err(invalid(failed.message()))
-    } else {
-        Err(invalid("server didn't answer Hello with Welcome"))
     }
 }
 
@@ -293,12 +294,14 @@ mod tests {
 
     #[tokio::test]
     async fn both_ends_agree_on_the_version() {
-        let (server, client) =
-            connect(async |c| handshake(c, &mut Vec::new()).await).await;
+        let (server, client) = connect(async |c| {
+            let mut connection = Connection::new(c);
+            connection.handshake().await.unwrap();
+            (connection.version, connection.space)
+        })
+        .await;
         assert_eq!(server.unwrap(), PROTOCOL_VERSION);
-        let (version, space) = client.unwrap();
-        assert_eq!(version, PROTOCOL_VERSION);
-        assert_eq!(space.as_deref(), Some("default"));
+        assert_eq!(client, (PROTOCOL_VERSION, Some("default".into())));
     }
 
     /// A server older than `Welcome.space` doesn't say its space; the
@@ -328,9 +331,10 @@ mod tests {
             wire::finish_response_buffer(&mut fbb, response);
             write_frame(&mut s, fbb.finished_data()).await.unwrap();
         };
-        let mut buf = Vec::new();
-        let (_, client) = tokio::join!(server, handshake(&mut c, &mut buf));
-        assert_eq!(client.unwrap(), (PROTOCOL_VERSION, None));
+        let mut client = Connection::new(&mut c);
+        let (_, handshake) = tokio::join!(server, client.handshake());
+        handshake.unwrap();
+        assert_eq!((client.version, client.space), (PROTOCOL_VERSION, None));
     }
 
     #[test]
