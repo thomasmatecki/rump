@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795304804675,
+  "lastUpdate": 1795305514638,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -4104,6 +4104,114 @@ window.BENCHMARK_DATA = {
             "value": 71.56,
             "unit": "% of baseline",
             "extra": "head 20.6 µs, baseline 28.8 µs, noise 6.5%, AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "70e1581fe9f35361b62a70cb8d97229cbeaf62b0",
+          "message": "[performance] Bound connection buffers by the bytes they hold (#71)\n\nA connection kept its read buffer and reply builder at the largest message\nit had handled, and read_frame allocated a frame's announced length before\nany of it arrived, so an idle connection could hold up to 16 MiB.\n\nread_frame now reserves at most 64 KiB up front and grows the buffer as\nbytes arrive (take(len).read_to_end), and takes the limit as an argument.\nAfter each reply the server shrinks a read buffer over 64 KiB and replaces\na builder whose reply was over it. The new --max-frame flag lowers the\nlimit on frames the server reads; it defaults to 16 MiB, and joins the\nserver's other Limits as `max_frame`.\n\nFixes #52\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-21T23:48:39Z",
+          "tree_id": "7b717a8c017a7513f5ea9aba13d543e1183329cb",
+          "url": "https://github.com/thomasmatecki/rump/commit/70e1581fe9f35361b62a70cb8d97229cbeaf62b0"
+        },
+        "date": 1795305514133,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 75.88,
+            "unit": "% of baseline",
+            "extra": "head 5,568.7 µs, baseline 7,338.9 µs, noise 15.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 61.34,
+            "unit": "% of baseline",
+            "extra": "head 4,110.9 µs, baseline 6,701.8 µs, noise 0.2%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 32.63,
+            "unit": "% of baseline",
+            "extra": "head 497.4 µs, baseline 1,524.5 µs, noise 0.6%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 28.41,
+            "unit": "% of baseline",
+            "extra": "head 4,214.6 µs, baseline 14,834.9 µs, noise 1.0%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 26.87,
+            "unit": "% of baseline",
+            "extra": "head 41,812.3 µs, baseline 155,635.4 µs, noise 1.9%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 84.96,
+            "unit": "% of baseline",
+            "extra": "head 9.6 µs, baseline 11.2 µs, noise 3.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 89.56,
+            "unit": "% of baseline",
+            "extra": "head 136.6 µs, baseline 152.6 µs, noise 0.6%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 92.06,
+            "unit": "% of baseline",
+            "extra": "head 1,447.6 µs, baseline 1,572.5 µs, noise 0.1%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 89.67,
+            "unit": "% of baseline",
+            "extra": "head 428.3 µs, baseline 477.6 µs, noise 4.7%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 88.08,
+            "unit": "% of baseline",
+            "extra": "head 3,442.1 µs, baseline 3,907.8 µs, noise 0.4%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 90.47,
+            "unit": "% of baseline",
+            "extra": "head 31,271.5 µs, baseline 34,567.5 µs, noise 0.2%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 76.86,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.7 µs, noise 1.2%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 68.93,
+            "unit": "% of baseline",
+            "extra": "head 2.9 µs, baseline 4.2 µs, noise 0.5%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 70.18,
+            "unit": "% of baseline",
+            "extra": "head 29.4 µs, baseline 42.0 µs, noise 0.7%, AMD EPYC 7763 64-Core Processor"
           }
         ]
       }
