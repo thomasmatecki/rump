@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795143910715,
+  "lastUpdate": 1795279120971,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -3348,6 +3348,114 @@ window.BENCHMARK_DATA = {
             "value": 82.86,
             "unit": "% of baseline",
             "extra": "head 19.5 µs, baseline 23.6 µs, noise 1.8%, AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8be6f23e334282979d00fbd131651dab2640652b",
+          "message": "tracing (#63)\n\n* tracing\n\n* [ergonomics] Spell command keywords from the lexer's table\n\nCommand::keyword and Tab completion each kept their own list of keywords,\nand completion's had drifted: it lacked DESCRIBE. Both now read\nlexer::COMMAND_KEYWORDS, the table the parser lexes with, and a test checks\nthat each command's text starts with its keyword and that each keyword\nlexes and prints as itself.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Bump wiki: ADDING-A-COMMAND\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Log the space sessions start in when the server starts\n\nThe registry logs a space's first open, and the server opens the default\nspace at startup rather than at the first connection, so the log says\nwhich space is in use before any client connects.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [ergonomics] Add --log-stdout to copy log lines to stdout\n\nFor tools that only show stdout. Logs still go to stderr; colors only\nwhen both are terminals.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [ergonomics] Log the build, settings and log filter at startup\n\nThe server logs `starting` with its version, debug or release build and\nthe protocol versions it accepts; `listening` adds the worker thread\ncount and the largest message accepted; `space opened` names the engine\n(a new `Engine::NAME`). Logging setup logs the filter in force and where\nit came from: --log-level, RUST_LOG or the default.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [ergonomics] Drop the client's logging flags; list levels in --log-level\n\nThe client logs nothing of its own, only core::repl's warning that\nhistory wasn't saved, so --log-level, --log-format and --log-stdout did\nnothing useful there. It logs warnings, and RUST_LOG still applies. The\nserver's --log-level help now lists the levels it takes.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* more logging",
+          "timestamp": "2026-11-21T11:29:42-05:00",
+          "tree_id": "12769290f782f138a5bf542db4200447b71886f8",
+          "url": "https://github.com/thomasmatecki/rump/commit/8be6f23e334282979d00fbd131651dab2640652b"
+        },
+        "date": 1795279120361,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 75.95,
+            "unit": "% of baseline",
+            "extra": "head 4,211.6 µs, baseline 5,545.6 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 63.74,
+            "unit": "% of baseline",
+            "extra": "head 3,515.8 µs, baseline 5,515.5 µs, noise 0.4%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 33.37,
+            "unit": "% of baseline",
+            "extra": "head 410.7 µs, baseline 1,230.8 µs, noise 1.4%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 29.48,
+            "unit": "% of baseline",
+            "extra": "head 3,504.3 µs, baseline 11,887.0 µs, noise 1.2%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 29.23,
+            "unit": "% of baseline",
+            "extra": "head 36,074.2 µs, baseline 123,405.0 µs, noise 0.4%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 87.1,
+            "unit": "% of baseline",
+            "extra": "head 8.0 µs, baseline 9.2 µs, noise 0.7%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 97.34,
+            "unit": "% of baseline",
+            "extra": "head 82.9 µs, baseline 85.1 µs, noise 5.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 98.58,
+            "unit": "% of baseline",
+            "extra": "head 1,300.3 µs, baseline 1,319.0 µs, noise 0.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 80.09,
+            "unit": "% of baseline",
+            "extra": "head 274.7 µs, baseline 343.0 µs, noise 3.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 89.75,
+            "unit": "% of baseline",
+            "extra": "head 3,001.0 µs, baseline 3,343.6 µs, noise 0.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 88.34,
+            "unit": "% of baseline",
+            "extra": "head 26,019.2 µs, baseline 29,453.4 µs, noise 0.6%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 83.79,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.5 µs, noise 0.5%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 76.61,
+            "unit": "% of baseline",
+            "extra": "head 2.5 µs, baseline 3.3 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 79.25,
+            "unit": "% of baseline",
+            "extra": "head 26.3 µs, baseline 33.2 µs, noise 0.7%, AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
