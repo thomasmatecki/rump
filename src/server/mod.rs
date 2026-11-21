@@ -46,6 +46,10 @@ pub struct Args {
     /// How log lines look. Logs always go to stderr.
     #[arg(long, value_enum, default_value_t)]
     pub log_format: LogFormat,
+
+    /// Write log lines to stdout as well as stderr.
+    #[arg(long)]
+    pub log_stdout: bool,
 }
 
 /// One [`Registry`] of spaces for the life of the process, whichever mode
@@ -53,7 +57,12 @@ pub struct Args {
 /// [`DEFAULT_SPACE`](session::DEFAULT_SPACE).
 pub fn run(args: Args) -> io::Result<()> {
     let default_level = if args.console { "warn" } else { "info" };
-    logging::init(args.log_level.as_deref(), default_level, args.log_format)?;
+    logging::init(
+        args.log_level.as_deref(),
+        default_level,
+        args.log_format,
+        args.log_stdout,
+    )?;
     let registry = Arc::new(Registry::default());
     // Opened now rather than by the first session, so the log says at
     // startup which space sessions start in.

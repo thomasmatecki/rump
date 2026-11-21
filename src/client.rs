@@ -44,6 +44,10 @@ pub struct Args {
     /// How log lines look. Logs always go to stderr.
     #[arg(long, value_enum, default_value_t)]
     pub log_format: LogFormat,
+
+    /// Write log lines to stdout as well as stderr.
+    #[arg(long)]
+    pub log_stdout: bool,
 }
 
 /// Connects to the server at `args.addr` and sends it each command read
@@ -52,7 +56,12 @@ pub struct Args {
 /// doesn't parse prints its error and isn't sent. The prompt names the
 /// server.
 pub fn run(args: Args) -> io::Result<()> {
-    logging::init(args.log_level.as_deref(), "warn", args.log_format)?;
+    logging::init(
+        args.log_level.as_deref(),
+        "warn",
+        args.log_format,
+        args.log_stdout,
+    )?;
     // One thread: the prompt waits on the user, then on one reply at a time.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
