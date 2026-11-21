@@ -9,7 +9,7 @@ use rump::client::{Connection, Printed};
 use rump::core::commands::grammar::CommandParser;
 use rump::core::wire::Reason;
 use rump::core::wire::frame::{
-    read_frame, read_preamble, write_frame, write_preamble,
+    MAX_FRAME, read_frame, read_preamble, write_frame, write_preamble,
 };
 use rump::core::wire::handshake::{PROTOCOL_VERSION, encode_hello};
 use rump::server::network::{self, Limits};
@@ -183,16 +183,34 @@ async fn a_stalled_frame_is_closed_after_the_deadline() {
     write_frame(&mut stream, &encode_hello(PROTOCOL_VERSION, "test"))
         .await
         .unwrap();
-    assert!(read_frame(&mut stream, &mut buf).await.unwrap());
+    assert!(read_frame(&mut stream, &mut buf, MAX_FRAME).await.unwrap());
 
     // A length prefix, and none of the 100 bytes it announces.
     stream.write_all(&100u32.to_le_bytes()).await.unwrap();
     stream.flush().await.unwrap();
     let started = Instant::now();
-    let closed =
-        timeout(Duration::from_secs(10), read_frame(&mut stream, &mut buf))
-            .await
-            .expect("the server closes the connection");
+    let closed = timeout(
+        Duration::from_secs(10),
+        read_frame(&mut stream, &mut buf, MAX_FRAME),
+    )
+    .await
+    .expect("the server closes the connection");
     assert!(!closed.unwrap_or(false), "the server replied");
     assert!(started.elapsed() >= frame_deadline);
+}
+
+/// A request over the server's `--max-frame` closes the connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_over_max_frame_is_refused() {
+    let addr = server_with(Limits {
+        max_frame: 256,
+        ..Limits::default()
+    })
+    .await;
+    let mut c = Connection::connect(addr).await.unwrap();
+    assert_eq!(send(&mut c, "MATCH {n=1}").await, "<<[\n]");
+
+    let long = format!("MATCH {{s='{}'}}", "x".repeat(256));
+    let command = CommandParser::new().parse_str(&long).unwrap();
+    assert!(c.request(&command).await.is_err());
 }

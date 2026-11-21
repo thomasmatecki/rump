@@ -36,7 +36,7 @@ use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
 
 use crate::core::wire::frame::{
-    read_frame, read_preamble, write_frame, write_preamble,
+    MAX_FRAME, read_frame, read_preamble, write_frame, write_preamble,
 };
 use crate::core::wire::handshake::{decode_hello, negotiate};
 use crate::core::wire::{Reason, decode};
@@ -52,6 +52,10 @@ pub const SERVER: &str = concat!("rump ", env!("CARGO_PKG_VERSION"));
 /// process is out of file descriptors, so the server doesn't spin while
 /// open connections close.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+
+/// The most memory a connection's buffers keep between requests. A larger
+/// message grows them while it's handled, then they're shrunk back.
+const KEEP_BUFFERS: usize = 64 << 10;
 
 /// The default for [`Limits::max_connections`].
 pub const MAX_CONNECTIONS: usize = 10_000;
@@ -75,6 +79,9 @@ pub struct Limits {
     /// How long a message may take to arrive, once its first byte has, or to
     /// be sent, before the connection is closed. The handshake counts as one.
     pub frame_deadline: Duration,
+    /// The longest message a client may send, in bytes, at most
+    /// [`MAX_FRAME`]. A connection that announces a longer one is closed.
+    pub max_frame: usize,
 }
 
 impl Default for Limits {
@@ -83,6 +90,7 @@ impl Default for Limits {
             max_connections: MAX_CONNECTIONS,
             idle_timeout: Some(IDLE_TIMEOUT),
             frame_deadline: FRAME_DEADLINE,
+            max_frame: MAX_FRAME,
         }
     }
 }
@@ -198,7 +206,8 @@ async fn serve_connection(
 
 /// Runs one client's connection until it closes it, and returns how many
 /// requests it made after the handshake. Fails with a [`Timeout`] if the
-/// client idles or stalls past `limits`.
+/// client idles or stalls past `limits`, and closes it if it sends a frame
+/// over `limits.max_frame`.
 async fn connection(
     stream: TcpStream,
     registry: &Registry,
@@ -209,26 +218,29 @@ async fn connection(
     stream.set_nodelay(true)?;
     let mut stream = BufStream::new(stream);
 
-    // Reused for every request and reply on the connection.
-    // TODO(#52): shrink them after a large message.
+    // Reused for every request and reply on the connection, and shrunk after
+    // a large one.
     let mut buf = Vec::new();
     let mut fbb = FlatBufferBuilder::new();
 
     let deadline = limits.frame_deadline;
+    let max_frame = limits.max_frame;
 
     // Before the handshake, which tells the client the session's space.
     let session = Session::new(registry);
     let space = &session.space().name;
     idle(&mut stream, limits.idle_timeout).await?;
-    let version =
-        within(deadline, handshake(&mut stream, &mut buf, &mut fbb, space))
-            .await?;
+    let handshake =
+        handshake(&mut stream, &mut buf, &mut fbb, space, max_frame);
+    let version = within(deadline, handshake).await?;
     debug!(version, "handshake");
     let mut requests = 0;
 
     loop {
         idle(&mut stream, limits.idle_timeout).await?;
-        if !within(deadline, read_frame(&mut stream, &mut buf)).await? {
+        if !within(deadline, read_frame(&mut stream, &mut buf, max_frame))
+            .await?
+        {
             break;
         }
         requests += 1;
@@ -262,6 +274,7 @@ async fn connection(
         );
 
         within(deadline, write_frame(&mut stream, reply)).await?;
+        shrink(&mut buf, &mut fbb, KEEP_BUFFERS);
     }
     Ok(requests)
 }
@@ -297,16 +310,17 @@ async fn within<T>(
 /// `Failed` reply when it can, if the client speaks another framing, opens with
 /// another request, or offers only versions too old. `buf` and `fbb` are the
 /// connection's, for the requests and replies after; `space` is the one its
-/// session starts in.
+/// session starts in, and `max_frame` the connection's limit on frames.
 pub async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     buf: &mut Vec<u8>,
     fbb: &mut FlatBufferBuilder<'_>,
     space: &str,
+    max_frame: usize,
 ) -> io::Result<u16> {
     read_preamble(stream).await?;
     write_preamble(stream).await?;
-    if !read_frame(stream, buf).await? {
+    if !read_frame(stream, buf, max_frame).await? {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
     let (reply, outcome) = match decode_hello(buf) {
@@ -330,4 +344,58 @@ pub async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
     write_frame(stream, reply).await?;
     outcome
         .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))
+}
+
+/// Frees a connection's buffers, once a request is answered, if its request
+/// or reply grew them past `keep` bytes. Small ones are left to reuse.
+///
+/// A builder's buffer can't be shrunk, or its size read, so one is replaced
+/// if its reply was over `keep`. It doubles as it grows, from one byte, so
+/// one whose replies stayed under a power of two `keep` holds at most `keep`.
+fn shrink(buf: &mut Vec<u8>, fbb: &mut FlatBufferBuilder<'_>, keep: usize) {
+    if buf.capacity() > keep {
+        buf.clear();
+        buf.shrink_to(keep);
+    }
+    if fbb.unfinished_data().len() > keep {
+        *fbb = FlatBufferBuilder::new();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reply of `len` bytes or more.
+    fn reply(fbb: &mut FlatBufferBuilder<'_>, len: usize) {
+        encode_failure(fbb, Reason::BadRequest, &"x".repeat(len));
+    }
+
+    #[test]
+    fn shrink_frees_buffers_a_large_message_grew() {
+        let mut buf = vec![0; 1 << 20];
+        let mut fbb = FlatBufferBuilder::new();
+        reply(&mut fbb, 1 << 20);
+
+        shrink(&mut buf, &mut fbb, KEEP_BUFFERS);
+        assert!(buf.capacity() <= KEEP_BUFFERS, "{}", buf.capacity());
+        let (builder, _) = fbb.collapse();
+        assert!(builder.len() <= KEEP_BUFFERS, "{}", builder.len());
+    }
+
+    #[test]
+    fn shrink_keeps_small_buffers() {
+        let mut buf = Vec::with_capacity(1024);
+        buf.extend_from_slice(b"request");
+        let mut fbb = FlatBufferBuilder::new();
+        reply(&mut fbb, KEEP_BUFFERS / 2);
+        let before = fbb.finished_data().as_ptr();
+
+        shrink(&mut buf, &mut fbb, KEEP_BUFFERS);
+        assert_eq!(buf.capacity(), 1024);
+        // Still the same builder, holding its reply.
+        assert_eq!(fbb.finished_data().as_ptr(), before);
+        let (builder, _) = fbb.collapse();
+        assert!(builder.len() <= KEEP_BUFFERS, "{}", builder.len());
+    }
 }

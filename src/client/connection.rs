@@ -8,7 +8,7 @@ use tokio::net::{TcpStream, ToSocketAddrs};
 use super::{CLIENT, invalid};
 use crate::core::commands::Command;
 use crate::core::wire::frame::{
-    read_frame, read_preamble, write_frame, write_preamble,
+    MAX_FRAME, read_frame, read_preamble, write_frame, write_preamble,
 };
 use crate::core::wire::handshake::{PROTOCOL_VERSION, encode_hello};
 use crate::core::wire::{self, root_as_response};
@@ -60,7 +60,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         write_preamble(stream).await?;
         read_preamble(stream).await?;
         write_frame(stream, &encode_hello(PROTOCOL_VERSION, CLIENT)).await?;
-        if !read_frame(stream, &mut self.buf).await? {
+        if !read_frame(stream, &mut self.buf, MAX_FRAME).await? {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         let response = root_as_response(&self.buf).map_err(invalid)?;
@@ -89,7 +89,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         command: &Command<'_>,
     ) -> io::Result<wire::Response<'_>> {
         write_frame(&mut self.stream, &wire::encode(command)).await?;
-        if !read_frame(&mut self.stream, &mut self.buf).await? {
+        if !read_frame(&mut self.stream, &mut self.buf, MAX_FRAME).await? {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         root_as_response(&self.buf).map_err(invalid)
@@ -114,7 +114,9 @@ mod tests {
         let mut buf = Vec::new();
         let mut fbb = FlatBufferBuilder::new();
         tokio::join!(
-            network::handshake(&mut s, &mut buf, &mut fbb, "default"),
+            network::handshake(
+                &mut s, &mut buf, &mut fbb, "default", MAX_FRAME
+            ),
             client(&mut c)
         )
     }
@@ -125,7 +127,7 @@ mod tests {
         read_preamble(c).await.unwrap();
         write_frame(c, hello).await.unwrap();
         let mut buf = Vec::new();
-        read_frame(c, &mut buf).await.unwrap();
+        read_frame(c, &mut buf, MAX_FRAME).await.unwrap();
         let response = root_as_response(&buf).unwrap();
         response.reply_as_failed().unwrap().reason()
     }
@@ -150,7 +152,9 @@ mod tests {
         let server = async {
             read_preamble(&mut s).await.unwrap();
             write_preamble(&mut s).await.unwrap();
-            read_frame(&mut s, &mut Vec::new()).await.unwrap();
+            read_frame(&mut s, &mut Vec::new(), MAX_FRAME)
+                .await
+                .unwrap();
             let mut fbb = FlatBufferBuilder::new();
             let welcome = wire::Welcome::create(
                 &mut fbb,
