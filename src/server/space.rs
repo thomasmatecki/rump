@@ -3,6 +3,8 @@
 
 use std::sync::RwLock;
 
+use tracing::debug;
+
 use crate::core::assignment::KeyValue;
 use crate::core::commands::Command;
 use crate::core::expr::ast::BooleanExpr;
@@ -13,23 +15,22 @@ use super::{read, write};
 
 /// A named space: its schema, and the engine `E` indexing its expressions.
 ///
-/// Each has its own read-write lock, and a command never holds two at once.
-/// `MATCH`es share the engine's read lock. An `INSERT` checks its
-/// expression against the schema, has the engine
-/// [`prepare`](Engine::prepare) it under the read lock, alongside
-/// `MATCH`es, and takes the write lock only to [`insert`](Engine::insert)
-/// it.
+/// The schema has a read-write lock; the engine does its own locking (see
+/// [`Engine`]). A command never holds the schema's lock while it calls the
+/// engine. An `INSERT` checks its expression against the schema and maps
+/// its names to ids, then hands it to the engine's
+/// [`insert`](Engine::insert); a `MATCH` maps its names, then calls
+/// [`match_`](Engine::match_).
 ///
 /// The schema gives each attribute one type. It starts empty and grows with
 /// each `INSERT` whose expression names new attributes, which it may not
 /// compare with values of two types, or of a type other than the schema's.
 /// An attribute stays in the schema even if the engine then rejects the
 /// expression that added it.
-// TODO(#59): snapshot reads, so a `MATCH` never waits for an `INSERT`.
 pub struct Space<E: Engine = DnfEngine> {
     pub name: String,
     schema: RwLock<Schema>,
-    engine: RwLock<E>,
+    engine: E,
 }
 
 /// Why a command didn't run.
@@ -55,13 +56,19 @@ impl<E: Engine> Space<E> {
         Space {
             name: name.into(),
             schema: RwLock::default(),
-            engine: RwLock::new(engine),
+            engine,
         }
     }
 
     /// Runs `command` and passes the result to `f`. The response borrows the
-    /// engine, so `f` runs while the engine is still locked. A panic while
-    /// another session held a lock doesn't poison it for the rest.
+    /// engine or the schema, so `f` runs while they're still locked. A panic
+    /// while another session held a lock doesn't poison it for the rest.
+    #[tracing::instrument(
+        name = "space",
+        level = "debug",
+        skip_all,
+        fields(space = %self.name)
+    )]
     pub fn execute<R>(
         &self,
         command: Command,
@@ -69,25 +76,23 @@ impl<E: Engine> Space<E> {
     ) -> R {
         match command {
             Command::Insert { expr, document } => {
-                let prepared = match self.prepare(expr) {
-                    Ok(prepared) => prepared,
+                let expr = match self.to_ids(expr) {
+                    Ok(expr) => expr,
                     Err(e) => return f(Err(e)),
                 };
-
-                let mut engine = write(&self.engine);
-                engine.insert(prepared, document);
-                f(Ok(Response::Inserted))
+                match self.engine.insert(expr, document) {
+                    Ok(()) => f(Ok(Response::Inserted)),
+                    Err(e) => f(Err(e.into())),
+                }
             }
             Command::Match { assignment } => {
                 let assignment = match self.resolve(&assignment) {
                     Ok(assignment) => assignment,
                     Err(e) => return f(Err(e)),
                 };
-                let engine = read(&self.engine);
-                // TODO(#57): release the lock before `f` encodes the reply.
-                let match_ = engine.match_(&assignment);
-                let response = Response::Documents(match_);
-                f(Ok(response))
+                self.engine.match_(&assignment, |documents| {
+                    f(Ok(Response::Documents(documents)))
+                })
             }
             // A session sends `DESCRIBE <name>` to the space it names.
             Command::Describe { .. } => {
@@ -97,29 +102,32 @@ impl<E: Engine> Space<E> {
         }
     }
 
-    /// Checks `expr` against the schema, adding the attributes it names that
-    /// the schema doesn't have yet, replaces their names with ids, then has the
-    /// engine prepare it. Takes the schema's write lock only if there are new
-    /// attributes, and only the engine's read lock.
-    fn prepare(&self, expr: BooleanExpr) -> Result<E::Prepared, ExecuteError> {
+    /// `expr` with each attribute name replaced by its id, after checking
+    /// it against the schema and adding the attributes the schema doesn't
+    /// have yet. Takes the schema's write lock only if there are new
+    /// attributes. The `INSERT` counterpart of [`resolve`](Self::resolve).
+    #[tracing::instrument(level = "debug", skip_all)]
+    fn to_ids(
+        &self,
+        expr: BooleanExpr,
+    ) -> Result<BooleanExpr<FieldId>, ExecuteError> {
         let attributes = expr.attributes()?;
-        let schema = read(&self.schema);
-        let new = schema.additions(&attributes)?;
-        let expr = if new.is_empty() {
-            expr.to_ids(&schema)
-        } else {
-            drop(schema);
-            let mut schema = write(&self.schema);
-            schema.add(&new)?;
-            expr.to_ids(&schema)
-        };
-        let engine = read(&self.engine);
-        Ok(engine.prepare(expr)?)
+        let read_schema = read(&self.schema);
+        let new = read_schema.additions(&attributes)?;
+        if new.is_empty() {
+            return Ok(expr.to_ids(&read_schema));
+        }
+        debug!(attributes = ?new, "adding new attributes");
+        drop(read_schema);
+        let mut write_schema = write(&self.schema);
+        write_schema.add(&new)?;
+        Ok(expr.to_ids(&write_schema))
     }
 
     /// `assignment` with each field name replaced by its id, leaving out
     /// the names the schema doesn't have: no stored expression tests them.
     /// Fails on the first value of a type other than its field's.
+    #[tracing::instrument(level = "debug", skip_all)]
     fn resolve<'a>(
         &self,
         assignment: &[KeyValue<'a, &str>],
@@ -138,6 +146,12 @@ impl<E: Engine> Space<E> {
                 let expected = *field.ty();
                 let actual = kv.value.ty();
                 if expected != actual {
+                    debug!(
+                        attribute = %kv.key,
+                        expected = ?expected,
+                        actual = ?actual,
+                        "type mismatch"
+                    );
                     return Some(Err(TypeMismatch {
                         attribute: kv.key.to_string(),
                         expected,

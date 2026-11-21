@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use super::engine::DnfEngine;
+use super::engine::{DnfEngine, Engine};
 use super::lock;
 use super::space::Space;
 
@@ -19,12 +19,17 @@ impl Registry {
     /// first open loads its schema and indices into memory, where they stay
     /// for every session, not just this one. Spaces aren't stored anywhere
     /// yet, so a space that isn't open starts empty, indexed by a
-    /// [`DnfEngine`].
+    /// [`DnfEngine`]. Logs the first open.
     pub fn open(&self, name: &str) -> Arc<Space> {
         let mut spaces = lock(&self.spaces);
-        let space = spaces
-            .entry(name.to_string())
-            .or_insert_with(|| Arc::new(Space::new(name, DnfEngine::new())));
+        let space = spaces.entry(name.to_string()).or_insert_with(|| {
+            tracing::info!(
+                space = name,
+                engine = DnfEngine::NAME,
+                "space opened"
+            );
+            Arc::new(Space::new(name, DnfEngine::new()))
+        });
         Arc::clone(space)
     }
 

@@ -7,7 +7,7 @@
   ╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝╚═╝
 */
 
-//! A boolean expression database. [`core`] is shared by the [`server`],
+//! A boolean expression index. [`core`] is shared by the [`server`],
 //! which owns the index, and the [`client`], which sends it commands.
 
 pub mod client;

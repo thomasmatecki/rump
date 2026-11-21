@@ -15,6 +15,7 @@ use tokio::runtime::Runtime;
 
 use crate::core::commands::Command;
 use crate::core::document::write_documents;
+use crate::core::logging::{self, LogFormat};
 use crate::core::repl;
 use crate::core::value::ValueRef;
 use crate::core::wire::frame::{
@@ -41,6 +42,10 @@ pub struct Args {
 /// doesn't parse prints its error and isn't sent. The prompt names the
 /// server.
 pub fn run(args: Args) -> io::Result<()> {
+    // Warnings only, e.g. that history wasn't saved: the client has no
+    // events of its own yet, so it takes no logging flags. `RUST_LOG`
+    // still applies.
+    logging::init(None, "warn", LogFormat::Text, false)?;
     // One thread: the prompt waits on the user, then on one reply at a time.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

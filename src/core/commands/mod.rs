@@ -44,6 +44,22 @@ pub enum Command<'a> {
 /// A command parse error, quoting the offending token from the input.
 pub type Error<'i> = ParseError<usize, Tok<'i>, CommandError>;
 
+impl Command<'_> {
+    /// The command's keyword, e.g. for logs: `INSERT`, `MATCH` or
+    /// `DESCRIBE`, spelled as the lexer's [`COMMAND_KEYWORDS`] spells it.
+    pub fn keyword(&self) -> &'static str {
+        let tok = match self {
+            Command::Insert { .. } => Tok::Insert,
+            Command::Match { .. } => Tok::Match,
+            Command::Describe { .. } => Tok::Describe,
+        };
+        COMMAND_KEYWORDS
+            .iter()
+            .find_map(|&(word, t)| (t == tok).then_some(word))
+            .expect("every command starts with a keyword")
+    }
+}
+
 impl grammar::CommandParser {
     /// Lexes `input` with the command keywords and parses it.
     pub fn parse_str<'i>(

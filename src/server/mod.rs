@@ -17,12 +17,15 @@ use std::sync::{
 
 use clap::Parser;
 
+use crate::core::logging::{self, LogFormat};
 use crate::core::wire::DEFAULT_ADDR;
+use crate::core::wire::frame::MAX_FRAME;
+use crate::core::wire::handshake::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
 
 use crate::server::registry::Registry;
 use crate::server::session::Session;
 
-/// RUMP is a boolean expression database: a queryable map from boolean
+/// RUMP is a boolean expression index: a queryable map from boolean
 /// expressions to documents.
 #[derive(Debug, Parser)]
 #[command(name = "rump-server", version)]
@@ -34,20 +37,56 @@ pub struct Args {
     /// The address to listen on.
     #[arg(long, default_value = DEFAULT_ADDR)]
     pub addr: String,
+
+    /// What to log: `off`, `error`, `warn`, `info`, `debug` or `trace`, or
+    /// a level per module (`rump=debug,tokio=warn`). Defaults to `info`, or
+    /// `warn` with `--console`, so log lines don't interleave with the
+    /// prompt.
+    #[arg(long, value_name = "LEVEL")]
+    pub log_level: Option<String>,
+
+    /// How log lines look. Logs always go to stderr.
+    #[arg(long, value_enum, default_value_t)]
+    pub log_format: LogFormat,
+
+    /// Write log lines to stdout as well as stderr.
+    #[arg(long)]
+    pub log_stdout: bool,
 }
 
 /// One [`Registry`] of spaces for the life of the process, whichever mode
 /// serves it. The console is one session, on
 /// [`DEFAULT_SPACE`](session::DEFAULT_SPACE).
 pub fn run(args: Args) -> io::Result<()> {
+    let default_level = if args.console { "warn" } else { "info" };
+    logging::init(
+        args.log_level.as_deref(),
+        default_level,
+        args.log_format,
+        args.log_stdout,
+    )?;
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        build = if cfg!(debug_assertions) { "debug" } else { "release" },
+        protocol = %format_args!("{MIN_PROTOCOL_VERSION}-{PROTOCOL_VERSION}"),
+        "starting"
+    );
     let registry = Arc::new(Registry::default());
+    // Opened now rather than by the first session, so the log says at
+    // startup which space sessions start in.
+    registry.open(session::DEFAULT_SPACE);
 
     if !args.console {
         // A thread per core, each running connections' tasks.
         let runtime = tokio::runtime::Runtime::new()?;
         return runtime.block_on(async {
             let listener = tokio::net::TcpListener::bind(&args.addr).await?;
-            eprintln!("rump-server: listening on {}", listener.local_addr()?);
+            tracing::info!(
+                addr = %listener.local_addr()?,
+                workers = runtime_workers(),
+                max_frame = MAX_FRAME,
+                "listening"
+            );
             network::serve(listener, registry).await
         });
     }
@@ -57,6 +96,11 @@ pub fn run(args: Args) -> io::Result<()> {
     } else {
         console::run(&session, io::stdin().lock(), io::stdout().lock())
     }
+}
+
+/// How many worker threads the current tokio runtime runs tasks on.
+fn runtime_workers() -> usize {
+    tokio::runtime::Handle::current().metrics().num_workers()
 }
 
 // The server's locks ignore poisoning: a command that panics leaves what it

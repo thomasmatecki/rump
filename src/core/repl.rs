@@ -22,13 +22,9 @@ use rustyline::{Config, Context, Editor, Helper, Hinter};
 
 use crate::core::commands::Command;
 use crate::core::commands::grammar::CommandParser;
+use crate::core::lexer::COMMAND_KEYWORDS;
 
 const HISTORY_FILE: &str = ".rump_history";
-
-/// Offered on Tab, matched case-insensitively against the word before the
-/// cursor.
-const KEYWORDS: [&str; 7] =
-    ["INSERT", "MATCHING", "MATCH", "AND", "OR", "NOT", "IN"];
 
 /// Reads commands from `input` until it ends, writing `prompt()` before
 /// each, and has `execute` run each one and print its result to `output`.
@@ -90,7 +86,7 @@ pub fn run_interactive(
     if let Some(path) = &history
         && let Err(e) = editor.save_history(path)
     {
-        eprintln!("could not save history to {}: {e}", path.display());
+        tracing::warn!(path = %path.display(), error = %e, "history save failed");
     }
     Ok(())
 }
@@ -109,6 +105,7 @@ fn parse_and<W: Write>(
     }
     match parser.parse_str(line) {
         Ok(command) => execute(command, output),
+        // TODO(#62): `syntax error[code]:` with a caret under the spot.
         Err(error) => writeln!(output, "error: invalid command: {error}"),
     }
 }
@@ -140,8 +137,11 @@ impl Completer for CommandHelper {
         if word.is_empty() {
             return Ok((pos, Vec::new()));
         }
-        let candidates = KEYWORDS
+        // The parser's keywords, matched case-insensitively against the word
+        // before the cursor.
+        let candidates = COMMAND_KEYWORDS
             .iter()
+            .map(|(k, _)| k)
             .filter(|k| {
                 k.len() >= word.len()
                     && k[..word.len()].eq_ignore_ascii_case(word)
@@ -221,6 +221,7 @@ mod tests {
     #[test_case("INSERT a=1 a", &["AND"] ; "lowercase")]
     #[test_case("MATCH {city", &[] ; "field name")]
     #[test_case("MATCH ", &[] ; "empty word")]
+    #[test_case("des", &["DESCRIBE"] ; "describe")]
     fn completes_keywords(line: &str, expected: &[&str]) {
         let history = rustyline::history::DefaultHistory::new();
         let ctx = Context::new(&history);
