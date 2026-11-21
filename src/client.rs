@@ -6,7 +6,7 @@
 //! lines.
 
 use std::fmt;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 
 use clap::Parser;
 use tokio::io::{AsyncRead, AsyncWrite, BufStream};
@@ -46,22 +46,46 @@ pub fn run(args: Args) -> io::Result<()> {
     // events of its own yet, so it takes no logging flags. `RUST_LOG`
     // still applies.
     logging::init(None, "warn", LogFormat::Text, false)?;
-    // One thread: the prompt waits on the user, then on one reply at a time.
+    if !io::stdin().is_terminal() {
+        return run_piped(&args.addr, io::stdin().lock(), io::stdout().lock());
+    }
+    let (runtime, mut connection) = connect(&args.addr)?;
+    repl::run_interactive(
+        || prompt(&args.addr),
+        |command, output| send(&runtime, &mut connection, &command, output),
+    )
+}
+
+/// Like [`run`] on piped input: sends each command read from `input` to
+/// the server at `addr`, printing each reply to `output`, as `rump-client`
+/// does with stdin and stdout.
+pub fn run_piped(
+    addr: &str,
+    input: impl BufRead,
+    output: impl Write,
+) -> io::Result<()> {
+    let (runtime, mut connection) = connect(addr)?;
+    repl::run(
+        input,
+        output,
+        || prompt(addr),
+        |command, output| send(&runtime, &mut connection, &command, output),
+    )
+}
+
+/// Connects to `addr` on a runtime of one thread: the prompt waits on the
+/// user, then on one reply at a time.
+fn connect(addr: &str) -> io::Result<(Runtime, Connection)> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let mut connection = runtime.block_on(Connection::connect(&args.addr))?;
-    let prompt = || format!("{}> ", args.addr);
-    let mut execute = |command: Command<'_>, output: &mut dyn Write| {
-        send(&runtime, &mut connection, &command, output)
-    };
-    if io::stdin().is_terminal() {
-        repl::run_interactive(prompt, |c, out| execute(c, out))
-    } else {
-        repl::run(io::stdin().lock(), io::stdout().lock(), prompt, |c, out| {
-            execute(c, out)
-        })
-    }
+    let connection = runtime.block_on(Connection::connect(addr))?;
+    Ok((runtime, connection))
+}
+
+/// `<addr>> `, so the user can see which server their commands go to.
+fn prompt(addr: &str) -> String {
+    format!("{addr}> ")
 }
 
 /// Sends `command` and prints the reply.
