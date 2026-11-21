@@ -1,0 +1,62 @@
+//! Replies printed as the server's console prints them.
+
+use std::fmt;
+
+use crate::core::document::write_documents;
+use crate::core::value::ValueRef;
+use crate::core::wire;
+
+/// A reply as the server's console prints it: `<<inserted`, the documents,
+/// the schema, or `error: …`.
+pub struct Printed<'a>(pub wire::Response<'a>);
+
+impl fmt::Display for Printed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let response = self.0;
+        if response.reply_as_inserted().is_some() {
+            f.write_str("<<inserted")
+        } else if let Some(documents) = response.reply_as_documents() {
+            write_documents(
+                f,
+                documents.documents().iter().map(PrintedDocument),
+            )
+        } else if let Some(described) = response.reply_as_described() {
+            writeln!(f, "<<{{")?;
+            writeln!(f, "    fields={{")?;
+            for a in described.attributes() {
+                let ty = match a.kind() {
+                    wire::AttributeType::Integer => "integer",
+                    _ => "string",
+                };
+                writeln!(f, "        {}=({ty})", a.name())?;
+            }
+            writeln!(f, "    }}")?;
+            write!(f, "}}")
+        } else if let Some(failed) = response.reply_as_failed() {
+            write!(f, "error: {}", failed.message())
+        } else {
+            write!(f, "error: unexpected reply {:?}", response.reply_type())
+        }
+    }
+}
+
+/// `{k=v, …}`, as a stored document prints.
+struct PrintedDocument<'a>(wire::Document<'a>);
+
+impl fmt::Display for PrintedDocument<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{{")?;
+        for (i, field) in self.0.fields().into_iter().flatten().enumerate() {
+            if i > 0 {
+                write!(f, ", ")?;
+            }
+            let value = match (field.int(), field.string()) {
+                (Some(i), _) => ValueRef::Integer(i),
+                (_, Some(s)) => ValueRef::String(s),
+                _ => return write!(f, "{}=?", field.key()),
+            };
+            write!(f, "{}={value}", field.key())?;
+        }
+        write!(f, "}}")
+    }
+}

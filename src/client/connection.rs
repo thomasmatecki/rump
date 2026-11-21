@@ -1,120 +1,17 @@
-//! Connects to a server and sends it commands: each line of input is parsed
-//! here, sent as a FlatBuffers request, and the reply printed as the
-//! server's console prints it. Input goes through
-//! [`core::repl`](crate::core::repl), as the console's does, so a terminal
-//! gets the same line editing, history, hints, completion and continuation
-//! lines.
+//! A connection to a server, from the handshake on.
 
-use std::fmt;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io;
 
-use clap::Parser;
 use tokio::io::{AsyncRead, AsyncWrite, BufStream};
 use tokio::net::{TcpStream, ToSocketAddrs};
-use tokio::runtime::Runtime;
 
+use super::{CLIENT, invalid};
 use crate::core::commands::Command;
-use crate::core::document::write_documents;
-use crate::core::logging::{self, LogFormat};
-use crate::core::repl::{self, Shell};
-use crate::core::value::ValueRef;
 use crate::core::wire::frame::{
     read_frame, read_preamble, write_frame, write_preamble,
 };
 use crate::core::wire::handshake::{PROTOCOL_VERSION, encode_hello};
-use crate::core::wire::{self, DEFAULT_ADDR, root_as_response};
-
-/// How the client names itself in `Hello`.
-pub const CLIENT: &str = concat!("rump ", env!("CARGO_PKG_VERSION"));
-
-/// Sends commands to a rump server.
-#[derive(Debug, Parser)]
-#[command(name = "rump-client", version)]
-pub struct Args {
-    /// The server's address.
-    #[arg(long, default_value = DEFAULT_ADDR)]
-    pub addr: String,
-}
-
-/// Connects to the server at `args.addr` and sends it each command read
-/// from stdin, printing each reply, until end of input: through a line
-/// editor on a terminal, one command per line when piped. A line that
-/// doesn't parse prints its error and isn't sent. The prompt names the
-/// server.
-pub fn run(args: Args) -> io::Result<()> {
-    // Warnings only, e.g. that history wasn't saved: the client has no
-    // events of its own yet, so it takes no logging flags. `RUST_LOG`
-    // still applies.
-    logging::init(None, "warn", LogFormat::Text, false)?;
-    if !io::stdin().is_terminal() {
-        return run_piped(&args.addr, io::stdin().lock(), io::stdout().lock());
-    }
-    repl::run_interactive(&mut Client::connect(&args.addr)?, true)
-}
-
-/// Like [`run`] on piped input: sends each command read from `input` to
-/// the server at `addr`, printing each reply to `output`, as `rump-client`
-/// does with stdin and stdout.
-pub fn run_piped(
-    addr: &str,
-    input: impl BufRead,
-    output: impl Write,
-) -> io::Result<()> {
-    repl::run(&mut Client::connect(addr)?, input, output)
-}
-
-/// `<space>@<addr>> `, so the user can see which space and server their
-/// commands go to, as the console's `<space>> ` does; `<addr>> ` from a
-/// server that doesn't say its space.
-fn prompt(space: Option<&str>, addr: &str) -> String {
-    match space {
-        Some(space) => format!("{space}@{addr}> "),
-        None => format!("{addr}> "),
-    }
-}
-
-/// The REPL's side of a connection: sends each command and prints the
-/// reply.
-struct Client {
-    /// One thread: the prompt waits on the user, then on one reply at a
-    /// time.
-    runtime: Runtime,
-    connection: Connection,
-    addr: String,
-}
-
-impl Client {
-    /// Connects to `addr`.
-    fn connect(addr: &str) -> io::Result<Self> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
-        let connection = runtime.block_on(Connection::connect(addr))?;
-        Ok(Client {
-            runtime,
-            connection,
-            addr: addr.to_owned(),
-        })
-    }
-}
-
-impl Shell for Client {
-    /// Reads the connection's space each time, so it follows the session.
-    fn prompt(&self) -> String {
-        prompt(self.connection.space.as_deref(), &self.addr)
-    }
-
-    /// Sends `command` and prints the reply.
-    fn execute<W: Write>(
-        &mut self,
-        command: Command<'_>,
-        output: &mut W,
-    ) -> io::Result<()> {
-        let response =
-            self.runtime.block_on(self.connection.request(&command))?;
-        writeln!(output, "{}", Printed(response))
-    }
-}
+use crate::core::wire::{self, root_as_response};
 
 /// A connection to a server, past the handshake.
 pub struct Connection<S = BufStream<TcpStream>> {
@@ -199,65 +96,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     }
 }
 
-fn invalid(message: impl ToString) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, message.to_string())
-}
-
-/// A reply as the server's console prints it: `<<inserted`, the documents,
-/// the schema, or `error: …`.
-pub struct Printed<'a>(pub wire::Response<'a>);
-
-impl fmt::Display for Printed<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let response = self.0;
-        if response.reply_as_inserted().is_some() {
-            f.write_str("<<inserted")
-        } else if let Some(documents) = response.reply_as_documents() {
-            write_documents(
-                f,
-                documents.documents().iter().map(PrintedDocument),
-            )
-        } else if let Some(described) = response.reply_as_described() {
-            writeln!(f, "<<{{")?;
-            writeln!(f, "    fields={{")?;
-            for a in described.attributes() {
-                let ty = match a.kind() {
-                    wire::AttributeType::Integer => "integer",
-                    _ => "string",
-                };
-                writeln!(f, "        {}=({ty})", a.name())?;
-            }
-            writeln!(f, "    }}")?;
-            write!(f, "}}")
-        } else if let Some(failed) = response.reply_as_failed() {
-            write!(f, "error: {}", failed.message())
-        } else {
-            write!(f, "error: unexpected reply {:?}", response.reply_type())
-        }
-    }
-}
-
-/// `{k=v, …}`, as a stored document prints.
-struct PrintedDocument<'a>(wire::Document<'a>);
-
-impl fmt::Display for PrintedDocument<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{{")?;
-        for (i, field) in self.0.fields().into_iter().flatten().enumerate() {
-            if i > 0 {
-                write!(f, ", ")?;
-            }
-            let value = match (field.int(), field.string()) {
-                (Some(i), _) => ValueRef::Integer(i),
-                (_, Some(s)) => ValueRef::String(s),
-                _ => return write!(f, "{}=?", field.key()),
-            };
-            write!(f, "{}={value}", field.key())?;
-        }
-        write!(f, "}}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use flatbuffers::FlatBufferBuilder;
@@ -335,12 +173,6 @@ mod tests {
         let (_, handshake) = tokio::join!(server, client.handshake());
         handshake.unwrap();
         assert_eq!((client.version, client.space), (PROTOCOL_VERSION, None));
-    }
-
-    #[test]
-    fn the_prompt_names_the_space_when_known() {
-        assert_eq!(prompt(Some("default"), "h:1"), "default@h:1> ");
-        assert_eq!(prompt(None, "h:1"), "h:1> ");
     }
 
     /// A client offering a version too old hears why before the server
