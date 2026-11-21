@@ -34,20 +34,6 @@ pub struct Args {
     /// The server's address.
     #[arg(long, default_value = DEFAULT_ADDR)]
     pub addr: String,
-
-    /// What to log, in `RUST_LOG`'s syntax: a level (`debug`) or
-    /// per-module directives. Overrides `RUST_LOG`. Defaults to `warn`, so
-    /// log lines don't interleave with the prompt.
-    #[arg(long, value_name = "DIRECTIVES")]
-    pub log_level: Option<String>,
-
-    /// How log lines look. Logs always go to stderr.
-    #[arg(long, value_enum, default_value_t)]
-    pub log_format: LogFormat,
-
-    /// Write log lines to stdout as well as stderr.
-    #[arg(long)]
-    pub log_stdout: bool,
 }
 
 /// Connects to the server at `args.addr` and sends it each command read
@@ -56,12 +42,10 @@ pub struct Args {
 /// doesn't parse prints its error and isn't sent. The prompt names the
 /// server.
 pub fn run(args: Args) -> io::Result<()> {
-    logging::init(
-        args.log_level.as_deref(),
-        "warn",
-        args.log_format,
-        args.log_stdout,
-    )?;
+    // Warnings only, e.g. that history wasn't saved: the client has no
+    // events of its own yet, so it takes no logging flags. `RUST_LOG`
+    // still applies.
+    logging::init(None, "warn", LogFormat::Text, false)?;
     // One thread: the prompt waits on the user, then on one reply at a time.
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

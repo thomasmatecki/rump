@@ -38,11 +38,11 @@ pub struct Args {
     #[arg(long, default_value = DEFAULT_ADDR)]
     pub addr: String,
 
-    /// What to log, in `RUST_LOG`'s syntax: a level (`debug`) or
-    /// per-module directives (`rump=debug,tokio=warn`). Overrides
-    /// `RUST_LOG`. Defaults to `info`, or `warn` with `--console`, so log
-    /// lines don't interleave with the prompt.
-    #[arg(long, value_name = "DIRECTIVES")]
+    /// What to log: `off`, `error`, `warn`, `info`, `debug` or `trace`, or
+    /// a level per module (`rump=debug,tokio=warn`). Defaults to `info`, or
+    /// `warn` with `--console`, so log lines don't interleave with the
+    /// prompt.
+    #[arg(long, value_name = "LEVEL")]
     pub log_level: Option<String>,
 
     /// How log lines look. Logs always go to stderr.
