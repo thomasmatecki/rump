@@ -182,7 +182,10 @@ impl<K: Key, S: PostingStore<Key = K>> ConjunctionIndex<K, S> {
     /// Takes the store's assignment items, keyed as the index is:
     /// `FieldId`s for a `FieldId` index, as a space resolves a `MATCH`. The
     /// result borrows only the index, not the assignment.
-    pub fn match_iter(&self, assignment: &[S::Item<'_>]) -> MatchIter<'_, K> {
+    pub fn match_iter(
+        &self,
+        assignment: &[S::Item<'_>],
+    ) -> MatchIter<'_, S::Group<'_>> {
         MatchIter::new(self, assignment)
     }
 }

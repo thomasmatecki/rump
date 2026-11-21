@@ -29,6 +29,12 @@ pub trait PostingStore: Default {
     type Test: Test;
     /// One item of an assignment, e.g. a key-value pair.
     type Item<'q>;
+    /// What the matcher groups an assignment's lists by, one match line per
+    /// group, since `k` counts terms met, not items: a key and an ordinal
+    /// for documents, an atom for atoms.
+    type Group<'a>: Ord + Copy
+    where
+        Self: 'a;
 
     /// Posts each term of `conjunction`, as `id`, to bucket `size` (`k`)
     /// of its lists.
@@ -40,12 +46,12 @@ pub trait PostingStore: Default {
     );
 
     /// Pushes the lists `item` reaches to `out`, at most one
-    /// [`KeyPostings`] per ordinal, keyed by the store's copy of the key so
-    /// the result outlives `item`.
+    /// [`KeyPostings`] per group. A group borrows only the store, so the
+    /// result outlives `item`.
     fn push_postings<'a>(
         &'a self,
         item: &Self::Item<'_>,
-        out: &mut Vec<KeyPostings<'a, Self::Key>>,
+        out: &mut Vec<KeyPostings<'a, Self::Group<'a>>>,
     );
 }
 
@@ -154,7 +160,7 @@ impl<K: Key> DocumentStore<K> {
         ordinal: Ordinal,
         shift: u8,
         value: ValueRef<'_>,
-        out: &mut Vec<KeyPostings<'a, K>>,
+        out: &mut Vec<KeyPostings<'a, (&'a K, Ordinal)>>,
     ) {
         let probe = PostingKeyRef {
             key,
@@ -164,8 +170,7 @@ impl<K: Key> DocumentStore<K> {
         };
         if let Some((posting_key, buckets)) = self.index.get_key_value(&probe) {
             out.push(KeyPostings {
-                key: &posting_key.key,
-                ordinal,
+                group: (&posting_key.key, ordinal),
                 buckets,
             });
         }
@@ -176,6 +181,11 @@ impl<K: Key> PostingStore for DocumentStore<K> {
     type Key = K;
     type Test = Predicate;
     type Item<'q> = KeyValue<'q, K>;
+    /// An `∈` term on a key and its ordinal, with the `∉` term at ordinal 0.
+    type Group<'a>
+        = (&'a K, Ordinal)
+    where
+        K: 'a;
 
     /// Posts each term once per value, and each range as blocks, under the
     /// term's ordinal among the `∈` terms on its key.
@@ -233,7 +243,7 @@ impl<K: Key> PostingStore for DocumentStore<K> {
     fn push_postings<'a>(
         &'a self,
         kv: &KeyValue<'_, K>,
-        out: &mut Vec<KeyPostings<'a, K>>,
+        out: &mut Vec<KeyPostings<'a, (&'a K, Ordinal)>>,
     ) {
         // The bit mask of shifts this key has range blocks at, if `kv`'s
         // value is an integer: one more lookup per set bit, per ordinal.
@@ -282,15 +292,15 @@ impl<K> Default for DocumentStore<K> {
 /// Ids should be dense: posting atom `n` grows the rows to `n + 1`.
 #[derive(Default)]
 pub struct AtomStore {
-    /// Atom `i`'s id and lists by size, at index `i`. The id is kept so a
-    /// [`KeyPostings`] can borrow it.
-    rows: Vec<(u32, Vec<PostingList>)>,
+    /// Atom `i`'s lists by size, at index `i`.
+    rows: Vec<Vec<PostingList>>,
 }
 
 impl PostingStore for AtomStore {
     type Key = u32;
     type Test = ();
     type Item<'q> = u32;
+    type Group<'a> = u32;
 
     fn post(
         &mut self,
@@ -301,11 +311,10 @@ impl PostingStore for AtomStore {
         for term in conjunction.terms() {
             let atom = term.key as usize;
             if self.rows.len() <= atom {
-                let ids = self.rows.len() as u32..=term.key;
-                self.rows.extend(ids.map(|i| (i, Vec::new())));
+                self.rows.resize_with(atom + 1, Vec::new);
             }
             let entry = PostingEntry::new(id, term.negated);
-            push_at(&mut self.rows[atom].1, size, entry);
+            push_at(&mut self.rows[atom], size, entry);
         }
     }
 
@@ -315,12 +324,11 @@ impl PostingStore for AtomStore {
         &atom: &u32,
         out: &mut Vec<KeyPostings<'a, u32>>,
     ) {
-        if let Some((key, buckets)) = self.rows.get(atom as usize)
+        if let Some(buckets) = self.rows.get(atom as usize)
             && !buckets.is_empty()
         {
             out.push(KeyPostings {
-                key,
-                ordinal: 0,
+                group: atom,
                 buckets,
             });
         }
