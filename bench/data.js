@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795279120971,
+  "lastUpdate": 1795282096959,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -3456,6 +3456,114 @@ window.BENCHMARK_DATA = {
             "value": 79.25,
             "unit": "% of baseline",
             "extra": "head 26.3 µs, baseline 33.2 µs, noise 0.7%, AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e6b77b7615c31b3acbc5b071b584e739fbb02b7d",
+          "message": "[readability] Index looked up by its own key type; FieldId-keyed tests (#66)\n\n* [readability] Drop the String default from DisjunctiveNormalForm and Conjunction\n\nThey exist after normalization, which the server only runs on FieldId\nkeys, so no default matched real use. Tests that skip schema resolution\nnow say Conjunction<String>. The parsed-expression types (BooleanExpr,\nExprBuilder, Op, Term) keep the default: the parser and wire::decode\nproduce String keys.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [readability] Key the index tests by FieldId, as the engine keys the index\n\nThe engine, the benches and tests/alloc.rs all use\nConjunctionIndex<FieldId>; the unit tests used String keys, so they\nhashed a different key and built a different PostingKey than anything\nthat ships. Fields are now named constants (AGE, STATE, …) numbered in\nname order, so the doc-example table's rows still sort as documented.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [readability] Look up the index by its own key type, dropping Borrow<Q>\n\nmatch_iter, KeyGroups::new, MatchIter::new, push_postings and\nPostingKeyRef took any Q the key borrowed as, so a String index could be\nqueried by &str. No caller did: the engine, the benches and the tests all\nquery with the index's own key. Equivalent now compares keys directly.\n\nRun match_iter's benches on the PR: this is its lookup path.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-21T12:20:21-05:00",
+          "tree_id": "17804c386cf6c42872b9da488c28cd70f97d2244",
+          "url": "https://github.com/thomasmatecki/rump/commit/e6b77b7615c31b3acbc5b071b584e739fbb02b7d"
+        },
+        "date": 1795282096312,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 75.09,
+            "unit": "% of baseline",
+            "extra": "head 3,328.4 µs, baseline 4,432.3 µs, noise 0.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 61.31,
+            "unit": "% of baseline",
+            "extra": "head 3,295.6 µs, baseline 5,375.2 µs, noise 0.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 35.22,
+            "unit": "% of baseline",
+            "extra": "head 341.3 µs, baseline 969.0 µs, noise 0.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 31.08,
+            "unit": "% of baseline",
+            "extra": "head 2,831.3 µs, baseline 9,109.9 µs, noise 1.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 31.49,
+            "unit": "% of baseline",
+            "extra": "head 29,212.2 µs, baseline 92,768.5 µs, noise 0.9%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 88.36,
+            "unit": "% of baseline",
+            "extra": "head 5.9 µs, baseline 6.7 µs, noise 3.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 87.87,
+            "unit": "% of baseline",
+            "extra": "head 48.7 µs, baseline 55.4 µs, noise 1.6%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 100.22,
+            "unit": "% of baseline",
+            "extra": "head 1,148.9 µs, baseline 1,146.4 µs, noise 8.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 83.4,
+            "unit": "% of baseline",
+            "extra": "head 268.0 µs, baseline 321.3 µs, noise 3.7%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 88.7,
+            "unit": "% of baseline",
+            "extra": "head 2,745.1 µs, baseline 3,094.8 µs, noise 2.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 92.84,
+            "unit": "% of baseline",
+            "extra": "head 24,798.4 µs, baseline 26,710.5 µs, noise 7.7%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 85.87,
+            "unit": "% of baseline",
+            "extra": "head 0.4 µs, baseline 0.4 µs, noise 3.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 81.86,
+            "unit": "% of baseline",
+            "extra": "head 2.0 µs, baseline 2.4 µs, noise 0.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 86.61,
+            "unit": "% of baseline",
+            "extra": "head 20.8 µs, baseline 24.0 µs, noise 0.1%, AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
