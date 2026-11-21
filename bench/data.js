@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795302191304,
+  "lastUpdate": 1795302640996,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -3780,6 +3780,114 @@ window.BENCHMARK_DATA = {
             "value": 71.83,
             "unit": "% of baseline",
             "extra": "head 30.2 µs, baseline 42.1 µs, noise 0.5%, AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "d7994705232b4d2ba89479c8e6c279676473b9ed",
+          "message": "[performance] Borrow the session's space instead of cloning its Arc (#69)\n\nSession::execute cloned self.space for every command but a DESCRIBE of\nanother space, then dropped it: an atomic increment and decrement on a\nrefcount shared by every connection to the space, so its cache line\nbounces between cores under load. The session already holds the Arc for\nits whole life, so run the command through a borrow instead. DESCRIBE of\nanother space still uses the Arc the registry hands back.\n\nFixes #60\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-21T18:00:34-05:00",
+          "tree_id": "50a992362ea3803d08db390f6674febade0ef00a",
+          "url": "https://github.com/thomasmatecki/rump/commit/d7994705232b4d2ba89479c8e6c279676473b9ed"
+        },
+        "date": 1795302640282,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 75.02,
+            "unit": "% of baseline",
+            "extra": "head 5,160.8 µs, baseline 6,879.6 µs, noise 0.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 60.99,
+            "unit": "% of baseline",
+            "extra": "head 4,168.1 µs, baseline 6,834.2 µs, noise 2.1%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 32.17,
+            "unit": "% of baseline",
+            "extra": "head 499.5 µs, baseline 1,552.8 µs, noise 1.0%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 27.81,
+            "unit": "% of baseline",
+            "extra": "head 4,258.3 µs, baseline 15,311.0 µs, noise 1.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 26.12,
+            "unit": "% of baseline",
+            "extra": "head 43,061.9 µs, baseline 164,831.6 µs, noise 3.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 92.52,
+            "unit": "% of baseline",
+            "extra": "head 10.3 µs, baseline 11.1 µs, noise 0.4%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 89.39,
+            "unit": "% of baseline",
+            "extra": "head 137.5 µs, baseline 153.8 µs, noise 0.9%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 91.28,
+            "unit": "% of baseline",
+            "extra": "head 1,457.0 µs, baseline 1,596.3 µs, noise 2.4%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 82.78,
+            "unit": "% of baseline",
+            "extra": "head 392.1 µs, baseline 473.7 µs, noise 2.6%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 80.72,
+            "unit": "% of baseline",
+            "extra": "head 3,430.4 µs, baseline 4,249.5 µs, noise 9.7%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 85.44,
+            "unit": "% of baseline",
+            "extra": "head 29,670.7 µs, baseline 34,727.4 µs, noise 0.1%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 76.09,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.7 µs, noise 0.2%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 71.75,
+            "unit": "% of baseline",
+            "extra": "head 3.0 µs, baseline 4.2 µs, noise 0.3%, AMD EPYC 7763 64-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 88.85,
+            "unit": "% of baseline",
+            "extra": "head 37.3 µs, baseline 42.0 µs, noise 0.5%, AMD EPYC 7763 64-Core Processor"
           }
         ]
       }
