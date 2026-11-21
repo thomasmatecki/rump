@@ -14,7 +14,11 @@
 //! Opening and closing are `info`; each request is a
 //! `debug` event with its command, duration and reply size; a client
 //! that misbehaves is a `warn`, one that hangs up partway through a
-//! message only a `debug`.
+//! message only a `debug`, as is closing one that's idle or stalled.
+//!
+//! [`Limits`] bound what clients can hold: how many connections are open
+//! at once, how long one may sit idle between messages, and how long a
+//! message may take to arrive or be sent once begun.
 
 use std::io;
 use std::net::SocketAddr;
@@ -22,8 +26,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use flatbuffers::FlatBufferBuilder;
-use tokio::io::{AsyncRead, AsyncWrite, BufStream};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufStream};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
 
 use crate::core::wire::frame::{
@@ -44,17 +50,76 @@ pub const SERVER: &str = concat!("rump ", env!("CARGO_PKG_VERSION"));
 /// open connections close.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
+/// The default for [`Limits::max_connections`].
+pub const MAX_CONNECTIONS: usize = 10_000;
+
+/// The default for [`Limits::idle_timeout`].
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// The default for [`Limits::frame_deadline`].
+pub const FRAME_DEADLINE: Duration = Duration::from_secs(30);
+
+/// Bounds on what clients can hold of the server.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// The most connections open at once, at least 1. At the limit the server
+    /// stops accepting, and new clients wait in the listen backlog until a
+    /// connection closes.
+    pub max_connections: usize,
+    /// How long a connection may wait for the client to start a message,
+    /// including the handshake, before it's closed. `None` waits for ever.
+    pub idle_timeout: Option<Duration>,
+    /// How long a message may take to arrive, once its first byte has, or to
+    /// be sent, before the connection is closed. The handshake counts as one.
+    pub frame_deadline: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            max_connections: MAX_CONNECTIONS,
+            idle_timeout: Some(IDLE_TIMEOUT),
+            frame_deadline: FRAME_DEADLINE,
+        }
+    }
+}
+
+/// Why the server closed a connection on a [`Limits`] timeout.
+#[derive(Debug, thiserror::Error)]
+enum Timeout {
+    #[error("idle for too long")]
+    Idle,
+    #[error("too slow to finish a message")]
+    Stalled,
+}
+
+impl From<Timeout> for io::Error {
+    fn from(timeout: Timeout) -> Self {
+        io::Error::new(io::ErrorKind::TimedOut, timeout)
+    }
+}
+
 /// Serves connections from `listener` forever, each a session opening spaces
-/// from `registry`. A connection that fails is logged and closed; the others
-/// carry on. So does a failure to accept one: it's logged, and the server waits
-/// a moment (`ACCEPT_BACKOFF`) before accepting again.
-pub async fn serve(listener: TcpListener, registry: Arc<Registry>) -> ! {
+/// from `registry`, within `limits`. A connection that fails is logged and
+/// closed; the others carry on. So does a failure to accept one: it's logged,
+/// and the server waits a moment (`ACCEPT_BACKOFF`) before accepting again.
+pub async fn serve(
+    listener: TcpListener,
+    registry: Arc<Registry>,
+    limits: Limits,
+) -> ! {
     // Numbers connections from 1, in the order they're accepted, so logs tell
     // apart two connections from one address, e.g. after a client reconnects
     // from the same port.
     let mut ids = 1u64..;
-    // TODO(#53): cap connections, and close idle or stalled ones.
+    // A permit per open connection, taken before accepting it: at the limit,
+    // new clients queue in the kernel's listen backlog.
+    let slots = Arc::new(Semaphore::new(limits.max_connections));
     loop {
+        let permit = Arc::clone(&slots)
+            .acquire_owned()
+            .await
+            .expect("the semaphore is never closed");
         let (stream, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
             Err(e) => {
@@ -69,12 +134,15 @@ pub async fn serve(listener: TcpListener, registry: Arc<Registry>) -> ! {
             peer,
             conn_id,
             Arc::clone(&registry),
+            limits,
+            permit,
         ));
     }
 }
 
 /// Runs one connection until it ends, and logs how it ended. Every event
-/// of the connection is in its `conn` span.
+/// of the connection is in its `conn` span. Holds `_permit`, its slot under
+/// [`Limits::max_connections`], until then.
 #[tracing::instrument(
     name = "conn",
     skip_all,
@@ -85,23 +153,34 @@ async fn serve_connection(
     peer: SocketAddr,
     conn_id: u64,
     registry: Arc<Registry>,
+    limits: Limits,
+    _permit: OwnedSemaphorePermit,
 ) {
     info!("accepted");
     let opened = Instant::now();
-    match connection(stream, &registry).await {
+    match connection(stream, &registry, &limits).await {
         Ok(requests) => info!(requests, elapsed = ?opened.elapsed(), "closed"),
         // Hung up partway through a message: a health check or port probe,
         // or a client that died. Not ours.
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
             debug!("closed mid-message");
         }
-        Err(e) => warn!(error = %e, "failed"),
+        Err(e) => match e.get_ref().and_then(|e| e.downcast_ref()) {
+            Some(Timeout::Idle) => debug!("closed idle"),
+            Some(Timeout::Stalled) => debug!("closed stalled"),
+            None => warn!(error = %e, "failed"),
+        },
     }
 }
 
 /// Runs one client's connection until it closes it, and returns how many
-/// requests it made after the handshake.
-async fn connection(stream: TcpStream, registry: &Registry) -> io::Result<u64> {
+/// requests it made after the handshake. Fails with a [`Timeout`] if the
+/// client idles or stalls past `limits`.
+async fn connection(
+    stream: TcpStream,
+    registry: &Registry,
+    limits: &Limits,
+) -> io::Result<u64> {
     // Requests and replies are small and answered at once: don't hold them back
     // to fill a packet.
     stream.set_nodelay(true)?;
@@ -112,14 +191,23 @@ async fn connection(stream: TcpStream, registry: &Registry) -> io::Result<u64> {
     let mut buf = Vec::new();
     let mut fbb = FlatBufferBuilder::new();
 
+    let deadline = limits.frame_deadline;
+
     // Before the handshake, which tells the client the session's space.
     let session = Session::new(registry);
     let space = &session.space().name;
-    let version = handshake(&mut stream, &mut buf, &mut fbb, space).await?;
+    idle(&mut stream, limits.idle_timeout).await?;
+    let version =
+        within(deadline, handshake(&mut stream, &mut buf, &mut fbb, space))
+            .await?;
     debug!(version, "handshake");
     let mut requests = 0;
 
-    while read_frame(&mut stream, &mut buf).await? {
+    loop {
+        idle(&mut stream, limits.idle_timeout).await?;
+        if !within(deadline, read_frame(&mut stream, &mut buf)).await? {
+            break;
+        }
         requests += 1;
 
         let started = Instant::now();
@@ -150,9 +238,34 @@ async fn connection(stream: TcpStream, registry: &Registry) -> io::Result<u64> {
             "request",
         );
 
-        write_frame(&mut stream, reply).await?;
+        within(deadline, write_frame(&mut stream, reply)).await?;
     }
     Ok(requests)
+}
+
+/// Waits, for at most `idle_timeout`, until the client starts its next
+/// message or closes the stream. What arrives stays buffered for the read.
+async fn idle(
+    stream: &mut BufStream<TcpStream>,
+    idle_timeout: Option<Duration>,
+) -> io::Result<()> {
+    let ready = stream.fill_buf();
+    let Some(idle_timeout) = idle_timeout else {
+        return ready.await.map(drop);
+    };
+    match timeout(idle_timeout, ready).await {
+        Ok(ready) => ready.map(drop),
+        Err(_) => Err(Timeout::Idle.into()),
+    }
+}
+
+/// Runs `io`, reading or writing a message, failing if it takes longer than
+/// `deadline`.
+async fn within<T>(
+    deadline: Duration,
+    io: impl Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    timeout(deadline, io).await.map_err(|_| Timeout::Stalled)?
 }
 
 /// Opens a connection on the server's side: reads and echoes the client's
