@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795302640996,
+  "lastUpdate": 1795302937570,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -3888,6 +3888,114 @@ window.BENCHMARK_DATA = {
             "value": 88.85,
             "unit": "% of baseline",
             "extra": "head 37.3 µs, baseline 42.0 µs, noise 0.5%, AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e2af65b89d94cbb46ab0c1d32ea2aede20192e64",
+          "message": "Reject expressions nested too deep before normalizing them (#73)\n\nNormalization recurses once per level of nesting, so a text INSERT with\nabout 100,000 nested ANDs overflowed the stack and aborted the server.\nWire input was already depth-checked as it was decoded, but text was not.\nDisjunctiveNormalForm::try_from now scans the ops once, iteratively, and\nreturns ExprError::TooDeep past MAX_DEPTH, covering every path.\n\nMAX_DEPTH drops from 1,000 to 256: measured on a 2 MB stack, a debug\nbuild overflows at about 1,250 levels and a release one at 6,000-8,000,\nso 1,000 left almost no margin in debug. A too-deep wire expression now\nreplies InvalidExpression instead of BadRequest: it's the user's\nexpression, not a client bug.\n\nFixes #50\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-21T18:06:52-05:00",
+          "tree_id": "f9d637a455d239554043da8ae697579538be26d9",
+          "url": "https://github.com/thomasmatecki/rump/commit/e2af65b89d94cbb46ab0c1d32ea2aede20192e64"
+        },
+        "date": 1795302936786,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 71.15,
+            "unit": "% of baseline",
+            "extra": "head 3,731.2 µs, baseline 5,244.1 µs, noise 1.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 57.89,
+            "unit": "% of baseline",
+            "extra": "head 3,750.6 µs, baseline 6,478.6 µs, noise 1.8%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 34.41,
+            "unit": "% of baseline",
+            "extra": "head 379.7 µs, baseline 1,103.5 µs, noise 1.7%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 28.84,
+            "unit": "% of baseline",
+            "extra": "head 3,209.4 µs, baseline 11,127.6 µs, noise 12.0%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 28.09,
+            "unit": "% of baseline",
+            "extra": "head 35,677.6 µs, baseline 127,004.8 µs, noise 3.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 94.91,
+            "unit": "% of baseline",
+            "extra": "head 7.2 µs, baseline 7.6 µs, noise 0.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 82.37,
+            "unit": "% of baseline",
+            "extra": "head 53.4 µs, baseline 64.8 µs, noise 10.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 91.76,
+            "unit": "% of baseline",
+            "extra": "head 1,225.7 µs, baseline 1,335.8 µs, noise 3.7%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 83.34,
+            "unit": "% of baseline",
+            "extra": "head 317.1 µs, baseline 380.5 µs, noise 11.5%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 91.66,
+            "unit": "% of baseline",
+            "extra": "head 3,203.3 µs, baseline 3,494.7 µs, noise 4.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 91.11,
+            "unit": "% of baseline",
+            "extra": "head 27,588.8 µs, baseline 30,282.1 µs, noise 2.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 79.99,
+            "unit": "% of baseline",
+            "extra": "head 0.4 µs, baseline 0.5 µs, noise 0.6%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 75.33,
+            "unit": "% of baseline",
+            "extra": "head 2.0 µs, baseline 2.6 µs, noise 3.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 77.65,
+            "unit": "% of baseline",
+            "extra": "head 20.6 µs, baseline 26.5 µs, noise 0.5%, AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
