@@ -3,12 +3,12 @@
 
 use super::match_list::{CursorPool, MatchLine, MatchList};
 use super::posting::{ConjunctionId, PostingEntry, PostingList};
-use super::{ConjunctionIndex, Key, Ordinal};
-use crate::core::assignment::KeyValue;
+use super::{ConjunctionIndex, Key, Ordinal, PostingStore};
 
 /// One key-value of the assignment that the index contains: its key, the
 /// ordinal of the `∈` terms these lists are for, and their posting lists.
-pub(super) struct KeyPostings<'a, K> {
+/// What a [`PostingStore`] hands the matcher; only this crate builds one.
+pub struct KeyPostings<'a, K> {
     pub(super) key: &'a K,
     pub(super) ordinal: Ordinal,
     /// One posting list per bucket, indexed by conjunction size `k`.
@@ -32,15 +32,15 @@ pub(super) struct KeyGroups<'a, K>(Vec<KeyPostings<'a, K>>);
 impl<'a, K: Key> KeyGroups<'a, K> {
     /// The keys are borrowed from the index's copy, so the groups live as
     /// long as the index, not the assignment.
-    pub(super) fn new(
-        index: &'a ConjunctionIndex<K>,
-        assignment: &[KeyValue<'_, K>],
+    pub(super) fn new<S: PostingStore<Key = K>>(
+        store: &'a S,
+        assignment: &[S::Item<'_>],
     ) -> Self {
         // Sized for every key-value, so dropping unknown ones never grows it,
         // unless repeated terms on a key add more.
         let mut kvs = Vec::with_capacity(assignment.len());
-        for kv in assignment {
-            index.push_postings(kv, &mut kvs);
+        for item in assignment {
+            store.push_postings(item, &mut kvs);
         }
         // Stable, so an attribute's values keep their order.
         kvs.sort_by_key(|p| (p.key, p.ordinal));
@@ -65,9 +65,10 @@ impl<'a, K: Key> KeyGroups<'a, K> {
 /// [`ConjunctionIndex::match_iter`]. Scans the buckets in order, one
 /// [`MatchList`] at a time, refilling the same buffers for each.
 pub struct MatchIter<'a, K> {
-    /// The index being queried. Borrowed for the whole query, so it can't
-    /// change until the iterator is dropped. Read for its `zero` list.
-    index: &'a ConjunctionIndex<K>,
+    /// The index's `zero` list. Borrowed, like the posting lists, for the
+    /// whole query, so the index can't change until the iterator is
+    /// dropped.
+    zero: &'a [PostingEntry],
     /// The assignment's attributes that the index knows, each with its
     /// posting lists by size. Built once in `new`, by the query's only hash
     /// lookups; every bucket reads it again.
@@ -97,14 +98,14 @@ pub struct MatchIter<'a, K> {
 
 impl<'a, K: Key> MatchIter<'a, K> {
     /// Does the query's hash lookups; the buckets are scanned lazily.
-    pub(super) fn new(
-        index: &'a ConjunctionIndex<K>,
-        assignment: &[KeyValue<'_, K>],
+    pub(super) fn new<S: PostingStore<Key = K>>(
+        index: &'a ConjunctionIndex<K, S>,
+        assignment: &[S::Item<'_>],
     ) -> Self {
-        let groups = KeyGroups::new(index, assignment);
+        let groups = KeyGroups::new(&index.store, assignment);
         let keys = groups.len();
         Self {
-            index,
+            zero: &index.zero,
             // The largest `k` this assignment could satisfy.
             max_size: keys.min(index.max_size),
             next_size: 0,
@@ -185,8 +186,8 @@ impl<'a, K: Key> MatchIter<'a, K> {
                 }
             }
         }
-        if size == 0 && !self.index.zero.is_empty() {
-            lines.push(MatchLine::new(&self.index.zero));
+        if size == 0 && !self.zero.is_empty() {
+            lines.push(MatchLine::new(self.zero));
         }
     }
 }
