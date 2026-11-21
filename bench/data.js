@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795302937570,
+  "lastUpdate": 1795304804675,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -3996,6 +3996,114 @@ window.BENCHMARK_DATA = {
             "value": 77.65,
             "unit": "% of baseline",
             "extra": "head 20.6 µs, baseline 26.5 µs, noise 0.5%, AMD EPYC 9V45 96-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0ab7434f8a27507d4f174306565736a76bf458e5",
+          "message": "Cap connections and close idle or stalled ones (#72)\n\n* Cap connections and close idle or stalled ones\n\nThe server accepted every connection and kept it open as long as the\nclient liked, so clients could exhaust memory or file descriptors, hold\na connection forever by going quiet, or trickle a frame indefinitely.\n\nserve now takes Limits, built from three new options: --max-connections\n(a semaphore permit taken before each accept, so at the cap new clients\nwait in the listen backlog), --idle-timeout (the wait for the start of\neach message, handshake included; 0 disables it) and --frame-deadline\n(the time a message may take once begun, to arrive or to be sent).\nClosing an idle or stalled connection is logged at debug.\n\nFixes #53\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Log reaching the connection limit and closing idle or stalled connections\n\nReaching the limit is a `warn` and resuming an `info` with how long\naccepting paused; an idle close is an `info`, like any close, and a\nstalled one a `warn`, like any misbehaving client. Both were `debug`, so\nhidden at the default level.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS",
+          "timestamp": "2026-11-21T18:37:52-05:00",
+          "tree_id": "bd1e8b028d17a8a7529e39cf0fa954be5f6ebc8b",
+          "url": "https://github.com/thomasmatecki/rump/commit/0ab7434f8a27507d4f174306565736a76bf458e5"
+        },
+        "date": 1795304803923,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 70.64,
+            "unit": "% of baseline",
+            "extra": "head 3,657.9 µs, baseline 5,178.2 µs, noise 0.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 57.37,
+            "unit": "% of baseline",
+            "extra": "head 3,729.9 µs, baseline 6,501.7 µs, noise 6.5%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 35.19,
+            "unit": "% of baseline",
+            "extra": "head 390.8 µs, baseline 1,110.6 µs, noise 2.9%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 29.52,
+            "unit": "% of baseline",
+            "extra": "head 3,379.0 µs, baseline 11,444.8 µs, noise 1.5%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 29.45,
+            "unit": "% of baseline",
+            "extra": "head 34,917.6 µs, baseline 118,573.7 µs, noise 2.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 88.84,
+            "unit": "% of baseline",
+            "extra": "head 6.8 µs, baseline 7.7 µs, noise 4.8%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 86.52,
+            "unit": "% of baseline",
+            "extra": "head 55.4 µs, baseline 64.0 µs, noise 1.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 91.51,
+            "unit": "% of baseline",
+            "extra": "head 1,257.1 µs, baseline 1,373.8 µs, noise 4.0%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 85.53,
+            "unit": "% of baseline",
+            "extra": "head 315.7 µs, baseline 369.1 µs, noise 7.5%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 87.53,
+            "unit": "% of baseline",
+            "extra": "head 3,126.6 µs, baseline 3,572.0 µs, noise 3.7%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 87.18,
+            "unit": "% of baseline",
+            "extra": "head 27,973.2 µs, baseline 32,086.6 µs, noise 1.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 79.59,
+            "unit": "% of baseline",
+            "extra": "head 0.4 µs, baseline 0.5 µs, noise 2.8%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 69.83,
+            "unit": "% of baseline",
+            "extra": "head 1.9 µs, baseline 2.8 µs, noise 4.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 71.56,
+            "unit": "% of baseline",
+            "extra": "head 20.6 µs, baseline 28.8 µs, noise 6.5%, AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
