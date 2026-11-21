@@ -7,7 +7,6 @@ pub mod posting;
 mod query;
 mod range;
 
-use std::borrow::Borrow;
 use std::hash::Hash;
 
 use crate::core::assignment::KeyValue;
@@ -305,14 +304,11 @@ impl<K: Key> ConjunctionIndex<K> {
     /// A loop that pushes, not an iterator `out` extends from: a
     /// `filter_map` that `KeyGroups::new` extended from added instructions
     /// to every lookup (#46: up to +2.9% on `match_iter`).
-    fn push_postings<'a, Q>(
+    fn push_postings<'a>(
         &'a self,
-        kv: &KeyValue<'_, Q>,
+        kv: &KeyValue<'_, K>,
         out: &mut Vec<KeyPostings<'a, K>>,
-    ) where
-        K: Borrow<Q>,
-        Q: Hash + Eq,
-    {
+    ) {
         // The bit mask of shifts this key has range blocks at, if `kv`'s
         // value is an integer: one more lookup per set bit, per ordinal.
         let blocks = match kv.value {
@@ -341,17 +337,14 @@ impl<K: Key> ConjunctionIndex<K> {
     /// Pushes the lists of `(key, ordinal, shift, value)` to `out`, if the
     /// index has that posting key.
     #[inline]
-    fn push_posting<'a, Q>(
+    fn push_posting<'a>(
         &'a self,
-        key: &Q,
+        key: &K,
         ordinal: Ordinal,
         shift: u8,
         value: ValueRef<'_>,
         out: &mut Vec<KeyPostings<'a, K>>,
-    ) where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
+    ) {
         let probe = PostingKeyRef {
             key,
             ordinal,
@@ -371,17 +364,13 @@ impl<K: Key> ConjunctionIndex<K> {
     /// conjunction that needs more attributes than the assignment has can't
     /// match.
     ///
-    /// Takes key-values whose keys `K` borrows as: `FieldId`s for a
-    /// `FieldId` index, as a space resolves a `MATCH`. The result borrows
-    /// only the index, not the assignment.
-    pub fn match_iter<Q>(
+    /// Takes key-values keyed as the index is: `FieldId`s for a `FieldId`
+    /// index, as a space resolves a `MATCH`. The result borrows only the
+    /// index, not the assignment.
+    pub fn match_iter(
         &self,
-        assignment: &[KeyValue<'_, Q>],
-    ) -> MatchIter<'_, K>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq,
-    {
+        assignment: &[KeyValue<'_, K>],
+    ) -> MatchIter<'_, K> {
         MatchIter::new(self, assignment)
     }
 }
@@ -1036,8 +1025,6 @@ mod tests {
         );
     }
 
-    /// `match_iter` borrows the index immutably, so several queries can be in
-    /// flight at once.
     /// The index takes any [`Key`], not just `FieldId`s: here, plain integer
     /// ids, with a repeated key and an exclusion.
     #[test]
@@ -1073,6 +1060,8 @@ mod tests {
         assert_eq!(matches(&[(7, 1), (7, 2), (9, 3)]), [both]);
     }
 
+    /// `match_iter` borrows the index immutably, so several queries can be in
+    /// flight at once.
     #[test]
     fn conjunction_index_match_iter_takes_shared_borrow() {
         let mut inverted_index = ConjunctionIndex::new();

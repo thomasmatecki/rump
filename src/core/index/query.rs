@@ -1,9 +1,6 @@
 //! One query: the assignment's posting lists, grouped by attribute, and the
 //! iterator that scans them one bucket at a time.
 
-use std::borrow::Borrow;
-use std::hash::Hash;
-
 use super::match_list::{CursorPool, MatchLine, MatchList};
 use super::posting::{ConjunctionId, PostingEntry, PostingList};
 use super::{ConjunctionIndex, Key, Ordinal};
@@ -35,14 +32,10 @@ pub(super) struct KeyGroups<'a, K>(Vec<KeyPostings<'a, K>>);
 impl<'a, K: Key> KeyGroups<'a, K> {
     /// The keys are borrowed from the index's copy, so the groups live as
     /// long as the index, not the assignment.
-    pub(super) fn new<Q>(
+    pub(super) fn new(
         index: &'a ConjunctionIndex<K>,
-        assignment: &[KeyValue<'_, Q>],
-    ) -> Self
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq,
-    {
+        assignment: &[KeyValue<'_, K>],
+    ) -> Self {
         // Sized for every key-value, so dropping unknown ones never grows it,
         // unless repeated terms on a key add more.
         let mut kvs = Vec::with_capacity(assignment.len());
@@ -104,14 +97,10 @@ pub struct MatchIter<'a, K> {
 
 impl<'a, K: Key> MatchIter<'a, K> {
     /// Does the query's hash lookups; the buckets are scanned lazily.
-    pub(super) fn new<Q>(
+    pub(super) fn new(
         index: &'a ConjunctionIndex<K>,
-        assignment: &[KeyValue<'_, Q>],
-    ) -> Self
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq,
-    {
+        assignment: &[KeyValue<'_, K>],
+    ) -> Self {
         let groups = KeyGroups::new(index, assignment);
         let keys = groups.len();
         Self {
