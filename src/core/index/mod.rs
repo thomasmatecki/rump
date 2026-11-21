@@ -433,7 +433,7 @@ mod tests {
     }
 
     /// The simplified conjunction of `terms`, which must be satisfiable.
-    fn conj(terms: Vec<Term>) -> Conjunction {
+    fn conj(terms: Vec<Term>) -> Conjunction<String> {
         Conjunction::simplify(&terms).expect("satisfiable")
     }
 
@@ -1254,7 +1254,7 @@ mod tests {
 
         /// `∈`: some assigned value of the key is in the set. `∉`: none is.
         fn holds(
-            conjunction: &Conjunction,
+            conjunction: &Conjunction<String>,
             assignment: &[KeyValue<'_, String>],
         ) -> bool {
             conjunction.terms().iter().all(|t| {
@@ -1274,7 +1274,7 @@ mod tests {
                     prop::collection::vec(arb_term(), 1..=4), 1..=8),
                 assignment in arb_assignment(),
             ) {
-                let conjunctions: Vec<Conjunction> = conjunctions
+                let conjunctions: Vec<Conjunction<String>> = conjunctions
                     .iter()
                     .filter_map(Conjunction::simplify)
                     .collect();

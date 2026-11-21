@@ -27,7 +27,7 @@ pub const MAX_DEPTH: usize = 1_000;
 /// value is also excluded, and unsatisfiable conjunctions are dropped. Two
 /// conjunctions are never identical.
 #[derive(Debug)]
-pub struct DisjunctiveNormalForm<K = String>(Vec<Conjunction<K>>);
+pub struct DisjunctiveNormalForm<K>(Vec<Conjunction<K>>);
 
 impl<K> DisjunctiveNormalForm<K> {
     pub fn len(&self) -> usize {
