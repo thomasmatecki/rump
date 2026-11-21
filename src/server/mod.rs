@@ -25,7 +25,7 @@ use crate::core::wire::handshake::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
 use crate::server::registry::Registry;
 use crate::server::session::Session;
 
-/// RUMP is a boolean expression database: a queryable map from boolean
+/// RUMP is a boolean expression index: a queryable map from boolean
 /// expressions to documents.
 #[derive(Debug, Parser)]
 #[command(name = "rump-server", version)]
