@@ -41,7 +41,9 @@ pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
 /// The lists live in `S`, a [`PostingStore`], which posts a conjunction's
 /// terms and finds the lists an assignment reaches; the index files
 /// conjunctions by size and runs the match. The default, [`DocumentStore`],
-/// keys lists by key-value as described here.
+/// keys lists by key-value as described here. [`AtomStore`] keeps a row per
+/// propositional atom, for `ConjunctionIndex<u32, AtomStore>`: an assignment
+/// is the true atoms, and it has no values, ordinals or shifts.
 ///
 /// The paper calls this a **k-index**. Each conjunction is filed under its
 /// size `k`, its number of `∈` terms, and an assignment satisfies a size-`k`

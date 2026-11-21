@@ -27,14 +27,15 @@ use std::hint::black_box;
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::index::ConjunctionIndex;
+use rump::core::index::{AtomStore, ConjunctionIndex};
 use rump::core::schema::FieldId;
 use rump::core::term::Conjunction;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
-    assignments, conjunctions, execute, field, hot_assignment, index_of,
-    insert_text, match_text, name, repeated_conjunctions, skewed_assignment,
+    assignments, atom_assignments, atom_conjunctions, atom_index_of,
+    conjunctions, execute, field, hot_assignment, index_of, insert_text,
+    match_text, name, repeated_conjunctions, skewed_assignment,
 };
 
 type Index = ConjunctionIndex<FieldId>;
@@ -114,6 +115,28 @@ fn repeated(input: (&Index, &Assignments)) -> usize {
     count_all(input.0, input.1)
 }
 
+type AtomIndex = ConjunctionIndex<u32, AtomStore>;
+
+fn with_atoms(n: usize) -> (&'static AtomIndex, &'static [Vec<u32>]) {
+    (
+        leak(atom_index_of(&atom_conjunctions(n))),
+        leak(atom_assignments()),
+    )
+}
+
+// A batch of sets of true atoms, on an index of propositional atoms.
+#[library_benchmark(setup = with_atoms)]
+#[bench::n1000(1_000)]
+#[bench::n10000(10_000)]
+#[bench::n100000(100_000)]
+fn atoms(input: (&AtomIndex, &[Vec<u32>])) -> usize {
+    let (index, assignments) = input;
+    assignments
+        .iter()
+        .map(|a| index.match_iter(black_box(a)).count())
+        .sum()
+}
+
 fn conjunctions_of(n: usize) -> Vec<Conjunction<FieldId>> {
     conjunctions(n, field)
 }
@@ -182,7 +205,7 @@ fn engine_insert(input: (&CommandParser, &Texts)) -> Space {
 
 library_benchmark_group!(
     name = match_iter,
-    benchmarks = [mixed, hot, skewed, repeated]
+    benchmarks = [mixed, hot, skewed, repeated, atoms]
 );
 library_benchmark_group!(name = insert, benchmarks = build_index);
 library_benchmark_group!(
