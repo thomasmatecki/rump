@@ -12,12 +12,14 @@ use crate::core::term::Conjunction;
 /// cap applies to the raw expansion, before simplification shrinks it.
 pub const MAX_CONJUNCTIONS: usize = 10_000;
 
-/// The deepest an expression may nest, counting each operator as one level.
-/// Normalization recurses once per level, so this bounds its stack: far
-/// deeper than any real rule, with room to spare on a 2 MB thread stack.
-/// Checked when an expression is built from ops that don't come from the
-/// grammar; see #50 for text.
-pub const MAX_DEPTH: usize = 1_000;
+/// The deepest an expression may nest, counting each term and operator as
+/// one level. Normalization recurses once per level, so this bounds its
+/// stack: far deeper than any real rule, and on a 2 MB thread stack about a
+/// fifth of what a debug build overflows at (a level takes about 1.6 KB
+/// there, under 300 bytes in release). Checked before normalizing, and as a
+/// decoded expression is built, so a client can't overflow the server's
+/// stack.
+pub const MAX_DEPTH: usize = 256;
 
 /// An OR of conjunctions. Empty means `false`. A single empty conjunction
 /// means `true`.
@@ -61,6 +63,7 @@ impl<K: Ord + Clone + fmt::Debug> TryFrom<BooleanExpr<K>>
 
     fn try_from(expr: BooleanExpr<K>) -> Result<Self, ExprError> {
         let mut ops = expr.into_ops();
+        check_depth(&ops, MAX_DEPTH)?;
         let mut expander = Expander {
             next: ops.len(),
             ops: &mut ops,
@@ -83,6 +86,33 @@ impl<K: Ord + Clone + fmt::Debug> TryFrom<BooleanExpr<K>>
         conjunctions.dedup();
         Ok(DisjunctiveNormalForm(conjunctions))
     }
+}
+
+/// Fails if the post-order `ops` nest deeper than `limit`, counting every
+/// operator as a level, since `Expander::expand` recurses once for each.
+/// Keeps each pending subtree's depth on a heap stack, so it can't overflow
+/// on what it rejects.
+fn check_depth<K>(ops: &[Op<K>], limit: usize) -> Result<(), ExprError> {
+    let mut depths: Vec<usize> = Vec::new();
+    for op in ops {
+        let depth = match *op {
+            Op::Term(_) => 1,
+            Op::Not => 1 + depths.pop().expect("NOT has an operand"),
+            Op::And(n) | Op::Or(n) => {
+                let first = depths
+                    .len()
+                    .checked_sub(n as usize)
+                    .expect("operator has its operands");
+                1 + depths.drain(first..).max().unwrap_or(0)
+            }
+        };
+        if depth > limit {
+            return Err(ExprError::TooDeep { limit });
+        }
+        depths.push(depth);
+    }
+    debug_assert_eq!(depths.len(), 1, "one tree");
+    Ok(())
 }
 
 /// Fails if `c` has more than `limit` `∈` terms on one key. Its terms are
@@ -192,6 +222,7 @@ mod tests {
 
     use super::*;
     use crate::core::expr::ast::Tree;
+    use crate::core::expr::grammar::ExprParser;
     use crate::core::term::{Interval, Term};
 
     impl Term {
@@ -413,6 +444,69 @@ mod tests {
                 limit: MAX_CONJUNCTIONS
             }
         );
+    }
+
+    /// `a = 1 AND (a = 1 AND ( … a = 1 … ))`, `levels` `AND`s deep, parsed.
+    fn nested_ands(levels: usize) -> BooleanExpr {
+        let text = format!(
+            "{}a = 1{}",
+            "a = 1 AND (".repeat(levels),
+            ")".repeat(levels)
+        );
+        ExprParser::new().parse_str(&text).unwrap()
+    }
+
+    /// `NOT (a = 1 AND NOT (a = 1 AND … ))`: alternates `NOT` and `AND`, the
+    /// two operators `expand` recurses through, `levels` operators deep.
+    fn nested_nots_and_ands(levels: usize) -> BooleanExpr {
+        let open = ["NOT (", "a = 1 AND ("];
+        let text = format!(
+            "{}a = 1{}",
+            (0..levels).map(|i| open[i % 2]).collect::<String>(),
+            ")".repeat(levels)
+        );
+        ExprParser::new().parse_str(&text).unwrap()
+    }
+
+    /// Runs `f` on a thread with a 2 MB stack, as a tokio worker has.
+    fn on_small_stack<T: Send + 'static>(
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(f)
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn nesting_too_deep_is_an_error() {
+        let result = on_small_stack(|| {
+            DisjunctiveNormalForm::try_from(nested_ands(100_000)).map(drop)
+        });
+        assert_eq!(result, Err(ExprError::TooDeep { limit: MAX_DEPTH }));
+        let result = on_small_stack(|| {
+            DisjunctiveNormalForm::try_from(nested_nots_and_ands(MAX_DEPTH))
+                .map(drop)
+        });
+        assert_eq!(result, Err(ExprError::TooDeep { limit: MAX_DEPTH }));
+    }
+
+    /// A term is one level, so `MAX_DEPTH - 1` operators above it is the
+    /// deepest allowed.
+    #[test]
+    fn nesting_up_to_the_limit_normalizes() {
+        let len = on_small_stack(|| {
+            DisjunctiveNormalForm::try_from(nested_ands(MAX_DEPTH - 1))
+                .map(|dnf| dnf.len())
+        });
+        assert_eq!(len, Ok(1));
+        let len = on_small_stack(|| {
+            DisjunctiveNormalForm::try_from(nested_nots_and_ands(MAX_DEPTH - 1))
+                .map(|dnf| dnf.len())
+        });
+        assert!(len.is_ok(), "{len:?}");
     }
 
     #[test]

@@ -135,7 +135,7 @@ async fn connection(stream: TcpStream, registry: &Registry) -> io::Result<u64> {
             }
             Err(e) => {
                 warn!(error = %e, "request rejected");
-                encode_failure(&mut fbb, Reason::BadRequest, &e.to_string());
+                encode_failure(&mut fbb, e.reason(), &e.to_string());
                 "invalid"
             }
         };
