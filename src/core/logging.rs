@@ -36,7 +36,9 @@ pub fn init(
     format: LogFormat,
     stdout: bool,
 ) -> io::Result<()> {
-    let filter = filter(level, std::env::var("RUST_LOG").ok(), default)?;
+    let (filter, from) =
+        filter(level, std::env::var("RUST_LOG").ok(), default)?;
+    let directives = filter.to_string();
     let (writer, ansi) = if stdout {
         (
             BoxMakeWriter::new(io::stderr.and(io::stdout)),
@@ -54,26 +56,30 @@ pub fn init(
         LogFormat::Text => builder.compact().try_init(),
         LogFormat::Json => builder.json().try_init(),
     };
-    installed.map_err(io::Error::other)
+    installed.map_err(io::Error::other)?;
+    tracing::info!(filter = %directives, from, "logging");
+    Ok(())
 }
 
-/// The directives in force: `level`, else `env`, else `default`.
+/// The directives in force, `level`, else `env`, else `default`, and which
+/// of those they came from: `--log-level`, `RUST_LOG` or `default`.
 fn filter(
     level: Option<&str>,
     env: Option<String>,
     default: &str,
-) -> io::Result<EnvFilter> {
-    let directives = match (level, &env) {
-        (Some(level), _) => level,
-        (None, Some(env)) if !env.is_empty() => env,
-        _ => default,
+) -> io::Result<(EnvFilter, &'static str)> {
+    let (directives, from) = match (level, &env) {
+        (Some(level), _) => (level, "--log-level"),
+        (None, Some(env)) if !env.is_empty() => (env.as_str(), "RUST_LOG"),
+        _ => (default, "default"),
     };
-    EnvFilter::try_new(directives).map_err(|e| {
+    let filter = EnvFilter::try_new(directives).map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("invalid log level {directives:?}: {e}"),
         )
-    })
+    })?;
+    Ok((filter, from))
 }
 
 #[cfg(test)]
@@ -81,17 +87,20 @@ mod tests {
     use super::*;
 
     fn shown(level: Option<&str>, env: Option<&str>) -> String {
-        filter(level, env.map(String::from), "info")
-            .unwrap()
-            .to_string()
+        let (filter, from) =
+            filter(level, env.map(String::from), "info").unwrap();
+        format!("{filter} from {from}")
     }
 
     #[test]
     fn the_option_wins_then_the_environment_then_the_default() {
-        assert_eq!(shown(Some("debug"), Some("trace")), "debug");
-        assert_eq!(shown(None, Some("rump=trace")), "rump=trace");
-        assert_eq!(shown(None, Some("")), "info");
-        assert_eq!(shown(None, None), "info");
+        assert_eq!(
+            shown(Some("debug"), Some("trace")),
+            "debug from --log-level"
+        );
+        assert_eq!(shown(None, Some("rump=trace")), "rump=trace from RUST_LOG");
+        assert_eq!(shown(None, Some("")), "info from default");
+        assert_eq!(shown(None, None), "info from default");
     }
 
     #[test]

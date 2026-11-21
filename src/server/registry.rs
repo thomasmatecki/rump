@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use super::engine::DnfEngine;
+use super::engine::{DnfEngine, Engine};
 use super::lock;
 use super::space::Space;
 
@@ -23,7 +23,11 @@ impl Registry {
     pub fn open(&self, name: &str) -> Arc<Space> {
         let mut spaces = lock(&self.spaces);
         let space = spaces.entry(name.to_string()).or_insert_with(|| {
-            tracing::info!(space = name, "space opened");
+            tracing::info!(
+                space = name,
+                engine = DnfEngine::NAME,
+                "space opened"
+            );
             Arc::new(Space::new(name, DnfEngine::new()))
         });
         Arc::clone(space)

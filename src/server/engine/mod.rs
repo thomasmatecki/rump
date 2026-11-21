@@ -28,6 +28,9 @@ pub use dnf::DnfEngine;
 /// An engine sees fields by their [`FieldId`]s, never their names: the
 /// space maps names to ids with its schema first.
 pub trait Engine: Send + Sync {
+    /// What the engine is called in logs, e.g. `dnf`.
+    const NAME: &'static str;
+
     /// `INSERT`: stores `document` under `expr`. Fails, storing nothing, if
     /// the engine can't index `expr`.
     fn insert(

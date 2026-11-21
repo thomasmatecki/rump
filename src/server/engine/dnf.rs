@@ -43,6 +43,8 @@ impl DnfEngine {
 }
 
 impl Engine for DnfEngine {
+    const NAME: &'static str = "dnf";
+
     /// Normalizes `expr`, then indexes each of its conjunctions, all
     /// pointing back at `document`. Fails if `expr` expands to more than
     /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS),

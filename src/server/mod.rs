@@ -19,6 +19,8 @@ use clap::Parser;
 
 use crate::core::logging::{self, LogFormat};
 use crate::core::wire::DEFAULT_ADDR;
+use crate::core::wire::frame::MAX_FRAME;
+use crate::core::wire::handshake::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
 
 use crate::server::registry::Registry;
 use crate::server::session::Session;
@@ -63,6 +65,12 @@ pub fn run(args: Args) -> io::Result<()> {
         args.log_format,
         args.log_stdout,
     )?;
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        build = if cfg!(debug_assertions) { "debug" } else { "release" },
+        protocol = %format_args!("{MIN_PROTOCOL_VERSION}-{PROTOCOL_VERSION}"),
+        "starting"
+    );
     let registry = Arc::new(Registry::default());
     // Opened now rather than by the first session, so the log says at
     // startup which space sessions start in.
@@ -73,7 +81,12 @@ pub fn run(args: Args) -> io::Result<()> {
         let runtime = tokio::runtime::Runtime::new()?;
         return runtime.block_on(async {
             let listener = tokio::net::TcpListener::bind(&args.addr).await?;
-            tracing::info!(addr = %listener.local_addr()?, "listening");
+            tracing::info!(
+                addr = %listener.local_addr()?,
+                workers = runtime_workers(),
+                max_frame = MAX_FRAME,
+                "listening"
+            );
             network::serve(listener, registry).await
         });
     }
@@ -83,6 +96,11 @@ pub fn run(args: Args) -> io::Result<()> {
     } else {
         console::run(&session, io::stdin().lock(), io::stdout().lock())
     }
+}
+
+/// How many worker threads the current tokio runtime runs tasks on.
+fn runtime_workers() -> usize {
+    tokio::runtime::Handle::current().metrics().num_workers()
 }
 
 // The server's locks ignore poisoning: a command that panics leaves what it
