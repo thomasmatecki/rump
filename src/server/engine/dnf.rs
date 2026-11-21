@@ -27,6 +27,10 @@ use super::{Engine, FieldAssignment, InvalidExpression};
 pub struct DnfEngine {
     /// Addressed by document id. Never shrinks, and a push never moves
     /// what's there, so `&Document`s stay valid for the engine's life.
+    /// That's why it's a `boxcar::Vec`: it grows by adding buckets, never
+    /// by reallocating, so a push needs only `&self`. A `std` `Vec` moves
+    /// its elements when it grows, so a match's references would need the
+    /// lock held until they're dropped (#57).
     documents: boxcar::Vec<Document>,
     /// What the lock guards.
     state: RwLock<State>,
