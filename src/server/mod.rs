@@ -14,14 +14,17 @@ use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard,
     RwLockWriteGuard,
 };
+use std::time::Duration;
 
 use clap::Parser;
+use clap::builder::RangedU64ValueParser;
 
 use crate::core::logging::{self, LogFormat};
 use crate::core::wire::DEFAULT_ADDR;
 use crate::core::wire::frame::MAX_FRAME;
 use crate::core::wire::handshake::{MIN_PROTOCOL_VERSION, PROTOCOL_VERSION};
 
+use crate::server::network::Limits;
 use crate::server::registry::Registry;
 use crate::server::session::Session;
 
@@ -43,6 +46,35 @@ pub struct Args {
     #[arg(long, default_value = DEFAULT_ADDR)]
     pub addr: String,
 
+    /// The most connections open at once. At the limit, new clients wait
+    /// until one closes.
+    #[arg(
+        long,
+        value_name = "N",
+        default_value_t = network::MAX_CONNECTIONS,
+        value_parser = RangedU64ValueParser::<usize>::new().range(1..),
+    )]
+    pub max_connections: usize,
+
+    /// Close a connection when its client sends nothing for this many
+    /// seconds; 0 never does.
+    #[arg(
+        long,
+        value_name = "SECS",
+        default_value_t = network::IDLE_TIMEOUT.as_secs(),
+    )]
+    pub idle_timeout: u64,
+
+    /// Close a connection when a message takes more than this many seconds
+    /// to arrive, once begun, or to be sent.
+    #[arg(
+        long,
+        value_name = "SECS",
+        default_value_t = network::FRAME_DEADLINE.as_secs(),
+        value_parser = RangedU64ValueParser::<u64>::new().range(1..),
+    )]
+    pub frame_deadline: u64,
+
     /// What to log: `off`, `error`, `warn`, `info`, `debug` or `trace`, or
     /// a level per module (`rump=debug,tokio=warn`). Defaults to `info`, or
     /// `warn` with `--console`, so log lines don't interleave with the
@@ -57,6 +89,18 @@ pub struct Args {
     /// Write log lines to stdout as well as stderr.
     #[arg(long)]
     pub log_stdout: bool,
+}
+
+impl Args {
+    /// The network server's limits, as the options set them.
+    pub fn limits(&self) -> Limits {
+        Limits {
+            max_connections: self.max_connections,
+            idle_timeout: (self.idle_timeout > 0)
+                .then(|| Duration::from_secs(self.idle_timeout)),
+            frame_deadline: Duration::from_secs(self.frame_deadline),
+        }
+    }
 }
 
 /// One [`Registry`] of spaces for the life of the process, whichever mode
@@ -84,15 +128,19 @@ pub fn run(args: Args) -> io::Result<()> {
     if !args.console {
         // A thread per core, each running connections' tasks.
         let runtime = tokio::runtime::Runtime::new()?;
+        let limits = args.limits();
         return runtime.block_on(async {
             let listener = tokio::net::TcpListener::bind(&args.addr).await?;
             tracing::info!(
                 addr = %listener.local_addr()?,
                 workers = runtime_workers(),
                 max_frame = MAX_FRAME,
+                max_connections = limits.max_connections,
+                idle_timeout = ?limits.idle_timeout,
+                frame_deadline = ?limits.frame_deadline,
                 "listening"
             );
-            network::serve(listener, registry).await
+            network::serve(listener, registry, limits).await
         });
     }
     let session = Session::new(&registry);

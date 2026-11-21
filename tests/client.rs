@@ -45,7 +45,12 @@ fn server() -> SocketAddr {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         runtime.block_on(async {
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-            network::serve(listener, Arc::new(Registry::default())).await
+            network::serve(
+                listener,
+                Arc::new(Registry::default()),
+                Default::default(),
+            )
+            .await
         })
     });
     addr
