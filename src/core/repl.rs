@@ -1,9 +1,10 @@
 //! A prompt that reads one command at a time, parses it, and hands it to
-//! the caller to run and print: the server's `--console` runs it against a
+//! a [`Shell`] to run and print: the server's `--console` runs it against a
 //! session, the client sends it to a server.
 //!
-//! On a terminal, [`run_interactive`] gives line editing, history (saved to
-//! `~/.rump_history`), hints from history, keyword completion on Tab, and
+//! On a terminal, [`run_interactive`] gives line editing, history (kept
+//! in `~/.rump_history` if asked), hints from history, keyword completion
+//! on Tab, and
 //! continuation lines while a `{`, `(` or `'` is open. Piped input goes
 //! through [`run`], one command per line. Either way, blank lines and `#`
 //! comments are skipped, and a line that doesn't parse prints its error
@@ -26,35 +27,47 @@ use crate::core::lexer::COMMAND_KEYWORDS;
 
 const HISTORY_FILE: &str = ".rump_history";
 
-/// Reads commands from `input` until it ends, writing `prompt()` before
-/// each, and has `execute` run each one and print its result to `output`.
+/// What a REPL runs commands against.
+pub trait Shell {
+    /// Written before each line, so it can change between commands.
+    fn prompt(&self) -> String;
+
+    /// Runs `command` and prints its result to `output`.
+    fn execute<W: Write>(
+        &mut self,
+        command: Command<'_>,
+        output: &mut W,
+    ) -> io::Result<()>;
+}
+
+/// Reads commands from `input` until it ends, writing `shell`'s prompt
+/// before each, and has `shell` run each one and print its result to
+/// `output`.
 pub fn run<W: Write>(
+    shell: &mut impl Shell,
     input: impl BufRead,
     mut output: W,
-    prompt: impl Fn() -> String,
-    mut execute: impl FnMut(Command<'_>, &mut W) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut lines = input.lines();
     let parser = CommandParser::new();
     loop {
-        write!(output, "{}", prompt())?;
+        write!(output, "{}", shell.prompt())?;
         output.flush()?;
         let Some(line) = lines.next().transpose()? else {
             writeln!(output)?;
             return Ok(());
         };
-        parse_and(&parser, &line, &mut output, &mut execute)?;
+        parse_and(&parser, &line, &mut output, shell)?;
     }
 }
 
 /// Like [`run`], on the terminal through a line editor, printing to
-/// stdout. Ctrl-C, or Ctrl-D on an empty line, exits.
+/// stdout. Ctrl-C, or Ctrl-D on an empty line, exits. Up-arrow recalls
+/// earlier lines; with `history`, also those of earlier runs, loaded from
+/// `~/.rump_history` and saved back on exit.
 pub fn run_interactive(
-    prompt: impl Fn() -> String,
-    mut execute: impl FnMut(
-        Command<'_>,
-        &mut io::StdoutLock<'static>,
-    ) -> io::Result<()>,
+    shell: &mut impl Shell,
+    history: bool,
 ) -> io::Result<()> {
     let config = Config::builder()
         .auto_add_history(true)
@@ -67,7 +80,7 @@ pub fn run_interactive(
         Editor::with_config(config).map_err(io::Error::other)?;
     editor.set_helper(Some(CommandHelper::default()));
 
-    let history = history_path();
+    let history = history.then(history_path).flatten();
     if let Some(path) = &history {
         // Missing on first run.
         let _ = editor.load_history(path);
@@ -76,8 +89,8 @@ pub fn run_interactive(
     let mut output = io::stdout().lock();
     let parser = CommandParser::new();
     loop {
-        match editor.readline(&prompt()) {
-            Ok(line) => parse_and(&parser, &line, &mut output, &mut execute)?,
+        match editor.readline(&shell.prompt()) {
+            Ok(line) => parse_and(&parser, &line, &mut output, shell)?,
             Err(ReadlineError::Interrupted | ReadlineError::Eof) => break,
             Err(e) => return Err(io::Error::other(e)),
         }
@@ -91,20 +104,20 @@ pub fn run_interactive(
     Ok(())
 }
 
-/// Parses `line` and has `execute` run it, or prints why it doesn't
-/// parse. Blank lines and `#` comments are skipped.
-fn parse_and<W: Write>(
+/// Parses `line` and has `shell` run it, or prints why it doesn't parse.
+/// Blank lines and `#` comments are skipped.
+fn parse_and(
     parser: &CommandParser,
     line: &str,
-    output: &mut W,
-    execute: &mut impl FnMut(Command<'_>, &mut W) -> io::Result<()>,
+    output: &mut impl Write,
+    shell: &mut impl Shell,
 ) -> io::Result<()> {
     let line = line.trim();
     if line.is_empty() || line.starts_with('#') {
         return Ok(());
     }
     match parser.parse_str(line) {
-        Ok(command) => execute(command, output),
+        Ok(command) => shell.execute(command, output),
         // TODO(#62): `syntax error[code]:` with a caret under the spot.
         Err(error) => writeln!(output, "error: invalid command: {error}"),
     }
@@ -233,25 +246,37 @@ mod tests {
         assert_eq!(names, expected);
     }
 
+    /// Records the commands it's given.
+    #[derive(Default)]
+    struct Recorder {
+        seen: Vec<String>,
+    }
+
+    impl Shell for Recorder {
+        fn prompt(&self) -> String {
+            "> ".into()
+        }
+
+        fn execute<W: Write>(
+            &mut self,
+            command: Command<'_>,
+            output: &mut W,
+        ) -> io::Result<()> {
+            self.seen.push(format!("{command:?}"));
+            writeln!(output, "ran")
+        }
+    }
+
     /// Blank lines and comments are skipped, a line that doesn't parse
-    /// prints its error, and the rest reach `execute` parsed, each after a
+    /// prints its error, and the rest reach the shell parsed, each after a
     /// prompt.
     #[test]
     fn runs_each_parsed_line() {
         let input = "MATCH {a=1}\n\n# note\nMATCH {\nDESCRIBE\n";
         let mut output = Vec::new();
-        let mut seen = Vec::new();
-        run(
-            input.as_bytes(),
-            &mut output,
-            || "> ".into(),
-            |c, out| {
-                seen.push(format!("{c:?}"));
-                writeln!(out, "ran")
-            },
-        )
-        .unwrap();
-        assert_eq!(seen.len(), 2);
+        let mut recorder = Recorder::default();
+        run(&mut recorder, input.as_bytes(), &mut output).unwrap();
+        assert_eq!(recorder.seen.len(), 2);
         let output = String::from_utf8(output).unwrap();
         assert!(output.starts_with("> ran\n> > > error: invalid command"));
         assert!(output.ends_with("> ran\n> \n"));

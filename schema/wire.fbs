@@ -210,6 +210,9 @@ table Welcome {
   version: ushort;
   /// The server's name and version, for logs.
   server: string;
+  /// The space the session starts in, for the client's prompt. Absent from
+  /// servers older than the field.
+  space: string;
 }
 
 /// What came of a request. New replies go at the end, as for `Command`.

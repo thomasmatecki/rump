@@ -34,6 +34,11 @@ pub struct Args {
     #[arg(long)]
     pub console: bool,
 
+    /// Keep the console's lines in `~/.rump_history`, so up-arrow recalls
+    /// them in later runs. Without it, only this run's lines are recalled.
+    #[arg(long, requires = "console")]
+    pub console_history: bool,
+
     /// The address to listen on.
     #[arg(long, default_value = DEFAULT_ADDR)]
     pub addr: String,
@@ -92,7 +97,7 @@ pub fn run(args: Args) -> io::Result<()> {
     }
     let session = Session::new(&registry);
     if io::stdin().is_terminal() {
-        console::run_interactive(&session)
+        console::run_interactive(&session, args.console_history)
     } else {
         console::run(&session, io::stdin().lock(), io::stdout().lock())
     }
