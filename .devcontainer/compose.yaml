@@ -9,6 +9,9 @@ services:
     image: mcr.microsoft.com/devcontainers/rust:latest
     volumes:
       - ..:/workspaces/rump:cached
+      # The host's Docker engine, for the docker-outside-of-docker feature,
+      # which serves it to the container's user at /var/run/docker.sock.
+      - /var/run/docker.sock:/var/run/docker-host.sock
     # Keeps the container up for the editor to attach to.
     command: sleep infinity
     environment:
