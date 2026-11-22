@@ -408,6 +408,8 @@ impl<'a> MatchList<'a> {
 
 impl Iterator for MatchList<'_> {
     type Item = ConjunctionId;
+    /// The meat and potatoes.
+    ///
     /// Returns the next conjunction id in this bucket that matches, in
     /// ascending id order, or `None` once no more can.
     ///
