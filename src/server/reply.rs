@@ -9,11 +9,11 @@
 use flatbuffers::{FlatBufferBuilder, UnionWIPOffset, WIPOffset};
 
 use crate::core::expr::error::ExprError;
-use crate::core::schema::{Described, Type};
+use crate::core::schema::{Attribute, Described, Type};
 use crate::core::wire::{self, DecodeError, Reason};
 
 use super::engine::Response;
-use super::space::ExecuteError;
+use super::space::{ExecuteError, Space};
 
 /// Writes the reply to a request that ran, as `result`, and returns it.
 pub fn encode_reply<'b>(
@@ -46,17 +46,19 @@ pub fn encode_welcome<'b>(
     fbb: &'b mut FlatBufferBuilder<'_>,
     version: u16,
     server: &str,
-    space: &str,
+    space: &Space,
 ) -> &'b [u8] {
     fbb.reset();
     let server = Some(fbb.create_string(server));
-    let space = Some(fbb.create_string(space));
+    let epoch = space.epoch();
+    let space = Some(fbb.create_string(&space.name));
     let welcome = wire::Welcome::create(
         fbb,
         &wire::WelcomeArgs {
             version,
             server,
             space,
+            epoch,
         },
     );
     finish(fbb, wire::Reply::Welcome, welcome.as_union_value())
@@ -68,8 +70,12 @@ fn encode_response<'b>(
 ) -> &'b [u8] {
     fbb.reset();
     let (reply_type, reply) = match response {
-        Response::Inserted => {
-            let inserted = wire::Inserted::create(fbb, &wire::InsertedArgs {});
+        Response::Inserted { added } => {
+            // Most `INSERT`s add nothing: leave the vector out.
+            let added =
+                (!added.is_empty()).then(|| encode_attributes(fbb, added));
+            let inserted =
+                wire::Inserted::create(fbb, &wire::InsertedArgs { added });
             (wire::Reply::Inserted, inserted.as_union_value())
         }
         Response::Documents(documents) => {
@@ -96,8 +102,28 @@ fn encode_schema<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
     schema: &Described,
 ) -> WIPOffset<wire::Described<'fbb>> {
-    let attributes: Vec<_> = schema
-        .attributes
+    let attributes = Some(encode_attributes(fbb, &schema.attributes));
+    wire::Described::create(
+        fbb,
+        &wire::DescribedArgs {
+            attributes,
+            epoch: schema.epoch,
+        },
+    )
+}
+
+type Attributes<'fbb> = WIPOffset<
+    flatbuffers::Vector<
+        'fbb,
+        flatbuffers::ForwardsUOffset<wire::Attribute<'fbb>>,
+    >,
+>;
+
+fn encode_attributes<'fbb>(
+    fbb: &mut FlatBufferBuilder<'fbb>,
+    attributes: &[Attribute],
+) -> Attributes<'fbb> {
+    let attributes: Vec<_> = attributes
         .iter()
         .map(|a| {
             let name = Some(fbb.create_string(&a.name));
@@ -105,11 +131,17 @@ fn encode_schema<'fbb>(
                 Type::String => wire::AttributeType::String,
                 Type::Integer => wire::AttributeType::Integer,
             };
-            wire::Attribute::create(fbb, &wire::AttributeArgs { name, kind })
+            wire::Attribute::create(
+                fbb,
+                &wire::AttributeArgs {
+                    name,
+                    kind,
+                    id: a.id.get(),
+                },
+            )
         })
         .collect();
-    let attributes = Some(fbb.create_vector(&attributes));
-    wire::Described::create(fbb, &wire::DescribedArgs { attributes })
+    fbb.create_vector(&attributes)
 }
 
 fn finish<'b>(
@@ -168,13 +200,41 @@ mod tests {
         encode_reply(fbb, &space.execute(command));
     }
 
+    /// Each attribute's name, type and id.
+    fn attributes<'a>(
+        attributes: flatbuffers::Vector<
+            'a,
+            flatbuffers::ForwardsUOffset<wire::Attribute<'a>>,
+        >,
+    ) -> Vec<(&'a str, wire::AttributeType, u32)> {
+        attributes
+            .iter()
+            .map(|a| (a.name(), a.kind(), a.id()))
+            .collect()
+    }
+
+    /// With the attributes it added and their ids, and only those: none
+    /// once the schema has them.
     #[test]
-    fn an_insert_replies_inserted() {
+    fn an_insert_replies_with_the_attributes_it_added() {
         let space = Space::new("s", DnfEngine::new());
         let mut fbb = FlatBufferBuilder::new();
+        let int = wire::AttributeType::Integer;
+        let string = wire::AttributeType::String;
+
         reply(&mut fbb, &space, "INSERT a = 1 MATCHING {id=1}");
         let response = root_as_response(fbb.finished_data()).unwrap();
-        assert!(response.reply_as_inserted().is_some());
+        let added = response.reply_as_inserted().unwrap().added().unwrap();
+        assert_eq!(attributes(added), [("a", int, 0)]);
+
+        reply(&mut fbb, &space, "INSERT a = 2 AND b = 'x' MATCHING {id=2}");
+        let response = root_as_response(fbb.finished_data()).unwrap();
+        let added = response.reply_as_inserted().unwrap().added().unwrap();
+        assert_eq!(attributes(added), [("b", string, 1)]);
+
+        reply(&mut fbb, &space, "INSERT b = 'y' MATCHING {id=3}");
+        let response = root_as_response(fbb.finished_data()).unwrap();
+        assert!(response.reply_as_inserted().unwrap().added().is_none());
     }
 
     /// The matching documents, fields in written order.
@@ -211,20 +271,29 @@ mod tests {
         reply(&mut fbb, &space, "DESCRIBE");
 
         let response = root_as_response(fbb.finished_data()).unwrap();
-        let attributes: Vec<_> = response
-            .reply_as_described()
-            .unwrap()
-            .attributes()
-            .iter()
-            .map(|a| (a.name(), a.kind()))
-            .collect();
+        let described = response.reply_as_described().unwrap();
+        // By name, each with the id it got: `age` and `city` were added in
+        // that order.
         assert_eq!(
-            attributes,
+            attributes(described.attributes()),
             [
-                ("age", wire::AttributeType::Integer),
-                ("city", wire::AttributeType::String)
+                ("age", wire::AttributeType::Integer, 0),
+                ("city", wire::AttributeType::String, 1)
             ]
         );
+        assert_eq!(described.epoch(), space.epoch());
+    }
+
+    #[test]
+    fn a_welcome_gives_the_space_and_its_epoch() {
+        let space = Space::new("s", DnfEngine::new());
+        let mut fbb = FlatBufferBuilder::new();
+        let response =
+            root_as_response(encode_welcome(&mut fbb, 1, "rump", &space))
+                .unwrap();
+        let welcome = response.reply_as_welcome().unwrap();
+        assert_eq!(welcome.space(), Some("s"));
+        assert_eq!(welcome.epoch(), space.epoch());
     }
 
     #[test]

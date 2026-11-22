@@ -103,7 +103,9 @@ mod tests {
 
     use super::*;
     use crate::core::wire::Reason;
+    use crate::server::engine::DnfEngine;
     use crate::server::network;
+    use crate::server::space::Space;
 
     /// Runs the server's handshake on one end of an in-memory stream, and
     /// `client` on the other.
@@ -113,10 +115,9 @@ mod tests {
         let (mut c, mut s) = duplex(1024);
         let mut buf = Vec::new();
         let mut fbb = FlatBufferBuilder::new();
+        let space = Space::new("default", DnfEngine::new());
         tokio::join!(
-            network::handshake(
-                &mut s, &mut buf, &mut fbb, "default", MAX_FRAME
-            ),
+            network::handshake(&mut s, &mut buf, &mut fbb, &space, MAX_FRAME),
             client(&mut c)
         )
     }
