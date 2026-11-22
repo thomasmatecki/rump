@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795305514638,
+  "lastUpdate": 1795311090977,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -4212,6 +4212,114 @@ window.BENCHMARK_DATA = {
             "value": 70.18,
             "unit": "% of baseline",
             "extra": "head 29.4 µs, baseline 42.0 µs, noise 0.7%, AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3c4bd29c6adc2b10e1f0f8471d5e7132cd4bfb31",
+          "message": "[performance] Execute commands in block_in_place off the I/O workers (#70)\n\n* [performance] Execute commands in block_in_place off the I/O workers\n\nA command waiting for a space's lock blocked its tokio worker, so as\nmany waiting commands as workers stalled every connection, including\nthose on other spaces and new handshakes. Running Session::execute in\nblock_in_place lets the runtime move the worker's other tasks to another\nthread while it waits. On a current-thread runtime, where block_in_place\npanics, commands still run directly.\n\nFixes #58\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* refactor",
+          "timestamp": "2026-11-22T01:23:30Z",
+          "tree_id": "52a046a5e5401f127835e3746b77be9cf2241b97",
+          "url": "https://github.com/thomasmatecki/rump/commit/3c4bd29c6adc2b10e1f0f8471d5e7132cd4bfb31"
+        },
+        "date": 1795311090371,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 75,
+            "unit": "% of baseline",
+            "extra": "head 3,197.0 µs, baseline 4,262.7 µs, noise 0.5%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 61.48,
+            "unit": "% of baseline",
+            "extra": "head 3,129.9 µs, baseline 5,090.7 µs, noise 2.2%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 34.73,
+            "unit": "% of baseline",
+            "extra": "head 328.8 µs, baseline 946.8 µs, noise 4.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 29.85,
+            "unit": "% of baseline",
+            "extra": "head 2,700.0 µs, baseline 9,044.5 µs, noise 4.0%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 31.99,
+            "unit": "% of baseline",
+            "extra": "head 29,598.6 µs, baseline 92,526.5 µs, noise 4.3%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 88.76,
+            "unit": "% of baseline",
+            "extra": "head 5.8 µs, baseline 6.5 µs, noise 4.0%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 83.85,
+            "unit": "% of baseline",
+            "extra": "head 44.4 µs, baseline 52.9 µs, noise 2.9%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 91.33,
+            "unit": "% of baseline",
+            "extra": "head 1,044.0 µs, baseline 1,143.1 µs, noise 0.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 80.23,
+            "unit": "% of baseline",
+            "extra": "head 249.0 µs, baseline 310.4 µs, noise 1.8%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 84.88,
+            "unit": "% of baseline",
+            "extra": "head 2,554.7 µs, baseline 3,009.9 µs, noise 0.6%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 85.72,
+            "unit": "% of baseline",
+            "extra": "head 22,846.7 µs, baseline 26,652.6 µs, noise 0.1%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 84.9,
+            "unit": "% of baseline",
+            "extra": "head 0.3 µs, baseline 0.4 µs, noise 1.7%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 69.83,
+            "unit": "% of baseline",
+            "extra": "head 1.6 µs, baseline 2.3 µs, noise 0.4%, AMD EPYC 9V45 96-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 73.52,
+            "unit": "% of baseline",
+            "extra": "head 17.4 µs, baseline 23.6 µs, noise 0.3%, AMD EPYC 9V45 96-Core Processor"
           }
         ]
       }
