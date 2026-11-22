@@ -107,6 +107,14 @@ table Field {
   string: string;
 }
 
+/// A `Field` named by its id in the space's schema rather than by name:
+/// see `Match.by_id`.
+table IdField {
+  id: uint;
+  int: long = null;
+  string: string;
+}
+
 /// What an `INSERT` stores and a `MATCH` returns, fields in written order.
 table Document {
   fields: [Field];
@@ -125,6 +133,13 @@ table Insert {
 /// `MATCH tag='a', tag='b'` is two fields with the key `tag`.
 table Match {
   assignment: [Field] (required);
+  /// More of the assignment, by the ids `Described` and `Inserted` gave:
+  /// the server needn't look their names up. Protocol version 2: an older
+  /// server would ignore them and match without them.
+  by_id: [IdField];
+  /// The epoch of the space the ids are from, required with `by_id`. A
+  /// space with another epoch fails the request with `StaleSchema`.
+  epoch: ulong = null;
 }
 
 /// `DESCRIBE [<space>]`: the schema of `space`, or of the session's space
@@ -213,6 +228,11 @@ enum Reason : ubyte {
   UnsupportedVersion,
   /// A `MATCH` named an attribute the space's schema doesn't have.
   NoSuchField,
+  /// A `MATCH` used ids from another epoch of the space: the client's ids
+  /// are stale. It should `DESCRIBE` again and retry.
+  StaleSchema,
+  /// A `MATCH` used an id past the end of the space's schema.
+  UnknownField,
 }
 
 /// The request did nothing.

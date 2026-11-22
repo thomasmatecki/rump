@@ -293,16 +293,18 @@ impl ::flatbuffers::SimpleToVerifyInSlice for AttributeType {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REASON: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_REASON: u8 = 5;
+pub const ENUM_MAX_REASON: u8 = 7;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_REASON: [Reason; 6] = [
+pub const ENUM_VALUES_REASON: [Reason; 8] = [
   Reason::BadRequest,
   Reason::TypeMismatch,
   Reason::InvalidExpression,
   Reason::NoSuchSpace,
   Reason::UnsupportedVersion,
   Reason::NoSuchField,
+  Reason::StaleSchema,
+  Reason::UnknownField,
 ];
 
 /// Why a request failed, for clients to act on; `Failed.message` says it
@@ -326,9 +328,14 @@ impl Reason {
   pub const UnsupportedVersion: Self = Self(4);
   /// A `MATCH` named an attribute the space's schema doesn't have.
   pub const NoSuchField: Self = Self(5);
+  /// A `MATCH` used ids from another epoch of the space: the client's ids
+  /// are stale. It should `DESCRIBE` again and retry.
+  pub const StaleSchema: Self = Self(6);
+  /// A `MATCH` used an id past the end of the space's schema.
+  pub const UnknownField: Self = Self(7);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 5;
+  pub const ENUM_MAX: u8 = 7;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::BadRequest,
     Self::TypeMismatch,
@@ -336,6 +343,8 @@ impl Reason {
     Self::NoSuchSpace,
     Self::UnsupportedVersion,
     Self::NoSuchField,
+    Self::StaleSchema,
+    Self::UnknownField,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -346,6 +355,8 @@ impl Reason {
       Self::NoSuchSpace => Some("NoSuchSpace"),
       Self::UnsupportedVersion => Some("UnsupportedVersion"),
       Self::NoSuchField => Some("NoSuchField"),
+      Self::StaleSchema => Some("StaleSchema"),
+      Self::UnknownField => Some("UnknownField"),
       _ => None,
     }
   }
@@ -1199,6 +1210,138 @@ impl ::core::fmt::Debug for Field<'_> {
       ds.finish()
   }
 }
+pub enum IdFieldOffset {}
+#[derive(Copy, Clone, PartialEq)]
+
+/// A `Field` named by its id in the space's schema rather than by name:
+/// see `Match.by_id`.
+pub struct IdField<'a> {
+  pub _tab: ::flatbuffers::Table<'a>,
+}
+
+impl<'a> ::flatbuffers::Follow<'a> for IdField<'a> {
+  type Inner = IdField<'a>;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
+  }
+}
+
+impl<'a> IdField<'a> {
+  pub const VT_ID: ::flatbuffers::VOffsetT = 4;
+  pub const VT_INT: ::flatbuffers::VOffsetT = 6;
+  pub const VT_STRING: ::flatbuffers::VOffsetT = 8;
+
+  #[inline]
+  pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
+    IdField { _tab: table }
+  }
+  #[allow(unused_mut)]
+  pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
+    _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
+    args: &'args IdFieldArgs<'args>
+  ) -> ::flatbuffers::WIPOffset<IdField<'bldr>> {
+    let mut builder = IdFieldBuilder::new(_fbb);
+    if let Some(x) = args.int { builder.add_int(x); }
+    if let Some(x) = args.string { builder.add_string(x); }
+    builder.add_id(args.id);
+    builder.finish()
+  }
+
+
+  #[inline]
+  pub fn id(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(IdField::VT_ID, Some(0)).unwrap()}
+  }
+  #[inline]
+  pub fn int(&self) -> Option<i64> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<i64>(IdField::VT_INT, None)}
+  }
+  #[inline]
+  pub fn string(&self) -> Option<&'a str> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(IdField::VT_STRING, None)}
+  }
+}
+
+impl ::flatbuffers::Verifiable for IdField<'_> {
+  #[inline]
+  fn run_verifier(
+    v: &mut ::flatbuffers::Verifier, pos: usize
+  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
+    v.visit_table(pos)?
+     .visit_field::<u32>("id", Self::VT_ID, false)?
+     .visit_field::<i64>("int", Self::VT_INT, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("string", Self::VT_STRING, false)?
+     .finish();
+    Ok(())
+  }
+}
+pub struct IdFieldArgs<'a> {
+    pub id: u32,
+    pub int: Option<i64>,
+    pub string: Option<::flatbuffers::WIPOffset<&'a str>>,
+}
+impl<'a> Default for IdFieldArgs<'a> {
+  #[inline]
+  fn default() -> Self {
+    IdFieldArgs {
+      id: 0,
+      int: None,
+      string: None,
+    }
+  }
+}
+
+pub struct IdFieldBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+  fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
+  start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
+}
+impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> IdFieldBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_id(&mut self, id: u32) {
+    self.fbb_.push_slot::<u32>(IdField::VT_ID, id, 0);
+  }
+  #[inline]
+  pub fn add_int(&mut self, int: i64) {
+    self.fbb_.push_slot_always::<i64>(IdField::VT_INT, int);
+  }
+  #[inline]
+  pub fn add_string(&mut self, string: ::flatbuffers::WIPOffset<&'b  str>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(IdField::VT_STRING, string);
+  }
+  #[inline]
+  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> IdFieldBuilder<'a, 'b, A> {
+    let start = _fbb.start_table();
+    IdFieldBuilder {
+      fbb_: _fbb,
+      start_: start,
+    }
+  }
+  #[inline]
+  pub fn finish(self) -> ::flatbuffers::WIPOffset<IdField<'a>> {
+    let o = self.fbb_.end_table(self.start_);
+    ::flatbuffers::WIPOffset::new(o.value())
+  }
+}
+
+impl ::core::fmt::Debug for IdField<'_> {
+  fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+    let mut ds = f.debug_struct("IdField");
+      ds.field("id", &self.id());
+      ds.field("int", &self.int());
+      ds.field("string", &self.string());
+      ds.finish()
+  }
+}
 pub enum DocumentOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
@@ -1432,6 +1575,8 @@ impl<'a> ::flatbuffers::Follow<'a> for Match<'a> {
 
 impl<'a> Match<'a> {
   pub const VT_ASSIGNMENT: ::flatbuffers::VOffsetT = 4;
+  pub const VT_BY_ID: ::flatbuffers::VOffsetT = 6;
+  pub const VT_EPOCH: ::flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -1443,6 +1588,8 @@ impl<'a> Match<'a> {
     args: &'args MatchArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Match<'bldr>> {
     let mut builder = MatchBuilder::new(_fbb);
+    if let Some(x) = args.epoch { builder.add_epoch(x); }
+    if let Some(x) = args.by_id { builder.add_by_id(x); }
     if let Some(x) = args.assignment { builder.add_assignment(x); }
     builder.finish()
   }
@@ -1455,6 +1602,25 @@ impl<'a> Match<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field>>>>(Match::VT_ASSIGNMENT, None).unwrap()}
   }
+  /// More of the assignment, by the ids `Described` and `Inserted` gave:
+  /// the server needn't look their names up. Protocol version 2: an older
+  /// server would ignore them and match without them.
+  #[inline]
+  pub fn by_id(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField>>>>(Match::VT_BY_ID, None)}
+  }
+  /// The epoch of the space the ids are from, required with `by_id`. A
+  /// space with another epoch fails the request with `StaleSchema`.
+  #[inline]
+  pub fn epoch(&self) -> Option<u64> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(Match::VT_EPOCH, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Match<'_> {
@@ -1464,18 +1630,24 @@ impl ::flatbuffers::Verifiable for Match<'_> {
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Field>>>>("assignment", Self::VT_ASSIGNMENT, true)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<IdField>>>>("by_id", Self::VT_BY_ID, false)?
+     .visit_field::<u64>("epoch", Self::VT_EPOCH, false)?
      .finish();
     Ok(())
   }
 }
 pub struct MatchArgs<'a> {
     pub assignment: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>>>,
+    pub by_id: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField<'a>>>>>,
+    pub epoch: Option<u64>,
 }
 impl<'a> Default for MatchArgs<'a> {
   #[inline]
   fn default() -> Self {
     MatchArgs {
       assignment: None, // required field
+      by_id: None,
+      epoch: None,
     }
   }
 }
@@ -1488,6 +1660,14 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> MatchBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_assignment(&mut self, assignment: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Field<'b >>>>) {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_ASSIGNMENT, assignment);
+  }
+  #[inline]
+  pub fn add_by_id(&mut self, by_id: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<IdField<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_BY_ID, by_id);
+  }
+  #[inline]
+  pub fn add_epoch(&mut self, epoch: u64) {
+    self.fbb_.push_slot_always::<u64>(Match::VT_EPOCH, epoch);
   }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> MatchBuilder<'a, 'b, A> {
@@ -1509,6 +1689,8 @@ impl ::core::fmt::Debug for Match<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Match");
       ds.field("assignment", &self.assignment());
+      ds.field("by_id", &self.by_id());
+      ds.field("epoch", &self.epoch());
       ds.finish()
   }
 }

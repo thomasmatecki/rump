@@ -168,6 +168,8 @@ impl ExecuteError {
             ExecuteError::Engine(_) => Reason::InvalidExpression,
             ExecuteError::NoSuchSpace(_) => Reason::NoSuchSpace,
             ExecuteError::NoSuchField(_) => Reason::NoSuchField,
+            ExecuteError::StaleSchema => Reason::StaleSchema,
+            ExecuteError::UnknownField(_) => Reason::UnknownField,
         }
     }
 }

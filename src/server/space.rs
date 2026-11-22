@@ -12,7 +12,7 @@ use crate::core::assignment::KeyValue;
 use crate::core::commands::Command;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::schema::{
-    Attribute, Described, FieldId, Schema, TypeMismatch,
+    Attribute, Described, FieldId, Schema, Type, TypeMismatch,
 };
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
@@ -55,6 +55,12 @@ pub enum ExecuteError {
     /// A `DESCRIBE` named a space that isn't open.
     #[error("no space named {0}")]
     NoSuchSpace(String),
+    /// A `MATCH` used ids from another epoch of the space.
+    #[error("field ids are from another epoch of the space")]
+    StaleSchema,
+    /// A `MATCH` used an id past the end of the schema.
+    #[error("no field with id {}", .0.get())]
+    UnknownField(FieldId),
 }
 
 impl<E: Engine> Space<E> {
@@ -97,8 +103,15 @@ impl<E: Engine> Space<E> {
                 self.engine.insert(expr, document)?;
                 Ok(Response::Inserted { added })
             }
-            Command::Match { assignment } => {
-                let assignment = self.resolve(&assignment)?;
+            Command::Match {
+                assignment,
+                by_id,
+                epoch,
+            } => {
+                if !by_id.is_empty() && epoch != Some(self.epoch) {
+                    return Err(ExecuteError::StaleSchema);
+                }
+                let assignment = self.resolve(&assignment, &by_id)?;
                 Ok(Response::Documents(self.engine.match_(&assignment)))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
@@ -154,48 +167,63 @@ impl<E: Engine> Space<E> {
     }
 
     /// `assignment` with each field name replaced by its id, leaving out
-    /// the names the schema doesn't have: no stored expression tests them.
-    /// Fails on the first value of a type other than its field's.
+    /// the names the schema doesn't have: no stored expression tests them,
+    /// then `by_id`, whose ids are checked against the schema. Fails on the
+    /// first value of a type other than its field's, or on an id the schema
+    /// doesn't have.
     #[tracing::instrument(level = "debug", skip_all)]
     fn resolve<'a>(
         &self,
         assignment: &[KeyValue<'a, &str>],
+        by_id: &[KeyValue<'a, FieldId>],
     ) -> Result<Vec<KeyValue<'a, FieldId>>, ExecuteError> {
         let schema = read(&self.schema);
 
-        assignment
-            .iter()
-            .filter_map(|kv| {
-                let field = schema.field(kv.key)?;
-                // TODO(#54): strict mode: fail on a field the schema doesn't have rather than leave it out:
-                //                .ok_or_else(|| {
-                //                    ExecuteError::NoSuchField(kv.key.to_string())
-                //                })?;
-
-                let expected = *field.ty();
-                let actual = kv.value.ty();
-                if expected != actual {
-                    debug!(
-                        attribute = %kv.key,
-                        expected = ?expected,
-                        actual = ?actual,
-                        "type mismatch"
-                    );
-                    return Some(Err(TypeMismatch {
-                        attribute: kv.key.to_string(),
-                        expected,
-                        actual,
-                    }
-                    .into()));
-                }
-
-                Some(Ok(KeyValue {
-                    key: field.id(),
-                    value: kv.value,
-                }))
-            })
-            .collect()
+        let by_name = assignment.iter().filter_map(|kv| {
+            let field = schema.field(kv.key)?;
+            // TODO(#54): strict mode: fail on a field the schema doesn't have rather than leave it out:
+            //                .ok_or_else(|| {
+            //                    ExecuteError::NoSuchField(kv.key.to_string())
+            //                })?;
+            Some(typed(kv.key, field.id(), *field.ty(), kv))
+        });
+        let by_id = by_id.iter().map(|kv| {
+            let (name, ty) = schema
+                .by_id(kv.key)
+                .ok_or(ExecuteError::UnknownField(kv.key))?;
+            typed(name, kv.key, ty, kv)
+        });
+        by_name.chain(by_id).collect()
     }
+}
+
+/// `kv` keyed by `id`, the id of the attribute `name` of type `expected`,
+/// or a mismatch if its value has another type.
+fn typed<'a, K>(
+    name: &str,
+    id: FieldId,
+    expected: Type,
+    kv: &KeyValue<'a, K>,
+) -> Result<KeyValue<'a, FieldId>, ExecuteError> {
+    let actual = kv.value.ty();
+    if expected != actual {
+        debug!(
+            attribute = %name,
+            expected = ?expected,
+            actual = ?actual,
+            "type mismatch"
+        );
+        return Err(TypeMismatch {
+            attribute: name.to_string(),
+            expected,
+            actual,
+        }
+        .into());
+    }
+    Ok(KeyValue {
+        key: id,
+        value: kv.value,
+    })
 }
 
 #[cfg(test)]
@@ -211,6 +239,72 @@ mod tests {
             Ok(response) => response.to_string(),
             Err(error) => format!("error: {error}"),
         }
+    }
+
+    /// A `MATCH` of `by_id`, with the ids from epoch `epoch`.
+    fn match_by_id(
+        space: &Space,
+        by_id: Vec<KeyValue<'_, FieldId>>,
+        epoch: u64,
+    ) -> String {
+        let command = Command::Match {
+            assignment: Vec::new(),
+            by_id,
+            epoch: Some(epoch),
+        };
+        match space.execute(command) {
+            Ok(response) => response.to_string(),
+            Err(error) => format!("error: {error}"),
+        }
+    }
+
+    /// By id, as by name: `a` is field 0, `b` field 1.
+    #[test]
+    fn a_match_by_id_finds_what_one_by_name_does() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT a = 1 AND b = 'x' MATCHING {id=1}");
+        let both = vec![
+            KeyValue::new(FieldId::new(0), 1),
+            KeyValue::new(FieldId::new(1), "x"),
+        ];
+        assert_eq!(
+            match_by_id(&space, both, space.epoch()),
+            run(&space, "MATCH {a=1, b='x'}")
+        );
+        assert_eq!(
+            match_by_id(
+                &space,
+                vec![KeyValue::new(FieldId::new(0), 1)],
+                space.epoch()
+            ),
+            "<<[\n]"
+        );
+    }
+
+    /// Ids from another epoch, an id past the schema, and a value of the
+    /// wrong type are refused.
+    #[test]
+    fn a_match_by_id_checks_the_ids() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT a = 1 MATCHING {id=1}");
+        let a = |v| vec![KeyValue::new(FieldId::new(0), v)];
+        assert_eq!(
+            match_by_id(&space, a(1), space.epoch().wrapping_add(1)),
+            "error: field ids are from another epoch of the space"
+        );
+        assert_eq!(
+            match_by_id(
+                &space,
+                vec![KeyValue::new(FieldId::new(1), 1)],
+                space.epoch()
+            ),
+            "error: no field with id 1"
+        );
+        let wrong = vec![KeyValue::new(FieldId::new(0), "x")];
+        assert_eq!(
+            match_by_id(&space, wrong, space.epoch()),
+            "error: attribute a is integer, not string"
+        );
     }
 
     /// Spaces differ by epoch even with one name, as a space recreated after

@@ -104,6 +104,8 @@ fn parse_match_command_with_space_separated_fields() {
         c.unwrap(),
         Command::Match {
             assignment: vec![kv("city", "NYC"), kv("age", 25)],
+            by_id: Vec::new(),
+            epoch: None,
         }
     );
 }
@@ -116,6 +118,8 @@ fn parse_match_allows_repeated_keys() {
         c.unwrap(),
         Command::Match {
             assignment: vec![kv("tag", "a"), kv("tag", "b")],
+            by_id: Vec::new(),
+            epoch: None,
         }
     );
 }
@@ -128,6 +132,8 @@ fn parse_match_negative_integers() {
         c.unwrap(),
         Command::Match {
             assignment: vec![kv("age", -3), kv("low", i64::MIN)],
+            by_id: Vec::new(),
+            epoch: None,
         }
     );
 }

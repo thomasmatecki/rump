@@ -5,13 +5,17 @@ use std::io;
 use tokio::io::{AsyncRead, AsyncWrite, BufStream};
 use tokio::net::{TcpStream, ToSocketAddrs};
 
+use super::schema::SchemaCache;
 use super::{CLIENT, invalid};
 use crate::core::commands::Command;
+use crate::core::schema::FieldId;
 use crate::core::wire::frame::{
     MAX_FRAME, read_frame, read_preamble, write_frame, write_preamble,
 };
-use crate::core::wire::handshake::{PROTOCOL_VERSION, encode_hello};
-use crate::core::wire::{self, root_as_response};
+use crate::core::wire::handshake::{
+    BY_ID_VERSION, PROTOCOL_VERSION, encode_hello,
+};
+use crate::core::wire::{self, Reason, root_as_response};
 
 /// A connection to a server, past the handshake.
 pub struct Connection<S = BufStream<TcpStream>> {
@@ -25,15 +29,22 @@ pub struct Connection<S = BufStream<TcpStream>> {
     /// `Welcome`. The prompt reads it before each line, so a reply that
     /// moves the session to another space only needs to update it here.
     pub space: Option<String>,
+    /// The ids of the session space's fields, which a `MATCH` sends in
+    /// place of their names.
+    schema: SchemaCache,
 }
 
 impl Connection {
-    /// Connects to `addr` and runs the handshake.
+    /// Connects to `addr`, runs the handshake, and learns the field ids of
+    /// the session's space, if the server gives them.
     pub async fn connect(addr: impl ToSocketAddrs) -> io::Result<Self> {
         let stream = TcpStream::connect(addr).await?;
         stream.set_nodelay(true)?;
         let mut connection = Connection::new(BufStream::new(stream));
         connection.handshake().await?;
+        if connection.uses_ids() {
+            connection.refresh().await?;
+        }
         Ok(connection)
     }
 }
@@ -47,6 +58,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
             buf: Vec::new(),
             version: 0,
             space: None,
+            schema: SchemaCache::default(),
         }
     }
 
@@ -69,6 +81,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
                 v if v <= PROTOCOL_VERSION => {
                     self.version = v;
                     self.space = welcome.space().map(String::from);
+                    self.schema = SchemaCache::new(welcome.epoch());
                     Ok(())
                 }
                 v => Err(invalid(format!(
@@ -84,15 +97,84 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
 
     /// Sends `command` and returns the server's reply, read in place from
     /// the connection's buffer until the next request.
+    ///
+    /// A `MATCH` sends the fields whose ids the connection knows by id. If
+    /// the server says they're stale, as after a restart, the connection
+    /// learns the space's ids again and resends the command by name.
     pub async fn request(
         &mut self,
         command: &Command<'_>,
     ) -> io::Result<wire::Response<'_>> {
+        let by_id = self.uses_ids().then(|| self.schema.by_id(command));
+        match by_id.flatten() {
+            Some(by_id) => {
+                self.send(&by_id).await?;
+                if self.failed_with(Reason::StaleSchema) {
+                    self.refresh().await?;
+                    self.send(command).await?;
+                }
+            }
+            None => self.send(command).await?,
+        }
+        self.learn(command);
+        root_as_response(&self.buf).map_err(invalid)
+    }
+
+    /// Whether the server takes fields by id: version 2 on, with an epoch.
+    fn uses_ids(&self) -> bool {
+        self.version >= BY_ID_VERSION && self.schema.epoch != 0
+    }
+
+    /// Writes `command` and reads the reply into `buf`.
+    async fn send(&mut self, command: &Command<'_>) -> io::Result<()> {
         write_frame(&mut self.stream, &wire::encode(command)).await?;
         if !read_frame(&mut self.stream, &mut self.buf, MAX_FRAME).await? {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        root_as_response(&self.buf).map_err(invalid)
+        Ok(())
+    }
+
+    /// Whether the reply in `buf` is a failure for `reason`.
+    fn failed_with(&self, reason: Reason) -> bool {
+        root_as_response(&self.buf)
+            .ok()
+            .and_then(|r| r.reply_as_failed())
+            .is_some_and(|f| f.reason() == reason)
+    }
+
+    /// Learns every field id of the session's space, with its epoch, from
+    /// a `DESCRIBE`.
+    async fn refresh(&mut self) -> io::Result<()> {
+        let describe = Command::Describe {
+            space: None,
+            from: FieldId::new(0),
+        };
+        self.send(&describe).await?;
+        self.learn(&describe);
+        Ok(())
+    }
+
+    /// Learns the ids the reply in `buf` gives for the session's space: an
+    /// `INSERT`'s new fields, or a `DESCRIBE` of it.
+    fn learn(&mut self, command: &Command<'_>) {
+        let Ok(response) = root_as_response(&self.buf) else {
+            return;
+        };
+        if let Some(added) =
+            response.reply_as_inserted().and_then(|i| i.added())
+        {
+            self.schema.learn(added);
+        } else if let Some(described) = response.reply_as_described() {
+            let ours = match command {
+                Command::Describe { space, .. } => {
+                    space.is_none() || *space == self.space.as_deref()
+                }
+                _ => false,
+            };
+            if ours {
+                self.schema.learn_described(described);
+            }
+        }
     }
 }
 
@@ -201,6 +283,67 @@ mod tests {
             connect(async |c| refused(c, &describe).await).await;
         assert!(server.is_err());
         assert_eq!(reason, Reason::BadRequest);
+    }
+
+    /// A server on a free port, for the tests that cache ids.
+    async fn server() -> std::net::SocketAddr {
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let registry =
+            std::sync::Arc::new(crate::server::registry::Registry::default());
+        tokio::spawn(network::serve(listener, registry, Default::default()));
+        addr
+    }
+
+    /// Runs `text`, and prints the reply.
+    async fn send(c: &mut Connection, text: &str) -> String {
+        let command = crate::core::commands::grammar::CommandParser::new()
+            .parse_str(text)
+            .unwrap();
+        crate::client::Printed(c.request(&command).await.unwrap()).to_string()
+    }
+
+    /// From its own `INSERT`s, and from a `DESCRIBE` when it connects.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_connection_learns_the_spaces_ids() {
+        let addr = server().await;
+        let mut first = Connection::connect(addr).await.unwrap();
+        assert_eq!(first.schema.id("a"), None);
+        send(&mut first, "INSERT a = 1 AND b = 'x' MATCHING {id=1}").await;
+        assert_eq!(first.schema.id("a"), Some(FieldId::new(0)));
+        assert_eq!(first.schema.id("b"), Some(FieldId::new(1)));
+
+        let second = Connection::connect(addr).await.unwrap();
+        assert_eq!(second.schema.id("b"), Some(FieldId::new(1)));
+        assert_eq!(second.schema.epoch, first.schema.epoch);
+    }
+
+    /// Ids from another epoch, as after a restart, are refused; the client
+    /// learns the space's again and still gets its answer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stale_ids_are_learned_again() {
+        let mut c = Connection::connect(server().await).await.unwrap();
+        send(&mut c, "INSERT a = 1 MATCHING {id=1}").await;
+        let epoch = c.schema.epoch;
+        c.schema.epoch = epoch.wrapping_add(1);
+
+        assert_eq!(send(&mut c, "MATCH {a=1}").await, "<<[\n    {id=1}\n]");
+        assert_eq!(c.schema.epoch, epoch);
+        assert_eq!(c.schema.id("a"), Some(FieldId::new(0)));
+    }
+
+    /// Another space's `DESCRIBE` doesn't change the session's ids.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn another_spaces_describe_is_not_learned() {
+        let mut c = Connection::connect(server().await).await.unwrap();
+        send(&mut c, "INSERT a = 1 MATCHING {id=1}").await;
+        let epoch = c.schema.epoch;
+        assert!(send(&mut c, "DESCRIBE other").await.starts_with("error"));
+        assert_eq!(
+            (c.schema.epoch, c.schema.id("a")),
+            (epoch, Some(FieldId::new(0)))
+        );
     }
 
     /// A peer that isn't a rump client is dropped without a reply.

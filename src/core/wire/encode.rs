@@ -7,6 +7,7 @@ use flatbuffers::{FlatBufferBuilder, WIPOffset};
 use crate::core::commands::Command;
 use crate::core::document::Document;
 use crate::core::expr::ast::{BooleanExpr, Op};
+use crate::core::schema::FieldId;
 use crate::core::term::Term;
 use crate::core::value::ValueRef;
 use crate::core::wire;
@@ -27,14 +28,31 @@ pub fn encode(command: &Command<'_>) -> Vec<u8> {
             );
             (wire::Command::Insert, insert.as_union_value())
         }
-        Command::Match { assignment } => {
+        Command::Match {
+            assignment,
+            by_id,
+            epoch,
+        } => {
             let fields: Vec<_> = assignment
                 .iter()
                 .map(|kv| encode_field(&mut fbb, kv.key, kv.value))
                 .collect();
             let assignment = Some(fbb.create_vector(&fields));
-            let m =
-                wire::Match::create(&mut fbb, &wire::MatchArgs { assignment });
+            let by_id = (!by_id.is_empty()).then(|| {
+                let fields: Vec<_> = by_id
+                    .iter()
+                    .map(|kv| encode_id_field(&mut fbb, kv.key, kv.value))
+                    .collect();
+                fbb.create_vector(&fields)
+            });
+            let m = wire::Match::create(
+                &mut fbb,
+                &wire::MatchArgs {
+                    assignment,
+                    by_id,
+                    epoch: *epoch,
+                },
+            );
             (wire::Command::Match, m.as_union_value())
         }
         Command::Describe { space, from } => {
@@ -167,11 +185,32 @@ fn encode_field<'fbb>(
     wire::Field::create(fbb, &args)
 }
 
+fn encode_id_field<'fbb>(
+    fbb: &mut FlatBufferBuilder<'fbb>,
+    id: FieldId,
+    value: ValueRef<'_>,
+) -> WIPOffset<wire::IdField<'fbb>> {
+    let id = id.get();
+    let args = match value {
+        ValueRef::Integer(i) => wire::IdFieldArgs {
+            id,
+            int: Some(i),
+            string: None,
+        },
+        ValueRef::String(s) => wire::IdFieldArgs {
+            id,
+            int: None,
+            string: Some(fbb.create_string(s)),
+        },
+    };
+    wire::IdField::create(fbb, &args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::assignment::KeyValue;
     use crate::core::commands::grammar::CommandParser;
-    use crate::core::schema::FieldId;
     use crate::core::wire::decode;
 
     /// Decoding what `encode` writes gives back the parsed command.
@@ -217,12 +256,26 @@ mod tests {
         assert_eq!(decode(&encode(&command)), Ok(command));
     }
 
+    /// A caching client's `MATCH`: some fields by name, some by id.
+    #[test]
+    fn matches_by_id_round_trip() {
+        let command = Command::Match {
+            assignment: vec![KeyValue::new("zone", 9)],
+            by_id: vec![
+                KeyValue::new(FieldId::new(1), 3),
+                KeyValue::new(FieldId::new(0), "NYC"),
+            ],
+            epoch: Some(7),
+        };
+        assert_eq!(decode(&encode(&command)), Ok(command));
+    }
+
     /// A decoded `MATCH` points into the message rather than copying it.
     #[test]
     fn a_match_borrows_from_the_message() {
         let command = CommandParser::new().parse_str("MATCH {city='NYC'}");
         let bytes = encode(&command.unwrap());
-        let Ok(Command::Match { assignment }) = decode(&bytes) else {
+        let Ok(Command::Match { assignment, .. }) = decode(&bytes) else {
             panic!("not a match");
         };
         let ValueRef::String(city) = assignment[0].value else {

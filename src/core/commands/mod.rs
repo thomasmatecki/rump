@@ -34,8 +34,13 @@ pub enum Command<'a> {
     },
     /// `MATCH <assignment>`: every document whose expression `assignment`
     /// satisfies. An attribute may repeat, giving it several values.
+    ///
+    /// A client that caches ids sends the fields it knows in `by_id`, with
+    /// the `epoch` of the space they're from; text always uses names.
     Match {
         assignment: Vec<KeyValue<'a, &'a str>>,
+        by_id: Vec<KeyValue<'a, FieldId>>,
+        epoch: Option<u64>,
     },
     /// `DESCRIBE [<space>]`: the schema of `space`, or of the session's
     /// space when it's `None`, from field `from` on. Text always asks for

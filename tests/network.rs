@@ -42,7 +42,7 @@ async fn send(connection: &mut Connection, text: &str) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn commands_run_over_tcp() {
     let mut c = Connection::connect(server().await).await.unwrap();
-    assert_eq!(c.version, 1);
+    assert_eq!(c.version, PROTOCOL_VERSION);
 
     assert_eq!(
         send(

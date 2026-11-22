@@ -51,6 +51,9 @@ pub enum DecodeError {
     /// A field with both an integer and a string value.
     #[error("field {0} has two values")]
     TwoValues(String),
+    /// A `MATCH` with fields by id but no epoch to say which ids.
+    #[error("fields by id need the epoch they're from")]
+    NoEpoch,
     #[error(transparent)]
     Expr(#[from] ExprError),
     #[error(transparent)]
@@ -80,7 +83,28 @@ fn command(request: wire::Request<'_>) -> Result<Command<'_>, DecodeError> {
                 })
             })
             .collect::<Result<_, DecodeError>>()?;
-        Ok(Command::Match { assignment })
+        let by_id: Vec<_> = m
+            .by_id()
+            .into_iter()
+            .flatten()
+            .map(|f| {
+                let id = FieldId::new(f.id());
+                let name = || format!("#{}", f.id());
+                Ok(KeyValue {
+                    key: id,
+                    value: value_of(f.int(), f.string(), name)?,
+                })
+            })
+            .collect::<Result<_, DecodeError>>()?;
+        let epoch = m.epoch();
+        if !by_id.is_empty() && epoch.is_none() {
+            return Err(DecodeError::NoEpoch);
+        }
+        Ok(Command::Match {
+            assignment,
+            by_id,
+            epoch,
+        })
     } else if let Some(describe) = request.command_as_describe() {
         Ok(Command::Describe {
             space: describe.space(),
@@ -156,13 +180,21 @@ fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {
 
 /// `field`'s value, borrowed from the message.
 fn value<'a>(field: wire::Field<'a>) -> Result<ValueRef<'a>, DecodeError> {
-    match (field.int(), field.string()) {
+    value_of(field.int(), field.string(), || field.key().to_string())
+}
+
+/// The value a field's `int` and `string` hold: exactly one of them. `name`
+/// names the field for an error.
+fn value_of<'a>(
+    int: Option<i64>,
+    string: Option<&'a str>,
+    name: impl FnOnce() -> String,
+) -> Result<ValueRef<'a>, DecodeError> {
+    match (int, string) {
         (Some(i), None) => Ok(ValueRef::Integer(i)),
         (None, Some(s)) => Ok(ValueRef::String(s)),
-        (None, None) => Err(DecodeError::NoValue(field.key().to_string())),
-        (Some(_), Some(_)) => {
-            Err(DecodeError::TwoValues(field.key().to_string()))
-        }
+        (None, None) => Err(DecodeError::NoValue(name())),
+        (Some(_), Some(_)) => Err(DecodeError::TwoValues(name())),
     }
 }
 
@@ -379,7 +411,13 @@ mod tests {
             },
         );
         let assignment = Some(b.create_vector(&[field]));
-        let m = wire::Match::create(&mut b, &wire::MatchArgs { assignment });
+        let m = wire::Match::create(
+            &mut b,
+            &wire::MatchArgs {
+                assignment,
+                ..Default::default()
+            },
+        );
         let request = wire::Request::create(
             &mut b,
             &RequestArgs {
@@ -392,6 +430,17 @@ mod tests {
             decode(b.finished_data()),
             Err(DecodeError::TwoValues("a".into()))
         );
+    }
+
+    /// Ids mean something only in one epoch of a space.
+    #[test]
+    fn fields_by_id_without_an_epoch_are_an_error() {
+        let bytes = crate::core::wire::encode(&Command::Match {
+            assignment: Vec::new(),
+            by_id: vec![KeyValue::new(FieldId::new(0), 1)],
+            epoch: None,
+        });
+        assert_eq!(decode(&bytes), Err(DecodeError::NoEpoch));
     }
 
     #[test]

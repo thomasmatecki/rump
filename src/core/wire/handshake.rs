@@ -14,8 +14,12 @@ use flatbuffers::FlatBufferBuilder;
 
 use crate::core::wire::{self, DecodeError};
 
-/// The highest protocol version this build speaks.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// The highest protocol version this build speaks. Version 2 lets a
+/// `MATCH` send fields by id (`Match.by_id`).
+pub const PROTOCOL_VERSION: u16 = 2;
+
+/// The first protocol version with `Match.by_id`.
+pub const BY_ID_VERSION: u16 = 2;
 
 /// The lowest protocol version this build still speaks.
 pub const MIN_PROTOCOL_VERSION: u16 = 1;

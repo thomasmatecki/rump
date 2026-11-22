@@ -67,7 +67,7 @@ Insert: Command<'input> = "INSERT" <l:@L> <source:ExprSource> "MATCHING" <docume
 
 /// ::= "MATCH" Assignment
 Match: Command<'input> = "MATCH" <assignment:Assignment> =>
-    Command::Match { assignment };
+    Command::Match { assignment, by_id: Vec::new(), epoch: None };
 
 /// ::= "DESCRIBE" Ident?
 ///
