@@ -16,7 +16,7 @@ use std::hint::black_box;
 
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::index::{AtomStore, ConjunctionIndex, Key};
+use rump::core::index::{AtomStore, ConjunctionIndex, DocumentIndex, Key};
 use rump::core::schema::FieldId;
 use rump::core::term::{Conjunction, Predicate, Term};
 use rump::core::value::Value;
@@ -185,7 +185,7 @@ pub fn skewed_assignment() -> Vec<KeyValue<'static, FieldId>> {
 
 pub fn index_of(
     conjunctions: &[Conjunction<FieldId>],
-) -> ConjunctionIndex<FieldId> {
+) -> DocumentIndex<FieldId> {
     let mut index = ConjunctionIndex::new();
     for c in conjunctions {
         index.insert(c.clone());
@@ -227,7 +227,7 @@ pub fn atom_assignments() -> Vec<Vec<u32>> {
 
 pub fn atom_index_of(
     conjunctions: &[Conjunction<u32, ()>],
-) -> ConjunctionIndex<u32, AtomStore> {
+) -> ConjunctionIndex<AtomStore> {
     let mut index = ConjunctionIndex::default();
     for c in conjunctions {
         index.insert(c.clone());

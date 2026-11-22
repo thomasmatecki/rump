@@ -98,8 +98,8 @@ pub struct MatchIter<'a, G> {
 
 impl<'a, G: Ord + Copy> MatchIter<'a, G> {
     /// Does the query's hash lookups; the buckets are scanned lazily.
-    pub(super) fn new<K, S: PostingStore<Group<'a> = G>>(
-        index: &'a ConjunctionIndex<K, S>,
+    pub(super) fn new<S: PostingStore<Group<'a> = G>>(
+        index: &'a ConjunctionIndex<S>,
         assignment: &[S::Item<'_>],
     ) -> Self {
         let groups = KeyGroups::new(&index.store, assignment);

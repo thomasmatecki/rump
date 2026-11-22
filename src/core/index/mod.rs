@@ -9,7 +9,6 @@ mod range;
 mod store;
 
 use std::hash::Hash;
-use std::marker::PhantomData;
 
 use crate::core::term::Conjunction;
 use posting::{ConjunctionId, PostingEntry, PostingList};
@@ -41,8 +40,9 @@ pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
 /// The lists live in `S`, a [`PostingStore`], which posts a conjunction's
 /// terms and finds the lists an assignment reaches; the index files
 /// conjunctions by size and runs the match. The default, [`DocumentStore`],
-/// keys lists by key-value as described here. [`AtomStore`] keeps a row per
-/// propositional atom, for `ConjunctionIndex<u32, AtomStore>`: an assignment
+/// keys lists by key-value as described here; [`DocumentIndex`] names that
+/// index. [`AtomStore`] keeps a row per propositional atom, for
+/// `ConjunctionIndex<AtomStore>`: an assignment
 /// is the true atoms, and it has no values, ordinals or shifts.
 ///
 /// The paper calls this a **k-index**. Each conjunction is filed under its
@@ -119,7 +119,7 @@ pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
 ///   integer up exactly and at each shift its key has blocks at, so
 ///   `age ∈ [16, 31]` and `age = 25` meet at one posting key. A range term
 ///   is one `∈` term, so it adds 1 to `k` however many blocks it posts.
-pub struct ConjunctionIndex<K, S = DocumentStore<K>> {
+pub struct ConjunctionIndex<S> {
     /// The posting lists, by key and whatever else the store's terms test.
     store: S,
     /// The largest `k` posted, so queries know which buckets exist.
@@ -132,18 +132,18 @@ pub struct ConjunctionIndex<K, S = DocumentStore<K>> {
     /// How many conjunctions have been inserted, which is the next id. The
     /// conjunctions themselves aren't kept: matching only needs postings.
     inserted: usize,
-    /// `K` is `S::Key`; it's a parameter so `ConjunctionIndex<K>` names the
-    /// document index.
-    key: PhantomData<K>,
 }
 
-impl<K: Key> ConjunctionIndex<K> {
+/// The index of conjunctions on document fields, keyed by `K`.
+pub type DocumentIndex<K> = ConjunctionIndex<DocumentStore<K>>;
+
+impl<K: Key> DocumentIndex<K> {
     pub fn new() -> Self {
         Self::default()
     }
 }
 
-impl<K: Key, S: PostingStore<Key = K>> ConjunctionIndex<K, S> {
+impl<S: PostingStore> ConjunctionIndex<S> {
     /// Ids increase with each insert, so appending keeps every posting list
     /// sorted.
     ///
@@ -163,7 +163,7 @@ impl<K: Key, S: PostingStore<Key = K>> ConjunctionIndex<K, S> {
     /// normalization rejects first.
     pub fn insert(
         &mut self,
-        conjunction: Conjunction<K, S::Test>,
+        conjunction: Conjunction<S::Key, S::Test>,
     ) -> ConjunctionId {
         let id = self.inserted;
         self.inserted += 1;
@@ -192,14 +192,13 @@ impl<K: Key, S: PostingStore<Key = K>> ConjunctionIndex<K, S> {
     }
 }
 
-impl<K, S: Default> Default for ConjunctionIndex<K, S> {
+impl<S: Default> Default for ConjunctionIndex<S> {
     fn default() -> Self {
         Self {
             store: S::default(),
             max_size: 0,
             zero: PostingList::new(),
             inserted: 0,
-            key: PhantomData,
         }
     }
 }
@@ -255,7 +254,7 @@ mod tests {
         }
     }
 
-    impl ConjunctionIndex<FieldId> {
+    impl DocumentIndex<FieldId> {
         /// A [`MatchList`] over the size-`size` bucket for `assignment`, to
         /// check one bucket; queries scan every bucket through `match_iter`.
         fn match_lists_for(
@@ -331,7 +330,7 @@ mod tests {
 
     /// The example in [`ConjunctionIndex`]'s doc comment, c0 to c5,
     /// inserted in order.
-    fn doc_example() -> ConjunctionIndex<FieldId> {
+    fn doc_example() -> DocumentIndex<FieldId> {
         let i = Value::Integer;
         let s = |v: &str| Value::from(v);
         let mut index = ConjunctionIndex::new();
@@ -803,7 +802,7 @@ mod tests {
     }
 
     fn matches(
-        index: &ConjunctionIndex<FieldId>,
+        index: &DocumentIndex<FieldId>,
         tags: &[&str],
     ) -> Vec<ConjunctionId> {
         let assignment: Vec<_> = tags.iter().map(|&v| kv(TAG, v)).collect();
@@ -862,7 +861,7 @@ mod tests {
                 values.iter().map(|&v| Value::Integer(v)).collect(),
             ),
         };
-        let mut index = ConjunctionIndex::<u32>::new();
+        let mut index = DocumentIndex::<u32>::new();
         let both = index.insert(
             Conjunction::simplify(&[
                 term(7, false, &[1]),

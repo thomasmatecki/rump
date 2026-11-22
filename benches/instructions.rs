@@ -27,7 +27,7 @@ use std::hint::black_box;
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::index::{AtomStore, ConjunctionIndex};
+use rump::core::index::{AtomStore, ConjunctionIndex, DocumentIndex};
 use rump::core::schema::FieldId;
 use rump::core::term::Conjunction;
 use rump::server::engine::DnfEngine;
@@ -38,7 +38,7 @@ use workload::{
     match_text, name, repeated_conjunctions, skewed_assignment,
 };
 
-type Index = ConjunctionIndex<FieldId>;
+type Index = DocumentIndex<FieldId>;
 type Assignment = [KeyValue<'static, FieldId>];
 type Assignments = [Vec<KeyValue<'static, FieldId>>];
 
@@ -115,7 +115,7 @@ fn repeated(input: (&Index, &Assignments)) -> usize {
     count_all(input.0, input.1)
 }
 
-type AtomIndex = ConjunctionIndex<u32, AtomStore>;
+type AtomIndex = ConjunctionIndex<AtomStore>;
 
 fn with_atoms(n: usize) -> (&'static AtomIndex, &'static [Vec<u32>]) {
     (

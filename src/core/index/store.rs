@@ -345,7 +345,7 @@ mod tests {
     use crate::core::index::ConjunctionIndex;
     use crate::core::term::Term;
 
-    type AtomIndex = ConjunctionIndex<u32, AtomStore>;
+    type AtomIndex = ConjunctionIndex<AtomStore>;
 
     /// `x`, or `¬x` when `negated`.
     fn atom(key: u32, negated: bool) -> Term<u32, ()> {
