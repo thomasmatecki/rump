@@ -6,8 +6,12 @@
 //! the reply. Replies go back in request order, so a client may send
 //! several before reading.
 //!
-//! Executing is synchronous: a command takes its space's locks briefly,
-//! inside the task, and never across an `.await`.
+//! Executing is synchronous: a command takes its space's locks inside the
+//! task, and never across an `.await`. It runs in
+//! [`block_in_place`](tokio::task::block_in_place), so a command waiting
+//! for a lock doesn't stall the worker's other connections: the runtime
+//! hands them to another thread. On a current-thread runtime, where that
+//! panics, commands run directly and a wait blocks every connection.
 //!
 //! Logs: each connection's events are in a `conn` span carrying its id,
 //! `conn_id`, unique for the server's life, and the client's address.
@@ -31,6 +35,7 @@ use std::time::{Duration, Instant};
 use flatbuffers::FlatBufferBuilder;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufStream};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
@@ -234,6 +239,9 @@ async fn connection(
         handshake(&mut stream, &mut buf, &mut fbb, space, max_frame);
     let version = within(deadline, handshake).await?;
     debug!(version, "handshake");
+    // `block_in_place` needs the multi-threaded runtime, and panics on others.
+    let handle = Handle::current();
+
     let mut requests = 0;
 
     loop {
@@ -250,10 +258,16 @@ async fn connection(
         let command = match decode(&buf) {
             Ok(command) => {
                 let keyword = command.keyword();
-                // TODO(#58): don't block this worker thread on a space's lock.
-                session.execute(command, |result| {
-                    encode_reply(&mut fbb, &result);
-                });
+                let execute = || {
+                    session.execute(command, |result| {
+                        encode_reply(&mut fbb, &result);
+                    })
+                };
+                if handle.runtime_flavor() == RuntimeFlavor::MultiThread {
+                    tokio::task::block_in_place(execute);
+                } else {
+                    execute();
+                }
                 keyword
             }
             Err(e) => {
@@ -364,7 +378,13 @@ fn shrink(buf: &mut Vec<u8>, fbb: &mut FlatBufferBuilder<'_>, keep: usize) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+
     use super::*;
+    use crate::client::{Connection, Printed};
+    use crate::core::commands::grammar::CommandParser;
 
     /// A reply of `len` bytes or more.
     fn reply(fbb: &mut FlatBufferBuilder<'_>, len: usize) {
@@ -397,5 +417,70 @@ mod tests {
         assert_eq!(fbb.finished_data().as_ptr(), before);
         let (builder, _) = fbb.collapse();
         assert!(builder.len() <= KEEP_BUFFERS, "{}", builder.len());
+    }
+
+    /// How long the test holds a space's lock before giving up on the
+    /// request that shouldn't wait for it.
+    const HOLD: Duration = Duration::from_secs(10);
+
+    /// Sends `text` and prints the reply as the client does.
+    async fn send(connection: &mut Connection, text: &str) -> String {
+        let command = CommandParser::new().parse_str(text).unwrap();
+        let response = connection.request(&command).await.unwrap();
+        Printed(response).to_string()
+    }
+
+    /// Requests waiting for one space's lock, more of them than there are
+    /// workers, don't stall a request on another space.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn waiting_for_a_lock_stalls_only_its_space() {
+        let registry = Arc::new(Registry::default());
+        let busy = registry.open("busy");
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, Arc::clone(&registry), Limits::default()));
+
+        // A thread holds `busy`'s lock until told to let go, or for `HOLD`
+        // if the rest of the test stalls, and says when it let go.
+        let released = Arc::new(AtomicBool::new(false));
+        let (held_tx, held_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let holder = thread::spawn({
+            let released = Arc::clone(&released);
+            move || {
+                let guard = busy.lock_schema();
+                held_tx.send(()).unwrap();
+                let _ = release_rx.recv_timeout(HOLD);
+                released.store(true, Ordering::SeqCst);
+                drop(guard);
+            }
+        });
+        held_rx.recv().unwrap();
+
+        // Each waits for `busy`'s lock, on a connection of its own.
+        let mut waiting = Vec::new();
+        for _ in 0..4 {
+            waiting.push(tokio::spawn(async move {
+                let mut c = Connection::connect(addr).await.unwrap();
+                send(&mut c, "DESCRIBE busy").await
+            }));
+        }
+        // Gives them time to reach the lock, so that without the fix they
+        // occupy every worker. With it, this test passes however long they
+        // take.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let mut c = Connection::connect(addr).await.unwrap();
+        assert_eq!(send(&mut c, "MATCH {a=1}").await, "<<[\n]");
+        assert!(
+            !released.load(Ordering::SeqCst),
+            "answered only once busy's lock was released"
+        );
+
+        release_tx.send(()).unwrap();
+        holder.join().unwrap();
+        for w in waiting {
+            assert_eq!(w.await.unwrap(), "<<{\n    fields={\n    }\n}");
+        }
     }
 }

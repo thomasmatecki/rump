@@ -2,6 +2,8 @@
 //! database: what is inserted in one space doesn't match in another.
 
 use std::sync::RwLock;
+#[cfg(test)]
+use std::sync::RwLockWriteGuard;
 
 use tracing::debug;
 
@@ -98,6 +100,13 @@ impl<E: Engine> Space<E> {
                 f(Ok(Response::Schema(&schema)))
             }
         }
+    }
+
+    /// Holds the schema's write lock, so commands on the space wait for the
+    /// guard to drop. For tests of what waiting does to other spaces.
+    #[cfg(test)]
+    pub(crate) fn lock_schema(&self) -> RwLockWriteGuard<'_, Schema> {
+        write(&self.schema)
     }
 
     /// `expr` with each attribute name replaced by its id, after checking
