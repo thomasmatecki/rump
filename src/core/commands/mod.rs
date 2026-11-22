@@ -10,6 +10,7 @@ use crate::core::commands::error::CommandError;
 use crate::core::document::Document;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::lexer::{COMMAND_KEYWORDS, Lexer, Tok};
+use crate::core::schema::FieldId;
 
 lalrpop_mod!(
     // See `expr::grammar`: redirects the reference doc's `.md` link.
@@ -37,8 +38,12 @@ pub enum Command<'a> {
         assignment: Vec<KeyValue<'a, &'a str>>,
     },
     /// `DESCRIBE [<space>]`: the schema of `space`, or of the session's
-    /// space when it's `None`.
-    Describe { space: Option<&'a str> },
+    /// space when it's `None`, from field `from` on. Text always asks for
+    /// all of it; a client that caches ids asks for the ones it's missing.
+    Describe {
+        space: Option<&'a str>,
+        from: FieldId,
+    },
 }
 
 /// A command parse error, quoting the offending token from the input.

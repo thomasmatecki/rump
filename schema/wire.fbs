@@ -131,6 +131,10 @@ table Match {
 /// when it's absent.
 table Describe {
   space: string;
+  /// Only the attributes with this id or a later one: a client that knows
+  /// ids up to `from - 1` asks for the rest. 0, all of them, from text and
+  /// from clients older than the field.
+  from: uint;
 }
 
 /// The first request on every connection, after the preamble: the highest
@@ -182,7 +186,8 @@ table Attribute {
   id: uint;
 }
 
-/// A `DESCRIBE`: the space's attributes, by name.
+/// A `DESCRIBE`: the space's attributes from `Describe.from` on, in id
+/// order. Servers older than `Describe.from` send all of them, by name.
 table Described {
   attributes: [Attribute] (required);
   /// Picked at random when the space is created, so a client can tell a

@@ -47,12 +47,13 @@ impl<'r> Session<'r> {
         match command {
             // The schema is copied, so the reply doesn't borrow the space
             // `get` returns, which only lives for this arm.
-            Command::Describe { space: Some(name) } => {
-                match self.registry.get(name) {
-                    Some(space) => Ok(Response::Schema(space.describe())),
-                    None => Err(ExecuteError::NoSuchSpace(name.to_string())),
-                }
-            }
+            Command::Describe {
+                space: Some(name),
+                from,
+            } => match self.registry.get(name) {
+                Some(space) => Ok(Response::Schema(space.describe(from))),
+                None => Err(ExecuteError::NoSuchSpace(name.to_string())),
+            },
             // Borrow through the `Arc`: no refcount traffic per command.
             _ => self.space.execute(command),
         }

@@ -65,6 +65,7 @@ pub fn decode_hello(bytes: &[u8]) -> Result<wire::Hello<'_>, DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::schema::FieldId;
 
     #[test]
     fn the_lower_version_wins() {
@@ -82,7 +83,10 @@ mod tests {
 
     #[test]
     fn a_command_is_not_a_hello() {
-        let command = crate::core::commands::Command::Describe { space: None };
+        let command = crate::core::commands::Command::Describe {
+            space: None,
+            from: FieldId::new(0),
+        };
         let bytes = wire::encode(&command);
         assert_eq!(
             decode_hello(&bytes).err(),

@@ -102,6 +102,7 @@ mod tests {
     use tokio::io::{DuplexStream, duplex};
 
     use super::*;
+    use crate::core::schema::FieldId;
     use crate::core::wire::Reason;
     use crate::server::engine::DnfEngine;
     use crate::server::network;
@@ -192,7 +193,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_connection_must_open_with_hello() {
-        let describe = wire::encode(&Command::Describe { space: None });
+        let describe = wire::encode(&Command::Describe {
+            space: None,
+            from: FieldId::new(0),
+        });
         let (server, reason) =
             connect(async |c| refused(c, &describe).await).await;
         assert!(server.is_err());

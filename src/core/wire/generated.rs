@@ -1531,6 +1531,7 @@ impl<'a> ::flatbuffers::Follow<'a> for Describe<'a> {
 
 impl<'a> Describe<'a> {
   pub const VT_SPACE: ::flatbuffers::VOffsetT = 4;
+  pub const VT_FROM: ::flatbuffers::VOffsetT = 6;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -1542,6 +1543,7 @@ impl<'a> Describe<'a> {
     args: &'args DescribeArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Describe<'bldr>> {
     let mut builder = DescribeBuilder::new(_fbb);
+    builder.add_from(args.from);
     if let Some(x) = args.space { builder.add_space(x); }
     builder.finish()
   }
@@ -1554,6 +1556,16 @@ impl<'a> Describe<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Describe::VT_SPACE, None)}
   }
+  /// Only the attributes with this id or a later one: a client that knows
+  /// ids up to `from - 1` asks for the rest. 0, all of them, from text and
+  /// from clients older than the field.
+  #[inline]
+  pub fn from(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(Describe::VT_FROM, Some(0)).unwrap()}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Describe<'_> {
@@ -1563,18 +1575,21 @@ impl ::flatbuffers::Verifiable for Describe<'_> {
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("space", Self::VT_SPACE, false)?
+     .visit_field::<u32>("from", Self::VT_FROM, false)?
      .finish();
     Ok(())
   }
 }
 pub struct DescribeArgs<'a> {
     pub space: Option<::flatbuffers::WIPOffset<&'a str>>,
+    pub from: u32,
 }
 impl<'a> Default for DescribeArgs<'a> {
   #[inline]
   fn default() -> Self {
     DescribeArgs {
       space: None,
+      from: 0,
     }
   }
 }
@@ -1587,6 +1602,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> DescribeBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_space(&mut self, space: ::flatbuffers::WIPOffset<&'b  str>) {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Describe::VT_SPACE, space);
+  }
+  #[inline]
+  pub fn add_from(&mut self, from: u32) {
+    self.fbb_.push_slot::<u32>(Describe::VT_FROM, from, 0);
   }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> DescribeBuilder<'a, 'b, A> {
@@ -1607,6 +1626,7 @@ impl ::core::fmt::Debug for Describe<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Describe");
       ds.field("space", &self.space());
+      ds.field("from", &self.from());
       ds.finish()
   }
 }
@@ -2278,7 +2298,8 @@ impl ::core::fmt::Debug for Attribute<'_> {
 pub enum DescribedOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
-/// A `DESCRIBE`: the space's attributes, by name.
+/// A `DESCRIBE`: the space's attributes from `Describe.from` on, in id
+/// order. Servers older than `Describe.from` send all of them, by name.
 pub struct Described<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
