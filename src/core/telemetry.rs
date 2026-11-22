@@ -11,6 +11,9 @@
 //! - `PYROSCOPE_SERVER_ADDRESS`, e.g. `http://localhost:4040`: profiles.
 //!
 //! `OTEL_SERVICE_NAME` names the service in both (default `rump-server`).
+//! `OTEL_RESOURCE_ATTRIBUTES`, e.g. `commit=ce47337,run=20261122T1917Z`,
+//! tags both: the spans' resource, and every profile sample as a label, so
+//! runs can be told apart. A label name has its `.`s turned into `_`s.
 //! `.devcontainer/compose.yaml` runs the stack that receives them.
 
 use std::cell::RefCell;
@@ -19,6 +22,7 @@ use std::io;
 use opentelemetry::KeyValue;
 use opentelemetry::trace::{SpanRef, TraceContextExt, TracerProvider as _};
 use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::resource::{EnvResourceDetector, ResourceDetector};
 use opentelemetry_sdk::trace::SdkTracerProvider;
 use pyroscope::PyroscopeAgent;
 use pyroscope::backend::{BackendConfig, PprofConfig, pprof_backend};
@@ -84,6 +88,7 @@ impl Telemetry {
                     },
                     BackendConfig::default(),
                 );
+                let tags = run_tags();
                 let agent = PyroscopeAgentBuilder::new(
                     url,
                     &service,
@@ -92,6 +97,7 @@ impl Telemetry {
                     env!("CARGO_PKG_VERSION"),
                     backend,
                 )
+                .tags(tags.iter().map(|(k, v)| (&**k, &**v)).collect())
                 .build()
                 .and_then(PyroscopeAgent::start)
                 .map_err(io::Error::other)?;
@@ -126,6 +132,16 @@ impl Drop for Telemetry {
             agent.shutdown();
         }
     }
+}
+
+/// `OTEL_RESOURCE_ATTRIBUTES`, as profile labels: Pyroscope's label names
+/// can't have `.`s, which OTel's attribute names often do.
+fn run_tags() -> Vec<(String, String)> {
+    EnvResourceDetector::new()
+        .detect()
+        .iter()
+        .map(|(key, value)| (key.as_str().replace('.', "_"), value.to_string()))
+        .collect()
 }
 
 thread_local! {
