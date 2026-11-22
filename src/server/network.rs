@@ -240,8 +240,8 @@ async fn connection(
     let version = within(deadline, handshake).await?;
     debug!(version, "handshake");
     // `block_in_place` needs the multi-threaded runtime, and panics on others.
-    let offload =
-        Handle::current().runtime_flavor() == RuntimeFlavor::MultiThread;
+    let handle = Handle::current();
+
     let mut requests = 0;
 
     loop {
@@ -263,7 +263,7 @@ async fn connection(
                         encode_reply(&mut fbb, &result);
                     })
                 };
-                if offload {
+                if handle.runtime_flavor() == RuntimeFlavor::MultiThread {
                     tokio::task::block_in_place(execute);
                 } else {
                     execute();
