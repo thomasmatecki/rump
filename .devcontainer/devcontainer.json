@@ -1,6 +1,13 @@
 {
   "name": "Rust",
-  "image": "mcr.microsoft.com/devcontainers/rust:latest",
+  "dockerComposeFile": "compose.yaml",
+  "service": "dev",
+  "workspaceFolder": "/workspaces/rump",
+  "forwardPorts": ["grafana:3000", "pyroscope:4040"],
+  "portsAttributes": {
+    "grafana:3000": { "label": "Grafana" },
+    "pyroscope:4040": { "label": "Pyroscope" }
+  },
   "features": {
     "ghcr.io/devcontainers/features/rust:1": {},
     "ghcr.io/devcontainers/features/node:1": {},

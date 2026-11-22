@@ -1,0 +1,54 @@
+# The devcontainer, and beside it what receives the server's spans and
+# profiles (with the `profiling` feature): Tempo for traces, Pyroscope for
+# profiles, and Grafana to see them linked. devcontainer.json forwards
+# Grafana (3000) and Pyroscope (4040).
+name: rump
+
+services:
+  dev:
+    image: mcr.microsoft.com/devcontainers/rust:latest
+    volumes:
+      - ..:/workspaces/rump:cached
+    # Keeps the container up for the editor to attach to.
+    command: sleep infinity
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://tempo:4318
+      PYROSCOPE_SERVER_ADDRESS: http://pyroscope:4040
+
+  tempo:
+    image: grafana/tempo:3.1.1
+    command: -target=all -config.file=/etc/tempo.yaml
+    volumes:
+      - ./tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+
+  pyroscope:
+    image: grafana/pyroscope:2.4.4
+    command:
+      - -self-profiling.disable-push=true
+      # The default, v1-v2-dual, stores profiles that queries then miss.
+      - -architecture.storage=v2
+      # Ready at once: there's no cluster to wait for.
+      - -ingester.min-ready-duration=0
+      - -metastore.min-ready-duration=0
+      - -segment-writer.min-ready-duration=0
+    volumes:
+      - pyroscope-data:/data
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    volumes:
+      - ./grafana/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    depends_on:
+      - tempo
+      - pyroscope
+
+volumes:
+  tempo-data:
+  pyroscope-data:

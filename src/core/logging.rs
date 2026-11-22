@@ -9,11 +9,19 @@
 //! What's shown is, in order of precedence: `--log-level`, then `RUST_LOG`,
 //! then the binary's default. Each takes `RUST_LOG`'s syntax, from a level
 //! (`debug`) to per-module directives (`rump=debug,tokio=warn`).
+//!
+//! With the `profiling` feature, `init` can also export spans and CPU
+//! profiles: see [`telemetry`](super::telemetry).
 
 use std::io::{self, IsTerminal};
 
-use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{EnvFilter, Layer};
+
+#[cfg(feature = "profiling")]
+use super::telemetry::Telemetry;
 
 /// How log lines look.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
@@ -26,16 +34,30 @@ pub enum LogFormat {
     Json,
 }
 
+/// Keeps what [`init`] started running for as long as it's held: with the
+/// `profiling` feature, the span and profile exporters, which flush when
+/// it drops.
+#[must_use]
+pub struct Guard {
+    #[cfg(feature = "profiling")]
+    _telemetry: Option<Telemetry>,
+}
+
 /// Installs the process's logger, writing to stderr in `format`, and to
 /// stdout too if `stdout`. `level` is the `--log-level` option, if given;
 /// `default` applies when neither it nor `RUST_LOG` is set. Fails if a
 /// directive doesn't parse.
+///
+/// With `telemetry` and the `profiling` feature, also starts the span and
+/// profile exporters whose endpoints are set, for the life of the guard.
+/// Their spans are `rump`'s down to `debug`, whatever the logs show.
 pub fn init(
     level: Option<&str>,
     default: &str,
     format: LogFormat,
     stdout: bool,
-) -> io::Result<()> {
+    telemetry: bool,
+) -> io::Result<Guard> {
     let (filter, from) =
         filter(level, std::env::var("RUST_LOG").ok(), default)?;
     let directives = filter.to_string();
@@ -47,18 +69,37 @@ pub fn init(
     } else {
         (BoxMakeWriter::new(io::stderr), io::stderr().is_terminal())
     };
-    let builder = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+    let fmt = tracing_subscriber::fmt::layer()
         .with_writer(writer)
         // Colors only for a person: not in a file or a pipe.
         .with_ansi(ansi);
-    let installed = match format {
-        LogFormat::Text => builder.compact().try_init(),
-        LogFormat::Json => builder.json().try_init(),
+    let fmt = match format {
+        LogFormat::Text => fmt.compact().boxed(),
+        LogFormat::Json => fmt.json().boxed(),
     };
-    installed.map_err(io::Error::other)?;
+    let registry = tracing_subscriber::registry().with(fmt.with_filter(filter));
+
+    #[cfg(feature = "profiling")]
+    let (telemetry, registry) = {
+        use tracing_subscriber::filter::Targets;
+        let (telemetry, layer) = if telemetry {
+            let (telemetry, layer) = Telemetry::start()?;
+            (Some(telemetry), layer)
+        } else {
+            (None, None)
+        };
+        let spans = Targets::new().with_target("rump", tracing::Level::DEBUG);
+        (telemetry, registry.with(layer.with_filter(spans)))
+    };
+    #[cfg(not(feature = "profiling"))]
+    let _ = telemetry;
+
+    registry.try_init().map_err(io::Error::other)?;
     tracing::info!(filter = %directives, from, "logging");
-    Ok(())
+    Ok(Guard {
+        #[cfg(feature = "profiling")]
+        _telemetry: telemetry,
+    })
 }
 
 /// The directives in force, `level`, else `env`, else `default`, and which

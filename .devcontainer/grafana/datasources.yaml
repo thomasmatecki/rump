@@ -1,0 +1,21 @@
+# Tempo for traces and Pyroscope for profiles, linked: a span with a
+# `pyroscope.profile.id` attribute gets a "Profiles for this span" link to the
+# CPU samples labelled with its id.
+apiVersion: 1
+
+datasources:
+  - name: Pyroscope
+    uid: pyroscope
+    type: grafana-pyroscope-datasource
+    url: http://pyroscope:4040
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    url: http://tempo:3200
+    isDefault: true
+    jsonData:
+      tracesToProfiles:
+        datasourceUid: pyroscope
+        profileTypeId: "process_cpu:cpu:nanoseconds:cpu:nanoseconds"
+        customQuery: false
