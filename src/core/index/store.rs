@@ -12,7 +12,7 @@ use super::posting::{
 use super::query::KeyPostings;
 use super::{Key, Ordinal, range};
 use crate::core::assignment::KeyValue;
-use crate::core::term::{Algebra, Conjunction, Interval, Predicate};
+use crate::core::term::{Conjunction, Interval, Predicate, Set};
 use crate::core::value::ValueRef;
 
 /// The posting lists of a [`ConjunctionIndex`](super::ConjunctionIndex),
@@ -25,8 +25,9 @@ use crate::core::value::ValueRef;
 pub trait PostingStore: Default {
     /// What terms are on, and the matcher groups lines by.
     type Key: Key;
-    /// What terms test: the `P` of the conjunctions the store posts.
-    type Test: Algebra;
+    /// What terms apply to their keys: the `P` of the conjunctions the
+    /// store posts.
+    type Predicate: Predicate;
     /// One item of an assignment, e.g. a key-value pair.
     type Item<'q>;
     /// What the matcher groups an assignment's lists by, one match line per
@@ -42,7 +43,7 @@ pub trait PostingStore: Default {
         &mut self,
         id: ConjunctionId,
         size: usize,
-        conjunction: &Conjunction<Self::Key, Self::Test>,
+        conjunction: &Conjunction<Self::Key, Self::Predicate>,
     );
 
     /// Pushes the lists `item` reaches to `out`, at most one
@@ -179,7 +180,7 @@ impl<K: Key> DocumentStore<K> {
 
 impl<K: Key> PostingStore for DocumentStore<K> {
     type Key = K;
-    type Test = Predicate;
+    type Predicate = Set;
     type Item<'q> = KeyValue<'q, K>;
     /// An `∈` term on a key and its ordinal, with the `∉` term at ordinal 0.
     type Group<'a>
@@ -217,7 +218,7 @@ impl<K: Key> PostingStore for DocumentStore<K> {
                 .expect("more than MAX_TERMS_PER_KEY `∈` terms on one key");
             self.max_ordinal = self.max_ordinal.max(ordinal);
             let entry = PostingEntry::new(id, term.negated);
-            for value in &term.test.values {
+            for value in &term.predicate.values {
                 self.post_at(
                     &term.key,
                     ordinal,
@@ -227,7 +228,7 @@ impl<K: Key> PostingStore for DocumentStore<K> {
                     entry,
                 );
             }
-            for &range in &term.test.ranges {
+            for &range in &term.predicate.ranges {
                 self.post_range(&term.key, ordinal, range, size, entry);
             }
         }
@@ -298,7 +299,7 @@ pub struct AtomStore {
 
 impl PostingStore for AtomStore {
     type Key = u32;
-    type Test = ();
+    type Predicate = ();
     type Item<'q> = u32;
     type Group<'a> = u32;
 
@@ -352,7 +353,7 @@ mod tests {
         Term {
             key,
             negated,
-            test: (),
+            predicate: (),
         }
     }
 

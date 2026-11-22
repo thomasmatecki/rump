@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use crate::core::assignment::KeyValue;
     use crate::core::expr::ast::ExprBuilder;
-    use crate::core::term::{Predicate, Term};
+    use crate::core::term::{Set, Term};
     use crate::core::value::{Value, ValueRef};
 
     const A: FieldId = FieldId::new(0);
@@ -115,7 +115,7 @@ mod tests {
         expr.term(Term {
             key: A,
             negated: false,
-            test: Predicate {
+            predicate: Set {
                 values: vec![Value::Integer(n)],
                 ranges: Vec::new(),
             },

@@ -18,7 +18,7 @@ use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::{AtomStore, ConjunctionIndex, DocumentIndex, Key};
 use rump::core::schema::FieldId;
-use rump::core::term::{Conjunction, Predicate, Term};
+use rump::core::term::{Conjunction, Set, Term};
 use rump::core::value::Value;
 use rump::server::space::Space;
 
@@ -110,7 +110,7 @@ pub fn conjunctions<K: Key>(
                     Term {
                         key: key(k),
                         negated: i >= positive,
-                        test: Predicate::of(rng.values(n)),
+                        predicate: Set::of(rng.values(n)),
                     }
                 })
                 .collect();
@@ -137,7 +137,7 @@ pub fn repeated_conjunctions(n: usize) -> Vec<Conjunction<FieldId>> {
             terms.push(Term {
                 key: first.key,
                 negated: false,
-                test: Predicate::of(rng.values(n)),
+                predicate: Set::of(rng.values(n)),
             });
             Conjunction::simplify(&terms).unwrap_or(c)
         })
@@ -204,7 +204,7 @@ pub fn atom_conjunctions(n: usize) -> Vec<Conjunction<u32, ()>> {
                 .map(|_| Term {
                     key: rng.atom(),
                     negated: rng.chance(20),
-                    test: (),
+                    predicate: (),
                 })
                 .collect();
             Conjunction::simplify(&terms)
@@ -242,7 +242,7 @@ pub fn expr_text(c: &Conjunction<String>) -> String {
         .iter()
         .map(|t| {
             let values: Vec<String> =
-                t.test.values.iter().map(ToString::to_string).collect();
+                t.predicate.values.iter().map(ToString::to_string).collect();
             let op = if t.negated { "NOT IN" } else { "IN" };
             format!("{} {op} {{{}}}", t.key, values.join(", "))
         })

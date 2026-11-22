@@ -5,7 +5,7 @@ use std::fmt;
 use crate::core::expr::ast::{BooleanExpr, Op};
 use crate::core::expr::error::ExprError;
 use crate::core::index::MAX_TERMS_PER_KEY;
-use crate::core::term::{Algebra, Conjunction, Predicate};
+use crate::core::term::{Conjunction, Predicate, Set};
 
 /// DNF is exponential in the worst case (`AND` of n two-way `OR`s yields 2ⁿ
 /// conjunctions), so one query could otherwise exhaust CPU and memory. The
@@ -27,10 +27,10 @@ pub const MAX_DEPTH: usize = 256;
 /// Each conjunction is [simplified](Conjunction::simplify) and canonical:
 /// terms are sorted, values are sorted and deduplicated, there is at most one
 /// `∉` term per key, no `∈` value is also excluded, and unsatisfiable
-/// conjunctions are dropped. Two conjunctions are never identical. Terms test
-/// a [`Predicate`] unless `P` says otherwise, e.g. `()` for atoms.
+/// conjunctions are dropped. Two conjunctions are never identical. Terms' predicates
+/// are [`Set`]s unless `P` says otherwise, e.g. `()` for atoms.
 #[derive(Debug)]
-pub struct DisjunctiveNormalForm<K, P = Predicate>(Vec<Conjunction<K, P>>);
+pub struct DisjunctiveNormalForm<K, P = Set>(Vec<Conjunction<K, P>>);
 
 impl<K, P> DisjunctiveNormalForm<K, P> {
     pub fn len(&self) -> usize {
@@ -57,7 +57,7 @@ impl<K, P> IntoIterator for DisjunctiveNormalForm<K, P> {
     }
 }
 
-impl<K: Ord + Clone + fmt::Debug, P: Algebra + fmt::Debug>
+impl<K: Ord + Clone + fmt::Debug, P: Predicate + fmt::Debug>
     TryFrom<BooleanExpr<K, P>> for DisjunctiveNormalForm<K, P>
 {
     type Error = ExprError;
@@ -613,7 +613,7 @@ mod tests {
                 b.term(Term {
                     key,
                     negated,
-                    test: (),
+                    predicate: (),
                 });
             }
             b.or(clause.len() as u32).unwrap();
@@ -652,7 +652,7 @@ mod tests {
                 let bounds = range.map(|(lo, hi)| {
                     (lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX))
                 });
-                term.test
+                term.predicate
                     .ranges
                     .extend(bounds.and_then(|(lo, hi)| Interval::new(lo, hi)));
                 term

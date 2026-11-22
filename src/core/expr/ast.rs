@@ -7,7 +7,7 @@ use std::fmt;
 use crate::core::expr::error::ExprError;
 use crate::core::expr::normalize::MAX_DEPTH;
 use crate::core::schema::{FieldId, Schema, Type, TypeMismatch};
-use crate::core::term::{Predicate, Term};
+use crate::core::term::{Set, Term};
 
 /// An expression as parsed. Outside [`expr`](crate::core::expr), an
 /// expression is parsed or built with an [`ExprBuilder`], read (its
@@ -52,7 +52,7 @@ use crate::core::term::{Predicate, Term};
 /// Keys are field names as parsed; a space maps them to ids with
 /// [`map_keys`](Self::map_keys) before an engine sees them.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct BooleanExpr<K = String, P = Predicate> {
+pub struct BooleanExpr<K = String, P = Set> {
     ops: Vec<Op<K, P>>,
 }
 
@@ -76,7 +76,7 @@ impl<K, P> Default for BooleanExpr<K, P> {
 /// term(a), term(b), and(2), not(), term(c), or(2), finish()
 /// ```
 #[derive(Debug)]
-pub struct ExprBuilder<K = String, P = Predicate> {
+pub struct ExprBuilder<K = String, P = Set> {
     expr: BooleanExpr<K, P>,
     /// How deep each subtree appended and not yet joined nests, oldest
     /// first. One entry when the expression is complete.
@@ -171,7 +171,7 @@ impl<K, P> Default for ExprBuilder<K, P> {
 /// the subtrees just before it. The grammar extends a chain like
 /// `a OR b OR c` into one n-ary `Or(3)`.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub enum Op<K = String, P = Predicate> {
+pub enum Op<K = String, P = Set> {
     Term(Term<K, P>),
     /// Negates the subtree before it.
     Not,
@@ -248,10 +248,14 @@ impl<K, P> BooleanExpr<K, P> {
     /// field names by their ids.
     pub fn map_keys<J>(self, mut f: impl FnMut(K) -> J) -> BooleanExpr<J, P> {
         let ops = self.ops.into_iter().map(|op| match op {
-            Op::Term(Term { key, negated, test }) => Op::Term(Term {
+            Op::Term(Term {
+                key,
+                negated,
+                predicate,
+            }) => Op::Term(Term {
                 key: f(key),
                 negated,
-                test,
+                predicate,
             }),
             Op::Not => Op::Not,
             Op::And(n) => Op::And(n),

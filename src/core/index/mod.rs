@@ -120,7 +120,7 @@ pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
 ///   `age ∈ [16, 31]` and `age = 25` meet at one posting key. A range term
 ///   is one `∈` term, so it adds 1 to `k` however many blocks it posts.
 pub struct ConjunctionIndex<S> {
-    /// The posting lists, by key and whatever else the store's terms test.
+    /// The posting lists, by key and whatever else the store's predicates need.
     store: S,
     /// The largest `k` posted, so queries know which buckets exist.
     max_size: usize,
@@ -163,7 +163,7 @@ impl<S: PostingStore> ConjunctionIndex<S> {
     /// normalization rejects first.
     pub fn insert(
         &mut self,
-        conjunction: Conjunction<S::Key, S::Test>,
+        conjunction: Conjunction<S::Key, S::Predicate>,
     ) -> ConjunctionId {
         let id = self.inserted;
         self.inserted += 1;
@@ -212,7 +212,7 @@ mod tests {
     use super::*;
     use crate::core::assignment::KeyValue;
     use crate::core::schema::FieldId;
-    use crate::core::term::{Predicate, Term};
+    use crate::core::term::{Set, Term};
     use crate::core::value::{Value, ValueRef};
 
     use test_case::test_case;
@@ -250,7 +250,7 @@ mod tests {
         Term {
             key,
             negated,
-            test: Predicate::of(values),
+            predicate: Set::of(values),
         }
     }
 
@@ -857,7 +857,7 @@ mod tests {
         let term = |key: u32, negated, values: &[i64]| Term {
             key,
             negated,
-            test: Predicate::of(
+            predicate: Set::of(
                 values.iter().map(|&v| Value::Integer(v)).collect(),
             ),
         };
@@ -918,7 +918,7 @@ mod tests {
     /// `key ∈ [lo, hi]`.
     fn range(key: FieldId, lo: i64, hi: i64) -> Term<FieldId> {
         let mut term = is_in(key, vec![]);
-        term.test
+        term.predicate
             .ranges
             .push(crate::core::term::Interval::new(lo, hi).unwrap());
         term
@@ -954,7 +954,7 @@ mod tests {
     fn conjunction_index_range_walkthrough() {
         let shifts = |r: Term<FieldId>| {
             let mut s: Vec<u8> = r
-                .test
+                .predicate
                 .ranges
                 .iter()
                 .flat_map(|&iv| range::blocks(iv))
@@ -964,11 +964,11 @@ mod tests {
             s
         };
         assert_eq!(
-            range::blocks(range(AGE, 14, i64::MAX).test.ranges[0]).count(),
+            range::blocks(range(AGE, 14, i64::MAX).predicate.ranges[0]).count(),
             219
         );
         assert_eq!(
-            range::blocks(range(AGE, i64::MIN, 29).test.ranges[0]).count(),
+            range::blocks(range(AGE, i64::MIN, 29).predicate.ranges[0]).count(),
             23
         );
         assert_eq!(shifts(range(AGE, i64::MIN, 29)), [60, 4, 0]);
@@ -1057,7 +1057,7 @@ mod tests {
                     let values =
                         values.into_iter().map(Value::Integer).collect();
                     let mut term = term(KEYS[k], negated, values);
-                    term.test.ranges.extend(range.and_then(|(a, b)| {
+                    term.predicate.ranges.extend(range.and_then(|(a, b)| {
                         crate::core::term::Interval::new(a.min(b), a.max(b))
                     }));
                     term

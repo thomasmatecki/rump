@@ -9,7 +9,7 @@ use rump::core::commands::grammar::CommandParser;
 use rump::core::expr::grammar::ExprParser;
 use rump::core::index::DocumentIndex;
 use rump::core::schema::FieldId;
-use rump::core::term::{Conjunction, Predicate, Term};
+use rump::core::term::{Conjunction, Set, Term};
 use rump::core::value::Value;
 use rump::server::engine::{DnfEngine, Response};
 use rump::server::space::ExecuteError;
@@ -68,7 +68,7 @@ fn is_in(i: usize, values: Vec<Value>) -> Term<FieldId> {
     Term {
         key: key(i),
         negated: false,
-        test: Predicate::of(values),
+        predicate: Set::of(values),
     }
 }
 
