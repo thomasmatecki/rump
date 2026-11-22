@@ -10,7 +10,7 @@ use tracing::debug;
 use crate::core::assignment::KeyValue;
 use crate::core::commands::Command;
 use crate::core::expr::ast::BooleanExpr;
-use crate::core::schema::{FieldId, Schema, TypeMismatch};
+use crate::core::schema::{Described, FieldId, Schema, TypeMismatch};
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
 use super::{read, write};
@@ -62,8 +62,8 @@ impl<E: Engine> Space<E> {
         }
     }
 
-    /// Runs `command` and passes the result to `f`. The response borrows the
-    /// engine or the schema, so `f` runs while they're still locked. A panic
+    /// Runs `command`. A `MATCH`'s documents borrow from the engine, for as
+    /// long as the space lives; no lock is held once this returns. A panic
     /// while another session held a lock doesn't poison it for the rest.
     #[tracing::instrument(
         name = "space",
@@ -71,35 +71,28 @@ impl<E: Engine> Space<E> {
         skip_all,
         fields(space = %self.name)
     )]
-    pub fn execute<R>(
+    pub fn execute(
         &self,
         command: Command,
-        f: impl FnOnce(Result<Response<'_>, ExecuteError>) -> R,
-    ) -> R {
+    ) -> Result<Response<'_>, ExecuteError> {
         match command {
             Command::Insert { expr, document } => {
-                let expr = match self.to_ids(expr) {
-                    Ok(expr) => expr,
-                    Err(e) => return f(Err(e)),
-                };
-                match self.engine.insert(expr, document) {
-                    Ok(()) => f(Ok(Response::Inserted)),
-                    Err(e) => f(Err(e.into())),
-                }
+                let expr = self.to_ids(expr)?;
+                self.engine.insert(expr, document)?;
+                Ok(Response::Inserted)
             }
             Command::Match { assignment } => {
-                let assignment = match self.resolve(&assignment) {
-                    Ok(assignment) => assignment,
-                    Err(e) => return f(Err(e)),
-                };
-                f(Ok(Response::Documents(self.engine.match_(&assignment))))
+                let assignment = self.resolve(&assignment)?;
+                Ok(Response::Documents(self.engine.match_(&assignment)))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
-            Command::Describe { .. } => {
-                let schema = read(&self.schema);
-                f(Ok(Response::Schema(&schema)))
-            }
+            Command::Describe { .. } => Ok(Response::Schema(self.describe())),
         }
+    }
+
+    /// A copy of the space's schema, taken under its read lock.
+    pub fn describe(&self) -> Described {
+        read(&self.schema).describe()
     }
 
     /// Holds the schema's write lock, so commands on the space wait for the
@@ -185,10 +178,10 @@ mod tests {
     /// Runs `text` in `space` and prints the result, as the console would.
     fn run(space: &Space, text: &str) -> String {
         let command = CommandParser::new().parse_str(text).unwrap();
-        space.execute(command, |result| match result {
+        match space.execute(command) {
             Ok(response) => response.to_string(),
             Err(error) => format!("error: {error}"),
-        })
+        }
     }
 
     /// Each space has its own index and schema: an `INSERT` in one neither

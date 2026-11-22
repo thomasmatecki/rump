@@ -259,9 +259,7 @@ async fn connection(
             Ok(command) => {
                 let keyword = command.keyword();
                 let execute = || {
-                    session.execute(command, |result| {
-                        encode_reply(&mut fbb, &result);
-                    })
+                    encode_reply(&mut fbb, &session.execute(command));
                 };
                 if handle.runtime_flavor() == RuntimeFlavor::MultiThread {
                     tokio::task::block_in_place(execute);

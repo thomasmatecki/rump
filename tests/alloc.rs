@@ -174,16 +174,14 @@ fn multi_valued_query_allocations_do_not_grow_with_bucket_count() {
     assert_eq!(few, many, "2 buckets: {few} allocations, 6 buckets: {many}");
 }
 
-/// Parses `text` and runs it in `space`, as the console does, passing the
-/// result to `f`. Parsing and locking are part of what the engine tests
-/// below count.
-fn execute<R>(
-    space: &Space,
+/// Parses `text` and runs it in `space`, as the console does. Parsing and
+/// locking are part of what the engine tests below count.
+fn execute<'s>(
+    space: &'s Space,
     text: &str,
-    f: impl FnOnce(Result<Response<'_>, ExecuteError>) -> R,
-) -> R {
+) -> Result<Response<'s>, ExecuteError> {
     let command = CommandParser::new().parse_str(text).expect("valid command");
-    space.execute(command, f)
+    space.execute(command)
 }
 
 /// A space holding `n` documents, all matched by `MATCH {a=1}`.
@@ -192,9 +190,7 @@ fn space_matching_all(n: usize) -> Space {
     for i in 0..n {
         let insert =
             format!("INSERT a IN {{1}} MATCHING {{id={i} name='doc{i}'}}");
-        execute(&space, &insert, |r| {
-            r.expect("valid INSERT");
-        });
+        execute(&space, &insert).expect("valid INSERT");
     }
     space
 }
@@ -208,13 +204,11 @@ fn engine_match_does_not_allocate_per_document() {
     let many_docs = space_matching_all(1000);
 
     let run = |space: &Space, expected: usize| {
-        allocations(|| {
-            execute(space, "MATCH {a=1}", |result| match result {
-                Ok(Response::Documents(docs)) => {
-                    assert_eq!(docs.len(), expected)
-                }
-                other => panic!("expected documents, got {other:?}"),
-            })
+        allocations(|| match execute(space, "MATCH {a=1}") {
+            Ok(Response::Documents(docs)) => {
+                assert_eq!(docs.len(), expected)
+            }
+            other => panic!("expected documents, got {other:?}"),
         })
     };
     let few = run(&few_docs, 10);
@@ -233,9 +227,7 @@ fn engine_match_does_not_copy_strings_from_the_command() {
     let space = space_matching_all(1);
     let run = |text: &str| {
         allocations(|| {
-            execute(&space, text, |r| {
-                r.expect("valid MATCH");
-            })
+            execute(&space, text).expect("valid MATCH");
         })
     };
     let ints = run("MATCH {a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8}");

@@ -9,7 +9,7 @@
 use flatbuffers::{FlatBufferBuilder, UnionWIPOffset, WIPOffset};
 
 use crate::core::expr::error::ExprError;
-use crate::core::schema::{Schema, Type};
+use crate::core::schema::{Described, Type};
 use crate::core::wire::{self, DecodeError, Reason};
 
 use super::engine::Response;
@@ -94,13 +94,14 @@ fn encode_response<'b>(
 
 fn encode_schema<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
-    schema: &Schema,
+    schema: &Described,
 ) -> WIPOffset<wire::Described<'fbb>> {
     let attributes: Vec<_> = schema
+        .attributes
         .iter()
-        .map(|(name, ty)| {
-            let name = Some(fbb.create_string(name));
-            let kind = match ty {
+        .map(|a| {
+            let name = Some(fbb.create_string(&a.name));
+            let kind = match a.ty {
                 Type::String => wire::AttributeType::String,
                 Type::Integer => wire::AttributeType::Integer,
             };
@@ -164,9 +165,7 @@ mod tests {
     /// Runs `text` in `space` and encodes the reply into `fbb`.
     fn reply(fbb: &mut FlatBufferBuilder<'_>, space: &Space, text: &str) {
         let command = CommandParser::new().parse_str(text).unwrap();
-        space.execute(command, |result| {
-            encode_reply(fbb, &result);
-        });
+        encode_reply(fbb, &space.execute(command));
     }
 
     #[test]

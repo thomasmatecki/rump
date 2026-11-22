@@ -39,10 +39,9 @@ impl Shell for &Session<'_> {
         command: Command<'_>,
         output: &mut W,
     ) -> io::Result<()> {
-        // The response borrows the engine, so it is printed inside the lock.
-        Session::execute(self, command, |result| match result {
+        match Session::execute(self, command) {
             Ok(response) => writeln!(output, "{response}"),
             Err(error) => writeln!(output, "error: {error}"),
-        })
+        }
     }
 }
