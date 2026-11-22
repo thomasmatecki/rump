@@ -6,10 +6,12 @@ use std::fmt;
 use crate::core::schema::{DifferingTypes, Type};
 use crate::core::value::{Value, ValueRef};
 
-/// What a [`Term`] tests its key for, the `P` of `Term<K, P>`, as far as
-/// [`Conjunction::simplify`] needs to know. A test stands for a set: an `∈`
-/// term holds if some value of its key is in it, an `∉` term if none is.
-pub trait Test: Ord + Clone {
+/// The algebra [`Conjunction::simplify`] rewrites terms on one key by,
+/// over what they test: the `P` of `Term<K, P>`. A test stands for a set: an
+/// `∈` term holds if some value of its key is in it, an `∉` term if none is.
+/// Not a full Boolean algebra: no intersection or complement, only what
+/// simplifying needs.
+pub trait Algebra: Ord + Clone {
     /// One test for everything `tests` hold, so one `∉` term on a key
     /// stands for all of them, or `None` if they hold nothing and the `∉`
     /// term always holds.
@@ -157,7 +159,7 @@ impl fmt::Display for Predicate {
     }
 }
 
-impl Test for Predicate {
+impl Algebra for Predicate {
     /// e.g. `{3}`, `{1, 3}`, `{}`  →  `{1, 3}`; `{}` alone is `None`.
     fn union<'a>(tests: impl IntoIterator<Item = &'a Self>) -> Option<Self> {
         let (mut values, mut ranges) = (Vec::new(), Vec::new());
@@ -209,9 +211,10 @@ impl Test for Predicate {
     }
 }
 
-/// An atom: the key is a proposition, which `x` asserts and `¬x` denies.
-/// As a set, `{true}`, so `x ∧ x` is `x` and `x ∧ ¬x` is unsatisfiable.
-impl Test for () {
+/// An atom: the key is a proposition, which `x` asserts and `¬x` denies,
+/// with nothing to test beyond it. The trivial algebra: `x ∧ x` is `x` and
+/// `x ∧ ¬x` is unsatisfiable.
+impl Algebra for () {
     fn union<'a>(tests: impl IntoIterator<Item = &'a Self>) -> Option<Self> {
         tests.into_iter().next().copied()
     }
@@ -328,7 +331,7 @@ impl<K, P> Conjunction<K, P> {
     }
 }
 
-impl<K: Ord + Clone, P: Test> Conjunction<K, P> {
+impl<K: Ord + Clone, P: Algebra> Conjunction<K, P> {
     /// Canonicalizes the AND of `terms`, or returns `None` if nothing
     /// satisfies it. Terms come out sorted, with sorted, deduplicated values,
     /// at most one `∉` term per key, and no `∈` value also excluded.
@@ -488,7 +491,7 @@ fn subtract(ranges: &[Interval], excluded: &Predicate) -> Vec<Interval> {
 /// ```text
 /// b ∉ {3}, a ∉ {2}, b ∉ {1, 3}, c ∉ {}  →  a ∉ {2}, b ∉ {1, 3}
 /// ```
-fn merge_exclusions<K: Ord + Clone, P: Test>(
+fn merge_exclusions<K: Ord + Clone, P: Algebra>(
     mut negative: Vec<&Term<K, P>>,
 ) -> Vec<Term<K, P>> {
     negative.sort_by(|a, b| a.key.cmp(&b.key));
@@ -513,7 +516,7 @@ fn merge_exclusions<K: Ord + Clone, P: Test>(
 /// ```
 ///
 /// `{a}` and `{b}` are incomparable, so both `tag` terms stay.
-fn drop_implied<K: Ord, P: Test>(
+fn drop_implied<K: Ord, P: Algebra>(
     mut terms: Vec<Term<K, P>>,
 ) -> Vec<Term<K, P>> {
     terms.sort_by(|a, b| {

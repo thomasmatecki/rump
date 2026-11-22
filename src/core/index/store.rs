@@ -12,7 +12,7 @@ use super::posting::{
 use super::query::KeyPostings;
 use super::{Key, Ordinal, range};
 use crate::core::assignment::KeyValue;
-use crate::core::term::{Conjunction, Interval, Predicate, Test};
+use crate::core::term::{Algebra, Conjunction, Interval, Predicate};
 use crate::core::value::ValueRef;
 
 /// The posting lists of a [`ConjunctionIndex`](super::ConjunctionIndex),
@@ -26,7 +26,7 @@ pub trait PostingStore: Default {
     /// What terms are on, and the matcher groups lines by.
     type Key: Key;
     /// What terms test: the `P` of the conjunctions the store posts.
-    type Test: Test;
+    type Test: Algebra;
     /// One item of an assignment, e.g. a key-value pair.
     type Item<'q>;
     /// What the matcher groups an assignment's lists by, one match line per

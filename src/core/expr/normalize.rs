@@ -5,7 +5,7 @@ use std::fmt;
 use crate::core::expr::ast::{BooleanExpr, Op};
 use crate::core::expr::error::ExprError;
 use crate::core::index::MAX_TERMS_PER_KEY;
-use crate::core::term::{Conjunction, Predicate, Test};
+use crate::core::term::{Algebra, Conjunction, Predicate};
 
 /// DNF is exponential in the worst case (`AND` of n two-way `OR`s yields 2ⁿ
 /// conjunctions), so one query could otherwise exhaust CPU and memory. The
@@ -57,7 +57,7 @@ impl<K, P> IntoIterator for DisjunctiveNormalForm<K, P> {
     }
 }
 
-impl<K: Ord + Clone + fmt::Debug, P: Test + fmt::Debug>
+impl<K: Ord + Clone + fmt::Debug, P: Algebra + fmt::Debug>
     TryFrom<BooleanExpr<K, P>> for DisjunctiveNormalForm<K, P>
 {
     type Error = ExprError;
