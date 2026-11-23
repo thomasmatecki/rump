@@ -53,7 +53,8 @@ clause      ::= field "IN" value_set
               | field eq_op values
               | values eq_op field
               | field cmp_op int
-              | int cmp_op field ;
+              | int cmp_op field
+              | field ;
 
 eq_op       ::= "=" | "!=" ;
 
@@ -63,7 +64,7 @@ values      ::= value | value_set ;
 
 value_set   ::= "{" [ value { "," value } [ "," ] ] "}" ;
 
-value       ::= int | str ;
+value       ::= int | str | "TRUE" | "FALSE" ;
 
 field       ::= /[a-zA-Z_][a-zA-Z0-9_]*/ ;
 int         ::= [ "-" ] /[0-9]+/ ;
@@ -124,7 +125,8 @@ flowchart LR
 ### clause
 
 A clause always pairs exactly one field with values; the field may be written
-on either side of `=`, `!=` or an ordering comparison.
+on either side of `=`, `!=` or an ordering comparison. A field alone is
+shorthand for `field = TRUE`.
 
 ```mermaid
 flowchart LR
@@ -136,6 +138,7 @@ flowchart LR
     s --> vs2[values] --> op2[eq_op] --> f2[field] --> e
     f --> op3[cmp_op] --> i1[int] --> e
     s --> i2[int] --> op4[cmp_op] --> f2
+    f --> e
 ```
 
 ### eq_op
@@ -185,6 +188,8 @@ flowchart LR
 flowchart LR
     s(( )) --> i[int] --> e(( ))
     s --> st[str] --> e
+    s --> t(["TRUE"]) --> e
+    s --> fa(["FALSE"]) --> e
 ```
 
 ### Lexical rules
@@ -251,13 +256,22 @@ membership in a range of integers:
 | `f >= 20`           | `f In [20, MAX]`         |
 | `f < 20`            | `f In [MIN, 19]`         |
 | `f <= 20`           | `f In [MIN, 20]`         |
+| `f`                 | `f In [TRUE]`            |
+| `NOT f`             | `f NotIn [TRUE]`, after normalization |
 
 ## Lexical notes and limitations
 
-- **Keywords are uppercase and reserved.** `AND`, `OR`, `NOT`, and `IN` must
-  be written in uppercase. Lowercase `and` lexes as a field name and is a
-  syntax error. Because LALRPOP gives literal tokens priority over regex
-  tokens, these words can't be used as field names.
+- **Keywords are uppercase and reserved.** `AND`, `OR`, `NOT`, `IN`, `TRUE`
+  and `FALSE` must be written in uppercase. Lowercase `and` lexes as a field
+  name and is a syntax error, and `True` is a field. Because LALRPOP gives
+  literal tokens priority over regex tokens, these words can't be used as
+  field names.
+- **Booleans** are `TRUE` and `FALSE`, a type of their own: `TRUE` is
+  neither `1` nor `'TRUE'`. A field alone, as in `done AND NOT late`, is
+  `done = TRUE AND NOT late = TRUE`. `NOT late` excludes `late = TRUE`, so
+  it holds when `late` is `FALSE` or missing; `late = FALSE` holds only
+  when an assignment says so. Booleans can't be ordered
+  (`ExprError::CannotOrderBoolean`).
 - **Strings** are single-quoted, with no escape sequences. A string can't
   contain `'`.
 - **Integers** are decimal `i64` values with an optional `-`, from

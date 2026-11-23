@@ -42,7 +42,7 @@ async fn send(connection: &mut Connection, text: &str) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn commands_run_over_tcp() {
     let mut c = Connection::connect(server().await).await.unwrap();
-    assert_eq!(c.version, 1);
+    assert_eq!(c.version, 2);
 
     assert_eq!(
         send(
@@ -64,6 +64,43 @@ async fn commands_run_over_tcp() {
     assert_eq!(
         send(&mut c, "INSERT age = 'x' MATCHING {}").await,
         "error: attribute age is integer, not string"
+    );
+}
+
+/// Boolean fields over the wire: a bare field is `= TRUE`, `NOT` excludes
+/// `TRUE`, and a schema reports booleans as such.
+#[tokio::test(flavor = "multi_thread")]
+async fn booleans_run_over_tcp() {
+    let mut c = Connection::connect(server().await).await.unwrap();
+    for (expr, id) in [
+        ("done AND NOT late", 1),
+        ("done = FALSE", 2),
+        ("NOT done", 3),
+    ] {
+        let insert = format!("INSERT {expr} MATCHING {{id={id}, ok=TRUE}}");
+        assert_eq!(send(&mut c, &insert).await, "<<inserted");
+    }
+    let found = |ids: &[i64]| {
+        let docs: Vec<String> = ids
+            .iter()
+            .map(|id| format!("    {{id={id}, ok=TRUE}}\n"))
+            .collect();
+        format!("<<[\n{}]", docs.concat())
+    };
+    assert_eq!(send(&mut c, "MATCH {done=TRUE}").await, found(&[1]));
+    assert_eq!(
+        send(&mut c, "MATCH {done=TRUE, late=TRUE}").await,
+        found(&[])
+    );
+    assert_eq!(send(&mut c, "MATCH {done=FALSE}").await, found(&[2, 3]));
+    assert_eq!(send(&mut c, "MATCH {}").await, found(&[3]));
+    assert_eq!(
+        send(&mut c, "DESCRIBE").await,
+        "<<{\n    fields={\n        done=(boolean)\n        late=(boolean)\n    }\n}"
+    );
+    assert_eq!(
+        send(&mut c, "INSERT done = 1 MATCHING {}").await,
+        "error: attribute done is boolean, not integer"
     );
 }
 

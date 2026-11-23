@@ -209,12 +209,13 @@ pub struct CommandUnionTableOffset {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_ATTRIBUTE_TYPE: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_ATTRIBUTE_TYPE: u8 = 1;
+pub const ENUM_MAX_ATTRIBUTE_TYPE: u8 = 2;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_ATTRIBUTE_TYPE: [AttributeType; 2] = [
+pub const ENUM_VALUES_ATTRIBUTE_TYPE: [AttributeType; 3] = [
   AttributeType::String,
   AttributeType::Integer,
+  AttributeType::Boolean,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -224,18 +225,22 @@ pub struct AttributeType(pub u8);
 impl AttributeType {
   pub const String: Self = Self(0);
   pub const Integer: Self = Self(1);
+  /// Protocol version 2.
+  pub const Boolean: Self = Self(2);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 1;
+  pub const ENUM_MAX: u8 = 2;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::String,
     Self::Integer,
+    Self::Boolean,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
     match self {
       Self::String => Some("String"),
       Self::Integer => Some("Integer"),
+      Self::Boolean => Some("Boolean"),
       _ => None,
     }
   }
@@ -765,8 +770,8 @@ impl<'a> Op {
 pub enum TermOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
-/// `key ∈ set`, or `key ∉ set` when `negated`. The set is `ints`, `strings`
-/// and every integer in `ranges` together. The grammar only ever fills one
+/// `key ∈ set`, or `key ∉ set` when `negated`. The set is `ints`, `strings`,
+/// `bools` and every integer in `ranges` together. The grammar only ever fills one
 /// kind of value per term; the server's type check rejects a mix, as it
 /// does for parsed text.
 ///
@@ -790,6 +795,7 @@ impl<'a> Term<'a> {
   pub const VT_INTS: ::flatbuffers::VOffsetT = 8;
   pub const VT_STRINGS: ::flatbuffers::VOffsetT = 10;
   pub const VT_RANGES: ::flatbuffers::VOffsetT = 12;
+  pub const VT_BOOLS: ::flatbuffers::VOffsetT = 14;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -801,6 +807,7 @@ impl<'a> Term<'a> {
     args: &'args TermArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Term<'bldr>> {
     let mut builder = TermBuilder::new(_fbb);
+    if let Some(x) = args.bools { builder.add_bools(x); }
     if let Some(x) = args.ranges { builder.add_ranges(x); }
     if let Some(x) = args.strings { builder.add_strings(x); }
     if let Some(x) = args.ints { builder.add_ints(x); }
@@ -845,6 +852,14 @@ impl<'a> Term<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, Interval>>>(Term::VT_RANGES, None)}
   }
+  /// `TRUE` and `FALSE`. Protocol version 2.
+  #[inline]
+  pub fn bools(&self) -> Option<::flatbuffers::Vector<'a, bool>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, bool>>>(Term::VT_BOOLS, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Term<'_> {
@@ -858,6 +873,7 @@ impl ::flatbuffers::Verifiable for Term<'_> {
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, i64>>>("ints", Self::VT_INTS, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<&'_ str>>>>("strings", Self::VT_STRINGS, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, Interval>>>("ranges", Self::VT_RANGES, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, bool>>>("bools", Self::VT_BOOLS, false)?
      .finish();
     Ok(())
   }
@@ -868,6 +884,7 @@ pub struct TermArgs<'a> {
     pub ints: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, i64>>>,
     pub strings: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>>>,
     pub ranges: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, Interval>>>,
+    pub bools: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, bool>>>,
 }
 impl<'a> Default for TermArgs<'a> {
   #[inline]
@@ -878,6 +895,7 @@ impl<'a> Default for TermArgs<'a> {
       ints: None,
       strings: None,
       ranges: None,
+      bools: None,
     }
   }
 }
@@ -908,6 +926,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> TermBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Term::VT_RANGES, ranges);
   }
   #[inline]
+  pub fn add_bools(&mut self, bools: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , bool>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Term::VT_BOOLS, bools);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> TermBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     TermBuilder {
@@ -931,6 +953,7 @@ impl ::core::fmt::Debug for Term<'_> {
       ds.field("ints", &self.ints());
       ds.field("strings", &self.strings());
       ds.field("ranges", &self.ranges());
+      ds.field("bools", &self.bools());
       ds.finish()
   }
 }
@@ -1068,9 +1091,9 @@ pub enum FieldOffset {}
 /// unique within a document, and the server rejects a repeat, as it does
 /// for parsed text; an assignment may repeat one.
 ///
-/// The value is `int` or `string`: exactly one is set. They're fields of
-/// their own rather than a union, whose members must be tables, so an
-/// integer is 8 bytes in place instead of a table of its own.
+/// The value is `int`, `string` or `bool`: exactly one is set. They're
+/// fields of their own rather than a union, whose members must be tables,
+/// so an integer is 8 bytes in place instead of a table of its own.
 pub struct Field<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
@@ -1087,6 +1110,7 @@ impl<'a> Field<'a> {
   pub const VT_KEY: ::flatbuffers::VOffsetT = 4;
   pub const VT_INT: ::flatbuffers::VOffsetT = 6;
   pub const VT_STRING: ::flatbuffers::VOffsetT = 8;
+  pub const VT_BOOL: ::flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -1101,6 +1125,7 @@ impl<'a> Field<'a> {
     if let Some(x) = args.int { builder.add_int(x); }
     if let Some(x) = args.string { builder.add_string(x); }
     if let Some(x) = args.key { builder.add_key(x); }
+    if let Some(x) = args.bool { builder.add_bool(x); }
     builder.finish()
   }
 
@@ -1126,6 +1151,14 @@ impl<'a> Field<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Field::VT_STRING, None)}
   }
+  /// Protocol version 2.
+  #[inline]
+  pub fn bool(&self) -> Option<bool> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<bool>(Field::VT_BOOL, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Field<'_> {
@@ -1137,6 +1170,7 @@ impl ::flatbuffers::Verifiable for Field<'_> {
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("key", Self::VT_KEY, true)?
      .visit_field::<i64>("int", Self::VT_INT, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("string", Self::VT_STRING, false)?
+     .visit_field::<bool>("bool", Self::VT_BOOL, false)?
      .finish();
     Ok(())
   }
@@ -1145,6 +1179,7 @@ pub struct FieldArgs<'a> {
     pub key: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub int: Option<i64>,
     pub string: Option<::flatbuffers::WIPOffset<&'a str>>,
+    pub bool: Option<bool>,
 }
 impl<'a> Default for FieldArgs<'a> {
   #[inline]
@@ -1153,6 +1188,7 @@ impl<'a> Default for FieldArgs<'a> {
       key: None, // required field
       int: None,
       string: None,
+      bool: None,
     }
   }
 }
@@ -1173,6 +1209,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> FieldBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_string(&mut self, string: ::flatbuffers::WIPOffset<&'b  str>) {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Field::VT_STRING, string);
+  }
+  #[inline]
+  pub fn add_bool(&mut self, bool: bool) {
+    self.fbb_.push_slot_always::<bool>(Field::VT_BOOL, bool);
   }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> FieldBuilder<'a, 'b, A> {
@@ -1196,6 +1236,7 @@ impl ::core::fmt::Debug for Field<'_> {
       ds.field("key", &self.key());
       ds.field("int", &self.int());
       ds.field("string", &self.string());
+      ds.field("bool", &self.bool());
       ds.finish()
   }
 }

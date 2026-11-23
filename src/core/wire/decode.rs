@@ -47,7 +47,7 @@ pub enum DecodeError {
     /// A document or assignment field with no value.
     #[error("field {0} has no value")]
     NoValue(String),
-    /// A field with both an integer and a string value.
+    /// A field with more than one of an integer, a string and a boolean.
     #[error("field {0} has two values")]
     TwoValues(String),
     #[error(transparent)]
@@ -131,8 +131,12 @@ fn term(t: wire::Term<'_>) -> Result<Term, DecodeError> {
         .into_iter()
         .flatten()
         .map(|s| Value::String(s.to_string()));
-    let mut term =
-        Term::new(t.key(), t.negated(), ints.chain(strings).collect());
+    let bools = t.bools().into_iter().flatten().map(Value::Boolean);
+    let mut term = Term::new(
+        t.key(),
+        t.negated(),
+        ints.chain(strings).chain(bools).collect(),
+    );
     for r in t.ranges().into_iter().flatten() {
         let (lo, hi) = (r.lo(), r.hi());
         let range =
@@ -154,13 +158,14 @@ fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {
 
 /// `field`'s value, borrowed from the message.
 fn value<'a>(field: wire::Field<'a>) -> Result<ValueRef<'a>, DecodeError> {
-    match (field.int(), field.string()) {
-        (Some(i), None) => Ok(ValueRef::Integer(i)),
-        (None, Some(s)) => Ok(ValueRef::String(s)),
-        (None, None) => Err(DecodeError::NoValue(field.key().to_string())),
-        (Some(_), Some(_)) => {
-            Err(DecodeError::TwoValues(field.key().to_string()))
+    match (field.int(), field.string(), field.bool()) {
+        (Some(i), None, None) => Ok(ValueRef::Integer(i)),
+        (None, Some(s), None) => Ok(ValueRef::String(s)),
+        (None, None, Some(b)) => Ok(ValueRef::Boolean(b)),
+        (None, None, None) => {
+            Err(DecodeError::NoValue(field.key().to_string()))
         }
+        _ => Err(DecodeError::TwoValues(field.key().to_string())),
     }
 }
 
@@ -223,6 +228,7 @@ mod tests {
                         key: Some(key),
                         int: value,
                         string: None,
+                        bool: None,
                     },
                 )
             })
@@ -374,6 +380,7 @@ mod tests {
                 key,
                 int: Some(1),
                 string,
+                bool: None,
             },
         );
         let assignment = Some(b.create_vector(&[field]));

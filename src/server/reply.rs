@@ -103,6 +103,7 @@ fn encode_schema<'fbb>(
             let kind = match ty {
                 Type::String => wire::AttributeType::String,
                 Type::Integer => wire::AttributeType::Integer,
+                Type::Boolean => wire::AttributeType::Boolean,
             };
             wire::Attribute::create(fbb, &wire::AttributeArgs { name, kind })
         })

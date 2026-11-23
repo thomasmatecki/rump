@@ -195,3 +195,44 @@ fn keywords_agree_with_the_parser() {
         assert_eq!(tok.to_string(), word);
     }
 }
+
+#[test]
+fn parse_booleans_in_documents_and_assignments() {
+    let parser = grammar::CommandParser::new();
+    let c =
+        parser.parse_str("INSERT done AND NOT late MATCHING {id=1, ok=TRUE}");
+    assert_eq!(
+        c.unwrap(),
+        Command::Insert {
+            expr: ExprParser::new().parse_str("done AND NOT late").unwrap(),
+            document: Document::new(vec![
+                ("id".to_string(), 1.into()),
+                ("ok".to_string(), Value::Boolean(true)),
+            ])
+            .unwrap(),
+        }
+    );
+    assert_eq!(
+        parser.parse_str("MATCH {done=TRUE, late=FALSE}").unwrap(),
+        Command::Match {
+            assignment: vec![kv("done", true), kv("late", false)],
+        }
+    );
+    assert!(parser.parse_str("MATCH {TRUE=1}").is_err());
+}
+
+#[test]
+fn has_booleans_looks_everywhere() {
+    let parser = grammar::CommandParser::new();
+    for (text, want) in [
+        ("INSERT a = 1 MATCHING {id=1}", false),
+        ("INSERT a MATCHING {id=1}", true),
+        ("INSERT a = 1 MATCHING {ok=FALSE}", true),
+        ("MATCH {a=1, b='TRUE'}", false),
+        ("MATCH {a=TRUE}", true),
+        ("DESCRIBE", false),
+    ] {
+        let command = parser.parse_str(text).unwrap();
+        assert_eq!(command.has_booleans(), want, "{text}");
+    }
+}

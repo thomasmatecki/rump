@@ -33,7 +33,7 @@ lalrpop_mod!(
 pub type Error<'i> = ParseError<usize, Tok<'i>, ExprError>;
 
 /// `field op value` as a term, for the grammar, or an error if `value` is a
-/// string: only integers are ordered. `clause` is the comparison as
+/// string or a boolean: only integers are ordered. `clause` is the comparison as
 /// written.
 fn comparison_term<'i>(
     field: String,
@@ -45,6 +45,9 @@ fn comparison_term<'i>(
         Value::Integer(i) => Ok(Term::compare(field, op, i)),
         Value::String(_) => Err(ParseError::User {
             error: ExprError::CannotOrderString(clause.to_string()),
+        }),
+        Value::Boolean(_) => Err(ParseError::User {
+            error: ExprError::CannotOrderBoolean(clause.to_string()),
         }),
     }
 }

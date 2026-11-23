@@ -68,11 +68,13 @@ impl<K> Term<K> {
             return Ok(values);
         }
         match values {
-            Some(Type::String) => Err(DifferingTypes {
-                first: Type::String,
-                other: Type::Integer,
-            }),
-            _ => Ok(Some(Type::Integer)),
+            Some(first @ (Type::String | Type::Boolean)) => {
+                Err(DifferingTypes {
+                    first,
+                    other: Type::Integer,
+                })
+            }
+            Some(Type::Integer) | None => Ok(Some(Type::Integer)),
         }
     }
 }
@@ -297,7 +299,7 @@ fn merge(mut ranges: Vec<Interval>) -> Vec<Interval> {
 fn subtract(ranges: &[Interval], excluded: &Term<impl Sized>) -> Vec<Interval> {
     let points = excluded.values.iter().filter_map(|v| match v {
         Value::Integer(i) => Some(Interval { lo: *i, hi: *i }),
-        Value::String(_) => None,
+        Value::String(_) | Value::Boolean(_) => None,
     });
     let cuts = merge(excluded.ranges.iter().copied().chain(points).collect());
     let mut out = Vec::new();
