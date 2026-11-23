@@ -2,8 +2,7 @@
 //! into them, and how a query's assignment finds them. The matcher in
 //! [`query`](super::query) only reads what a store hands it.
 //!
-//! Two stores: [`DocumentStore`] for terms testing a field's values, and
-//! [`AtomStore`] for propositional atoms, `x` and `¬x`.
+//! [`DocumentStore`] is the one store: terms testing a field's values.
 
 use super::posting::{
     ConjunctionId, PostingEntry, PostingKey, PostingKeyRef, PostingList,
@@ -32,7 +31,7 @@ pub trait PostingStore: Default {
     type Item<'q>;
     /// What the matcher groups an assignment's lists by, one match line per
     /// group, since `k` counts terms met, not items: a key and an ordinal
-    /// for documents, an atom for atoms.
+    /// for documents.
     type Group<'a>: Ord + Copy
     where
         Self: 'a;
@@ -279,154 +278,6 @@ impl<K> Default for DocumentStore<K> {
             index: hashbrown::HashMap::default(),
             max_ordinal: 0,
             shifts: hashbrown::HashMap::default(),
-        }
-    }
-}
-
-/// Posting lists for propositional atoms (`Term<u32, ()>`), in a row per
-/// atom indexed by its id. An assignment is the atoms that are true, each
-/// once; the rest are false. `x` posts a positive entry in `x`'s row and
-/// `¬x` a negative one, so a true `x` knocks out every conjunction with
-/// `¬x`. No hashing, values, ordinals or shifts: a simplified conjunction
-/// has at most one term per atom.
-///
-/// Ids should be dense: posting atom `n` grows the rows to `n + 1`.
-#[derive(Default)]
-pub struct AtomStore {
-    /// Atom `i`'s lists by size, at index `i`.
-    rows: Vec<Vec<PostingList>>,
-}
-
-impl PostingStore for AtomStore {
-    type Key = u32;
-    type Predicate = ();
-    type Item<'q> = u32;
-    type Group<'a> = u32;
-
-    fn post(
-        &mut self,
-        id: ConjunctionId,
-        size: usize,
-        conjunction: &Conjunction<u32, ()>,
-    ) {
-        for term in conjunction.terms() {
-            let atom = term.key as usize;
-            if self.rows.len() <= atom {
-                self.rows.resize_with(atom + 1, Vec::new);
-            }
-            let entry = PostingEntry::new(id, term.negated);
-            push_at(&mut self.rows[atom], size, entry);
-        }
-    }
-
-    /// `atom`'s row, if a term has posted to it.
-    fn push_postings<'a>(
-        &'a self,
-        &atom: &u32,
-        out: &mut Vec<KeyPostings<'a, u32>>,
-    ) {
-        if let Some(buckets) = self.rows.get(atom as usize)
-            && !buckets.is_empty()
-        {
-            out.push(KeyPostings {
-                group: atom,
-                buckets,
-            });
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use proptest::prelude::*;
-
-    use super::*;
-    use crate::core::expr::ast::ExprBuilder;
-    use crate::core::expr::normalize::DisjunctiveNormalForm;
-    use crate::core::index::ConjunctionIndex;
-    use crate::core::term::Term;
-
-    type AtomIndex = ConjunctionIndex<AtomStore>;
-
-    /// `x`, or `¬x` when `negated`.
-    fn atom(key: u32, negated: bool) -> Term<u32, ()> {
-        Term {
-            key,
-            negated,
-            predicate: (),
-        }
-    }
-
-    /// Whether every literal holds when exactly `true_atoms` are true.
-    fn holds(conjunction: &Conjunction<u32, ()>, true_atoms: &[u32]) -> bool {
-        conjunction
-            .terms()
-            .iter()
-            .all(|t| true_atoms.contains(&t.key) != t.negated)
-    }
-
-    #[test]
-    fn atoms_match_a_cnf_through_its_dnf() {
-        // (x1 ∨ ¬x2) ∧ (x2 ∨ x3) ∧ (¬x1 ∨ ¬x3) ∧ (x1 ∨ x2 ∨ x3)
-        let cnf: [&[(u32, bool)]; 4] = [
-            &[(1, false), (2, true)],
-            &[(2, false), (3, false)],
-            &[(1, true), (3, true)],
-            &[(1, false), (2, false), (3, false)],
-        ];
-        let mut b = ExprBuilder::<u32, ()>::new();
-        for clause in cnf {
-            for &(key, negated) in clause {
-                b.term(atom(key, negated));
-            }
-            b.or(clause.len() as u32).unwrap();
-        }
-        b.and(cnf.len() as u32).unwrap();
-        let dnf = DisjunctiveNormalForm::try_from(b.finish().unwrap()).unwrap();
-        let mut index = AtomIndex::default();
-        for c in dnf {
-            index.insert(c);
-        }
-        let matches = |true_atoms: &[u32]| index.match_iter(true_atoms).count();
-        assert_eq!(matches(&[1, 2]), 1);
-        assert_eq!(matches(&[3]), 1);
-        assert_eq!(matches(&[1]), 0);
-        assert_eq!(matches(&[1, 2, 3]), 0);
-        assert_eq!(matches(&[]), 0);
-    }
-
-    proptest! {
-        /// The index returns exactly the conjunctions of literals over
-        /// atoms 0 to 4 that a set of true atoms satisfies.
-        #[test]
-        fn match_iter_agrees_with_evaluation(
-            conjunctions in prop::collection::vec(
-                prop::collection::vec(
-                    (0u32..5, any::<bool>()).prop_map(|(k, n)| atom(k, n)),
-                    0..=4,
-                ),
-                1..=8,
-            ),
-            true_atoms in prop::collection::btree_set(0u32..6, 0..=5),
-        ) {
-            let conjunctions: Vec<Conjunction<u32, ()>> = conjunctions
-                .iter()
-                .filter_map(Conjunction::simplify)
-                .collect();
-            let mut index = AtomIndex::default();
-            for c in &conjunctions {
-                index.insert(c.clone());
-            }
-            let true_atoms: Vec<u32> = true_atoms.into_iter().collect();
-            let expected: Vec<ConjunctionId> = conjunctions
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| holds(c, &true_atoms))
-                .map(|(id, _)| id)
-                .collect();
-            let mut found: Vec<_> = index.match_iter(&true_atoms).collect();
-            found.sort_unstable();
-            prop_assert_eq!(found, expected);
         }
     }
 }

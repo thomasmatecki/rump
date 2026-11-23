@@ -7,7 +7,7 @@ use std::fmt;
 use crate::core::expr::error::ExprError;
 use crate::core::expr::normalize::MAX_DEPTH;
 use crate::core::schema::{FieldId, Schema, Type, TypeMismatch};
-use crate::core::term::{Set, Term};
+use crate::core::term::Term;
 
 /// An expression as parsed. Outside [`expr`](crate::core::expr), an
 /// expression is parsed or built with an [`ExprBuilder`], read (its
@@ -52,12 +52,12 @@ use crate::core::term::{Set, Term};
 /// Keys are field names as parsed; a space maps them to ids with
 /// [`map_keys`](Self::map_keys) before an engine sees them.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct BooleanExpr<K = String, P = Set> {
-    ops: Vec<Op<K, P>>,
+pub struct BooleanExpr<K = String> {
+    ops: Vec<Op<K>>,
 }
 
 // By hand: deriving would require `K: Default`.
-impl<K, P> Default for BooleanExpr<K, P> {
+impl<K> Default for BooleanExpr<K> {
     fn default() -> Self {
         Self { ops: Vec::new() }
     }
@@ -76,8 +76,8 @@ impl<K, P> Default for BooleanExpr<K, P> {
 /// term(a), term(b), and(2), not(), term(c), or(2), finish()
 /// ```
 #[derive(Debug)]
-pub struct ExprBuilder<K = String, P = Set> {
-    expr: BooleanExpr<K, P>,
+pub struct ExprBuilder<K = String> {
+    expr: BooleanExpr<K>,
     /// How deep each subtree appended and not yet joined nests, oldest
     /// first. One entry when the expression is complete.
     depths: Vec<usize>,
@@ -85,7 +85,7 @@ pub struct ExprBuilder<K = String, P = Set> {
     received: usize,
 }
 
-impl<K, P> ExprBuilder<K, P> {
+impl<K> ExprBuilder<K> {
     pub fn new() -> Self {
         Self {
             expr: BooleanExpr::default(),
@@ -95,7 +95,7 @@ impl<K, P> ExprBuilder<K, P> {
     }
 
     /// Appends a leaf.
-    pub fn term(&mut self, term: Term<K, P>) {
+    pub fn term(&mut self, term: Term<K>) {
         self.received += 1;
         self.expr.push_term(term);
         self.depths.push(1);
@@ -132,7 +132,7 @@ impl<K, P> ExprBuilder<K, P> {
     }
 
     /// The expression, if the ops made exactly one.
-    pub fn finish(self) -> Result<BooleanExpr<K, P>, ExprError> {
+    pub fn finish(self) -> Result<BooleanExpr<K>, ExprError> {
         match self.depths.len() {
             1 => Ok(self.expr),
             subtrees => Err(ExprError::NotOneExpression { subtrees }),
@@ -161,7 +161,7 @@ impl<K, P> ExprBuilder<K, P> {
     }
 }
 
-impl<K, P> Default for ExprBuilder<K, P> {
+impl<K> Default for ExprBuilder<K> {
     fn default() -> Self {
         Self::new()
     }
@@ -171,8 +171,8 @@ impl<K, P> Default for ExprBuilder<K, P> {
 /// the subtrees just before it. The grammar extends a chain like
 /// `a OR b OR c` into one n-ary `Or(3)`.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub enum Op<K = String, P = Set> {
-    Term(Term<K, P>),
+pub enum Op<K = String> {
+    Term(Term<K>),
     /// Negates the subtree before it.
     Not,
     /// The conjunction of the subtrees before it.
@@ -181,13 +181,13 @@ pub enum Op<K = String, P = Set> {
     Or(u32),
 }
 
-impl<K: fmt::Debug, P: fmt::Debug> Op<K, P> {
+impl<K: fmt::Debug> Op<K> {
     /// The term of an `Op::Term`.
     ///
     /// # Panics
     ///
     /// On any other op.
-    pub(super) fn term(&self) -> &Term<K, P> {
+    pub(super) fn term(&self) -> &Term<K> {
         match self {
             Op::Term(term) => term,
             op => panic!("not a term: {op:?}"),
@@ -195,9 +195,9 @@ impl<K: fmt::Debug, P: fmt::Debug> Op<K, P> {
     }
 }
 
-impl<K, P> BooleanExpr<K, P> {
+impl<K> BooleanExpr<K> {
     /// Appends a leaf.
-    pub(super) fn push_term(&mut self, term: Term<K, P>) {
+    pub(super) fn push_term(&mut self, term: Term<K>) {
         self.ops.push(Op::Term(term));
     }
 
@@ -223,21 +223,21 @@ impl<K, P> BooleanExpr<K, P> {
     }
 
     /// Takes the finished expression, leaving `self` empty for the next.
-    pub(super) fn finish(&mut self) -> BooleanExpr<K, P> {
+    pub(super) fn finish(&mut self) -> BooleanExpr<K> {
         std::mem::take(self)
     }
 
-    pub(super) fn into_ops(self) -> Vec<Op<K, P>> {
+    pub(super) fn into_ops(self) -> Vec<Op<K>> {
         self.ops
     }
 
     /// The ops, in post-order.
-    pub fn ops(&self) -> &[Op<K, P>] {
+    pub fn ops(&self) -> &[Op<K>] {
         &self.ops
     }
 
     /// Every term, in the order written.
-    pub fn terms(&self) -> impl Iterator<Item = &Term<K, P>> {
+    pub fn terms(&self) -> impl Iterator<Item = &Term<K>> {
         self.ops.iter().filter_map(|op| match op {
             Op::Term(term) => Some(term),
             _ => None,
@@ -246,7 +246,7 @@ impl<K, P> BooleanExpr<K, P> {
 
     /// The same expression with each term's key replaced by `f` of it, e.g.
     /// field names by their ids.
-    pub fn map_keys<J>(self, mut f: impl FnMut(K) -> J) -> BooleanExpr<J, P> {
+    pub fn map_keys<J>(self, mut f: impl FnMut(K) -> J) -> BooleanExpr<J> {
         let ops = self.ops.into_iter().map(|op| match op {
             Op::Term(Term {
                 key,

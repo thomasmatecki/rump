@@ -6,8 +6,6 @@
 //! - `skewed` pairs a common value with a rare one, so one long list must
 //!   catch up to a short one.
 //! - `repeated` is `mixed` on an index whose conjunctions repeat keys (#20).
-//! - `atoms` runs a batch of sets of true atoms on an index of
-//!   propositional atoms.
 //!
 //! `engine` runs the same workload as command text, parsed and then run in
 //! a `Space` on a `DnfEngine`, so parsing, name resolution, normalization
@@ -33,9 +31,9 @@ use rump::core::index::ConjunctionIndex;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
-    ASSIGNMENTS, assignments, atom_assignments, atom_conjunctions,
-    atom_index_of, conjunctions, execute, field, hot_assignment, index_of,
-    insert_text, match_text, name, repeated_conjunctions, skewed_assignment,
+    ASSIGNMENTS, assignments, conjunctions, execute, field, hot_assignment,
+    index_of, insert_text, match_text, name, repeated_conjunctions,
+    skewed_assignment,
 };
 
 const SIZES: [usize; 3] = [1_000, 10_000, 100_000];
@@ -44,7 +42,6 @@ fn match_iter(c: &mut Criterion) {
     let assignments = assignments(field);
     let hot = hot_assignment();
     let skewed = skewed_assignment();
-    let atom_assignments = atom_assignments();
 
     let mut group = c.benchmark_group("match_iter");
     for n in SIZES {
@@ -86,20 +83,6 @@ fn match_iter(c: &mut Criterion) {
             |b, index| {
                 b.iter(|| {
                     assignments
-                        .iter()
-                        .map(|a| index.match_iter(black_box(a)).count())
-                        .sum::<usize>()
-                })
-            },
-        );
-
-        let atoms = atom_index_of(&atom_conjunctions(n));
-        group.bench_with_input(
-            BenchmarkId::new("atoms", n),
-            &atoms,
-            |b, index| {
-                b.iter(|| {
-                    atom_assignments
                         .iter()
                         .map(|a| index.match_iter(black_box(a)).count())
                         .sum::<usize>()

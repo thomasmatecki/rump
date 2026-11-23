@@ -5,7 +5,7 @@ use std::fmt;
 use crate::core::expr::ast::{BooleanExpr, Op};
 use crate::core::expr::error::ExprError;
 use crate::core::index::MAX_TERMS_PER_KEY;
-use crate::core::term::{Conjunction, Predicate, Set};
+use crate::core::term::Conjunction;
 
 /// DNF is exponential in the worst case (`AND` of n two-way `OR`s yields 2ⁿ
 /// conjunctions), so one query could otherwise exhaust CPU and memory. The
@@ -27,12 +27,11 @@ pub const MAX_DEPTH: usize = 256;
 /// Each conjunction is [simplified](Conjunction::simplify) and canonical:
 /// terms are sorted, values are sorted and deduplicated, there is at most one
 /// `∉` term per key, no `∈` value is also excluded, and unsatisfiable
-/// conjunctions are dropped. Two conjunctions are never identical. Terms' predicates
-/// are [`Set`]s unless `P` says otherwise, e.g. `()` for atoms.
+/// conjunctions are dropped. Two conjunctions are never identical.
 #[derive(Debug)]
-pub struct DisjunctiveNormalForm<K, P = Set>(Vec<Conjunction<K, P>>);
+pub struct DisjunctiveNormalForm<K>(Vec<Conjunction<K>>);
 
-impl<K, P> DisjunctiveNormalForm<K, P> {
+impl<K> DisjunctiveNormalForm<K> {
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -42,27 +41,27 @@ impl<K, P> DisjunctiveNormalForm<K, P> {
         self.0.is_empty()
     }
 
-    pub fn iter(&self) -> std::slice::Iter<'_, Conjunction<K, P>> {
+    pub fn iter(&self) -> std::slice::Iter<'_, Conjunction<K>> {
         self.0.iter()
     }
 }
 
 /// Yields the conjunctions for [`ConjunctionIndex::insert`](crate::core::index::ConjunctionIndex::insert).
-impl<K, P> IntoIterator for DisjunctiveNormalForm<K, P> {
-    type Item = Conjunction<K, P>;
-    type IntoIter = std::vec::IntoIter<Conjunction<K, P>>;
+impl<K> IntoIterator for DisjunctiveNormalForm<K> {
+    type Item = Conjunction<K>;
+    type IntoIter = std::vec::IntoIter<Conjunction<K>>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
 }
 
-impl<K: Ord + Clone + fmt::Debug, P: Predicate + fmt::Debug>
-    TryFrom<BooleanExpr<K, P>> for DisjunctiveNormalForm<K, P>
+impl<K: Ord + Clone + fmt::Debug> TryFrom<BooleanExpr<K>>
+    for DisjunctiveNormalForm<K>
 {
     type Error = ExprError;
 
-    fn try_from(expr: BooleanExpr<K, P>) -> Result<Self, ExprError> {
+    fn try_from(expr: BooleanExpr<K>) -> Result<Self, ExprError> {
         let mut ops = expr.into_ops();
         check_depth(&ops, MAX_DEPTH)?;
         let mut expander = Expander {
@@ -71,7 +70,7 @@ impl<K: Ord + Clone + fmt::Debug, P: Predicate + fmt::Debug>
         };
         let expansion = expander.expand(false)?;
         debug_assert_eq!(expander.next, 0, "one tree");
-        let mut conjunctions: Vec<Conjunction<K, P>> = expansion
+        let mut conjunctions: Vec<Conjunction<K>> = expansion
             .into_iter()
             .filter_map(|ids| {
                 Conjunction::simplify(
@@ -93,7 +92,7 @@ impl<K: Ord + Clone + fmt::Debug, P: Predicate + fmt::Debug>
 /// operator as a level, since `Expander::expand` recurses once for each.
 /// Keeps each pending subtree's depth on a heap stack, so it can't overflow
 /// on what it rejects.
-fn check_depth<K, P>(ops: &[Op<K, P>], limit: usize) -> Result<(), ExprError> {
+fn check_depth<K>(ops: &[Op<K>], limit: usize) -> Result<(), ExprError> {
     let mut depths: Vec<usize> = Vec::new();
     for op in ops {
         let depth = match *op {
@@ -118,8 +117,8 @@ fn check_depth<K, P>(ops: &[Op<K, P>], limit: usize) -> Result<(), ExprError> {
 
 /// Fails if `c` has more than `limit` `∈` terms on one key. Its terms are
 /// sorted, so each key's are together.
-fn check_terms_per_key<K: Eq, P>(
-    c: &Conjunction<K, P>,
+fn check_terms_per_key<K: Eq>(
+    c: &Conjunction<K>,
     limit: usize,
 ) -> Result<(), ExprError> {
     let too_many = c
@@ -141,14 +140,14 @@ type Expansion = Vec<Vec<u32>>;
 /// Walks a [`BooleanExpr`]'s post-order `ops` from the end, which visits
 /// the tree top-down: each operator, then its operands' subtrees, right to
 /// left.
-struct Expander<'a, K, P> {
+struct Expander<'a, K> {
     /// Its terms are negated in place as `expand` reaches them.
-    ops: &'a mut [Op<K, P>],
+    ops: &'a mut [Op<K>],
     /// One past the next op to read.
     next: usize,
 }
 
-impl<K, P> Expander<'_, K, P> {
+impl<K> Expander<'_, K> {
     /// Expands the subtree ending at `next`, or its negation when `negate`
     /// is set, into DNF, and moves `next` before it. Negation is pushed
     /// down in the same pass (De Morgan swaps `And` and `Or`), so no
@@ -222,7 +221,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::core::expr::ast::{ExprBuilder, Tree};
+    use crate::core::expr::ast::Tree;
     use crate::core::expr::grammar::ExprParser;
     use crate::core::term::{Interval, Term};
 
@@ -594,35 +593,6 @@ mod tests {
     #[test]
     fn simplify_not_in_empty_set_is_true() {
         assert_eq!(dnf(Term::not_in("age", vec![]).into()), vec![vec![]]);
-    }
-
-    // ---- Atoms ------------------------------------------------------------
-
-    #[test]
-    fn atoms_normalize_from_cnf() {
-        // (x1 ∨ ¬x2) ∧ (x2 ∨ x3) ∧ (¬x1 ∨ ¬x3) ∧ (x1 ∨ x2 ∨ x3)
-        let cnf: [&[(u32, bool)]; 4] = [
-            &[(1, false), (2, true)],
-            &[(2, false), (3, false)],
-            &[(1, true), (3, true)],
-            &[(1, false), (2, false), (3, false)],
-        ];
-        let mut b = ExprBuilder::<u32, ()>::new();
-        for clause in cnf {
-            for &(key, negated) in clause {
-                b.term(Term {
-                    key,
-                    negated,
-                    predicate: (),
-                });
-            }
-            b.or(clause.len() as u32).unwrap();
-        }
-        b.and(cnf.len() as u32).unwrap();
-        let dnf = DisjunctiveNormalForm::try_from(b.finish().unwrap()).unwrap();
-        let disjuncts: Vec<String> =
-            dnf.iter().map(|c| c.to_string()).collect();
-        assert_eq!(disjuncts, ["1 ∧ 2 ∧ ¬3", "¬1 ∧ ¬2 ∧ 3"]);
     }
 
     // ---- Equivalence ------------------------------------------------------
