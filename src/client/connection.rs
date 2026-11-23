@@ -10,9 +10,7 @@ use crate::core::commands::Command;
 use crate::core::wire::frame::{
     MAX_FRAME, read_frame, read_preamble, write_frame, write_preamble,
 };
-use crate::core::wire::handshake::{
-    BOOLEAN_VERSION, PROTOCOL_VERSION, encode_hello,
-};
+use crate::core::wire::handshake::{PROTOCOL_VERSION, encode_hello};
 use crate::core::wire::{self, root_as_response};
 
 /// A connection to a server, past the handshake.
@@ -85,22 +83,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     }
 
     /// Sends `command` and returns the server's reply, read in place from
-    /// the connection's buffer until the next request. Refuses, sending
-    /// nothing, a command with booleans on a connection older than
-    /// [`BOOLEAN_VERSION`], which the server would misread.
+    /// the connection's buffer until the next request.
     pub async fn request(
         &mut self,
         command: &Command<'_>,
     ) -> io::Result<wire::Response<'_>> {
-        if self.version < BOOLEAN_VERSION && command.has_booleans() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!(
-                    "the server speaks protocol version {}; booleans need {}",
-                    self.version, BOOLEAN_VERSION
-                ),
-            ));
-        }
         write_frame(&mut self.stream, &wire::encode(command)).await?;
         if !read_frame(&mut self.stream, &mut self.buf, MAX_FRAME).await? {
             return Err(io::ErrorKind::UnexpectedEof.into());
@@ -220,24 +207,5 @@ mod tests {
         })
         .await;
         assert_eq!(server.unwrap_err().kind(), io::ErrorKind::InvalidData);
-    }
-
-    /// On a connection older than booleans, a command with one is refused
-    /// before anything is sent; others go out as before.
-    #[tokio::test]
-    async fn booleans_need_their_protocol_version() {
-        let (c, mut s) = duplex(1024);
-        let mut connection = Connection::new(c);
-        connection.version = BOOLEAN_VERSION - 1;
-        let parser = crate::core::commands::grammar::CommandParser::new();
-        let command = parser.parse_str("MATCH {done=TRUE}").unwrap();
-        let err = connection.request(&command).await.err().unwrap();
-        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
-        drop(connection);
-        let mut sent = Vec::new();
-        tokio::io::AsyncReadExt::read_to_end(&mut s, &mut sent)
-            .await
-            .unwrap();
-        assert!(sent.is_empty(), "sent {} bytes", sent.len());
     }
 }

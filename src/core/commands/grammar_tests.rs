@@ -220,19 +220,3 @@ fn parse_booleans_in_documents_and_assignments() {
     );
     assert!(parser.parse_str("MATCH {TRUE=1}").is_err());
 }
-
-#[test]
-fn has_booleans_looks_everywhere() {
-    let parser = grammar::CommandParser::new();
-    for (text, want) in [
-        ("INSERT a = 1 MATCHING {id=1}", false),
-        ("INSERT a MATCHING {id=1}", true),
-        ("INSERT a = 1 MATCHING {ok=FALSE}", true),
-        ("MATCH {a=1, b='TRUE'}", false),
-        ("MATCH {a=TRUE}", true),
-        ("DESCRIBE", false),
-    ] {
-        let command = parser.parse_str(text).unwrap();
-        assert_eq!(command.has_booleans(), want, "{text}");
-    }
-}

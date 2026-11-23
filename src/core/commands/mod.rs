@@ -10,7 +10,6 @@ use crate::core::commands::error::CommandError;
 use crate::core::document::Document;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::lexer::{COMMAND_KEYWORDS, Lexer, Tok};
-use crate::core::value::ValueRef;
 
 lalrpop_mod!(
     // See `expr::grammar`: redirects the reference doc's `.md` link.
@@ -58,26 +57,6 @@ impl Command<'_> {
             .iter()
             .find_map(|&(word, t)| (t == tok).then_some(word))
             .expect("every command starts with a keyword")
-    }
-
-    /// Whether the command holds a boolean value anywhere: in its
-    /// expression, its document or its assignment. Only a connection at
-    /// [`BOOLEAN_VERSION`](crate::core::wire::handshake::BOOLEAN_VERSION) or
-    /// above can carry one.
-    pub fn has_booleans(&self) -> bool {
-        let boolean = |v: ValueRef<'_>| matches!(v, ValueRef::Boolean(_));
-        match self {
-            Command::Insert { expr, document } => {
-                expr.terms()
-                    .flat_map(|t| &t.values)
-                    .any(|v| boolean(v.as_ref()))
-                    || document.fields().any(|(_, v)| boolean(v.as_ref()))
-            }
-            Command::Match { assignment } => {
-                assignment.iter().any(|kv| boolean(kv.value))
-            }
-            Command::Describe { .. } => false,
-        }
     }
 }
 

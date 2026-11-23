@@ -225,7 +225,6 @@ pub struct AttributeType(pub u8);
 impl AttributeType {
   pub const String: Self = Self(0);
   pub const Integer: Self = Self(1);
-  /// Protocol version 2.
   pub const Boolean: Self = Self(2);
 
   pub const ENUM_MIN: u8 = 0;
@@ -852,7 +851,7 @@ impl<'a> Term<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, Interval>>>(Term::VT_RANGES, None)}
   }
-  /// `TRUE` and `FALSE`. Protocol version 2.
+  /// `TRUE` and `FALSE`.
   #[inline]
   pub fn bools(&self) -> Option<::flatbuffers::Vector<'a, bool>> {
     // Safety:
@@ -1151,7 +1150,6 @@ impl<'a> Field<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Field::VT_STRING, None)}
   }
-  /// Protocol version 2.
   #[inline]
   pub fn bool(&self) -> Option<bool> {
     // Safety:

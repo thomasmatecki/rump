@@ -54,7 +54,7 @@ table Term {
   ints: [long];
   strings: [string];
   ranges: [Interval];
-  /// `TRUE` and `FALSE`. Protocol version 2.
+  /// `TRUE` and `FALSE`.
   bools: [bool];
 }
 
@@ -107,7 +107,6 @@ table Field {
   key: string (required);
   int: long = null;
   string: string;
-  /// Protocol version 2.
   bool: bool = null;
 }
 
@@ -170,7 +169,6 @@ table Documents {
 enum AttributeType : ubyte {
   String,
   Integer,
-  /// Protocol version 2.
   Boolean,
 }
 

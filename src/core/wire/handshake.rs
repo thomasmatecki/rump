@@ -15,13 +15,7 @@ use flatbuffers::FlatBufferBuilder;
 use crate::core::wire::{self, DecodeError};
 
 /// The highest protocol version this build speaks.
-pub const PROTOCOL_VERSION: u16 = 2;
-
-/// The version that brought boolean values: `Term.bools`, `Field.bool` and
-/// `AttributeType.Boolean`. A server older than it would read a term of
-/// booleans as an empty set, and a field of one as having no value, so a
-/// client sends booleans only on a connection at least this version.
-pub const BOOLEAN_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 1;
 
 /// The lowest protocol version this build still speaks.
 pub const MIN_PROTOCOL_VERSION: u16 = 1;
