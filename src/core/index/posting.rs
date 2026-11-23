@@ -68,8 +68,16 @@ impl fmt::Debug for PostingEntry {
     }
 }
 
-/// Must stay sorted in [`PostingEntry`] order; [`MatchList`](super::match_list::MatchList)
-/// relies on it.
+/// Must stay sorted in [`PostingEntry`] order;
+/// [`MatchList`](super::match_list::MatchList) relies on it.
+///
+/// Pre-digital retrieval systems were literally card ledgers. In Mortimer
+/// Taube's Uniterm system (early 1950s), you had one card per term, and when a
+/// document came in you wrote its accession number onto the card of every term
+/// that described it. That act was called posting the document to the term. The
+/// card accumulated a column of numbers — the term's postings. Related systems
+/// (Batten's optical-coincidence "peek-a-boo" cards) did the same thing by
+/// punching a hole per document.
 pub type PostingList = Vec<PostingEntry>;
 
 /// The key of a posting list: a key-value, the ordinal of the `∈` terms

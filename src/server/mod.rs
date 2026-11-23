@@ -114,11 +114,12 @@ impl Args {
 /// [`DEFAULT_SPACE`](session::DEFAULT_SPACE).
 pub fn run(args: Args) -> io::Result<()> {
     let default_level = if args.console { "warn" } else { "info" };
-    logging::init(
+    let _logging = logging::init(
         args.log_level.as_deref(),
         default_level,
         args.log_format,
         args.log_stdout,
+        true,
     )?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),

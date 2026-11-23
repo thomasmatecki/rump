@@ -9,6 +9,8 @@ pub mod lexer;
 pub mod logging;
 pub mod repl;
 pub mod schema;
+#[cfg(feature = "profiling")]
+pub mod telemetry;
 pub mod term;
 pub mod value;
 pub mod wire;
