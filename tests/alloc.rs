@@ -7,9 +7,9 @@ use std::cell::Cell;
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::expr::grammar::ExprParser;
-use rump::core::index::ConjunctionIndex;
+use rump::core::index::DocumentIndex;
 use rump::core::schema::FieldId;
-use rump::core::term::{Conjunction, Term};
+use rump::core::term::{Conjunction, Set, Term};
 use rump::core::value::Value;
 use rump::server::engine::{DnfEngine, Response};
 use rump::server::space::ExecuteError;
@@ -68,8 +68,7 @@ fn is_in(i: usize, values: Vec<Value>) -> Term<FieldId> {
     Term {
         key: key(i),
         negated: false,
-        values,
-        ranges: Vec::new(),
+        predicate: Set::of(values),
     }
 }
 
@@ -80,8 +79,8 @@ fn conj(terms: Vec<Term<FieldId>>) -> Conjunction<FieldId> {
 
 /// One conjunction of each size `1..=sizes` over keys `k0, k1, …`, all at
 /// value 1, so the index has `sizes` buckets.
-fn index_with_buckets(sizes: usize) -> ConjunctionIndex<FieldId> {
-    let mut index = ConjunctionIndex::new();
+fn index_with_buckets(sizes: usize) -> DocumentIndex<FieldId> {
+    let mut index = DocumentIndex::new();
     for size in 1..=sizes {
         index.insert(conj(
             (0..size)
@@ -132,8 +131,8 @@ fn query_allocates_a_fixed_handful() {
 /// lists for all six keys and both values of each.
 fn two_valued_index(
     sizes: impl IntoIterator<Item = usize>,
-) -> ConjunctionIndex<FieldId> {
-    let mut index = ConjunctionIndex::new();
+) -> DocumentIndex<FieldId> {
+    let mut index = DocumentIndex::new();
     for size in sizes {
         for start in 0..6 {
             index.insert(conj(

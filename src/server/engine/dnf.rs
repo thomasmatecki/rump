@@ -1,13 +1,13 @@
 //! The engine that normalizes each expression to disjunctive normal form and
 //! indexes its conjunctions, after "Indexing Boolean Expressions" (VLDB
-//! 2009). See [`ConjunctionIndex`].
+//! 2009). See [`ConjunctionIndex`](crate::core::index::ConjunctionIndex).
 
 use std::sync::RwLock;
 
 use crate::core::document::Document;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
-use crate::core::index::ConjunctionIndex;
+use crate::core::index::DocumentIndex;
 use crate::core::schema::FieldId;
 use crate::server::{read, write};
 
@@ -38,7 +38,7 @@ pub struct DnfEngine {
 
 #[derive(Default)]
 struct State {
-    index: ConjunctionIndex<FieldId>,
+    index: DocumentIndex<FieldId>,
     /// Addressed by conjunction id; the document each conjunction maps to.
     owners: Vec<usize>,
 }
@@ -104,7 +104,7 @@ mod tests {
     use super::*;
     use crate::core::assignment::KeyValue;
     use crate::core::expr::ast::ExprBuilder;
-    use crate::core::term::Term;
+    use crate::core::term::{Set, Term};
     use crate::core::value::{Value, ValueRef};
 
     const A: FieldId = FieldId::new(0);
@@ -115,8 +115,10 @@ mod tests {
         expr.term(Term {
             key: A,
             negated: false,
-            values: vec![Value::Integer(n)],
-            ranges: Vec::new(),
+            predicate: Set {
+                values: vec![Value::Integer(n)],
+                ranges: Vec::new(),
+            },
         });
         let document =
             Document::new(vec![("n".into(), Value::Integer(n))]).unwrap();

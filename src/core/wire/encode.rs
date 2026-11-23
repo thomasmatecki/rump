@@ -93,6 +93,7 @@ fn encode_term<'fbb>(
 ) -> WIPOffset<wire::Term<'fbb>> {
     let key = fbb.create_string(&term.key);
     let ints: Vec<i64> = term
+        .predicate
         .values
         .iter()
         .filter_map(|v| match v.as_ref() {
@@ -101,6 +102,7 @@ fn encode_term<'fbb>(
         })
         .collect();
     let strings: Vec<_> = term
+        .predicate
         .values
         .iter()
         .filter_map(|v| match v.as_ref() {
@@ -109,6 +111,7 @@ fn encode_term<'fbb>(
         })
         .collect();
     let ranges: Vec<_> = term
+        .predicate
         .ranges
         .iter()
         .map(|r| wire::Interval::new(r.lo(), r.hi()))

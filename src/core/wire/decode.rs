@@ -137,7 +137,7 @@ fn term(t: wire::Term<'_>) -> Result<Term, DecodeError> {
         let (lo, hi) = (r.lo(), r.hi());
         let range =
             Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?;
-        term.ranges.push(range);
+        term.predicate.ranges.push(range);
     }
     Ok(term)
 }

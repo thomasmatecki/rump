@@ -15,9 +15,9 @@ use std::hint::black_box;
 
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::index::{ConjunctionIndex, Key};
+use rump::core::index::{ConjunctionIndex, DocumentIndex, Key};
 use rump::core::schema::FieldId;
-use rump::core::term::{Conjunction, Term};
+use rump::core::term::{Conjunction, Set, Term};
 use rump::core::value::Value;
 use rump::server::space::Space;
 
@@ -101,8 +101,7 @@ pub fn conjunctions<K: Key>(
                     Term {
                         key: key(k),
                         negated: i >= positive,
-                        values: rng.values(n),
-                        ranges: Vec::new(),
+                        predicate: Set::of(rng.values(n)),
                     }
                 })
                 .collect();
@@ -129,8 +128,7 @@ pub fn repeated_conjunctions(n: usize) -> Vec<Conjunction<FieldId>> {
             terms.push(Term {
                 key: first.key,
                 negated: false,
-                values: rng.values(n),
-                ranges: Vec::new(),
+                predicate: Set::of(rng.values(n)),
             });
             Conjunction::simplify(&terms).unwrap_or(c)
         })
@@ -178,7 +176,7 @@ pub fn skewed_assignment() -> Vec<KeyValue<'static, FieldId>> {
 
 pub fn index_of(
     conjunctions: &[Conjunction<FieldId>],
-) -> ConjunctionIndex<FieldId> {
+) -> DocumentIndex<FieldId> {
     let mut index = ConjunctionIndex::new();
     for c in conjunctions {
         index.insert(c.clone());
@@ -193,7 +191,7 @@ pub fn expr_text(c: &Conjunction<String>) -> String {
         .iter()
         .map(|t| {
             let values: Vec<String> =
-                t.values.iter().map(ToString::to_string).collect();
+                t.predicate.values.iter().map(ToString::to_string).collect();
             let op = if t.negated { "NOT IN" } else { "IN" };
             format!("{} {op} {{{}}}", t.key, values.join(", "))
         })

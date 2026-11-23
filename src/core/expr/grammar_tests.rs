@@ -466,7 +466,7 @@ fn long_or_chain_does_not_overflow_the_stack() {
 /// `key ∈ [lo, hi]`.
 fn range(key: &str, lo: i64, hi: i64) -> Term {
     let mut term = Term::is_in(key, vec![]);
-    term.ranges.push(Interval::new(lo, hi).unwrap());
+    term.predicate.ranges.push(Interval::new(lo, hi).unwrap());
     term
 }
 

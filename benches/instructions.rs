@@ -27,7 +27,7 @@ use std::hint::black_box;
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::index::ConjunctionIndex;
+use rump::core::index::DocumentIndex;
 use rump::core::schema::FieldId;
 use rump::core::term::Conjunction;
 use rump::server::engine::DnfEngine;
@@ -37,7 +37,7 @@ use workload::{
     insert_text, match_text, name, repeated_conjunctions, skewed_assignment,
 };
 
-type Index = ConjunctionIndex<FieldId>;
+type Index = DocumentIndex<FieldId>;
 type Assignment = [KeyValue<'static, FieldId>];
 type Assignments = [Vec<KeyValue<'static, FieldId>>];
 

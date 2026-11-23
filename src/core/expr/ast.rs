@@ -251,13 +251,11 @@ impl<K> BooleanExpr<K> {
             Op::Term(Term {
                 key,
                 negated,
-                values,
-                ranges,
+                predicate,
             }) => Op::Term(Term {
                 key: f(key),
                 negated,
-                values,
-                ranges,
+                predicate,
             }),
             Op::Not => Op::Not,
             Op::And(n) => Op::And(n),

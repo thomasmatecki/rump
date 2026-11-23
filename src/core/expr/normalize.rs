@@ -24,10 +24,10 @@ pub const MAX_DEPTH: usize = 256;
 /// An OR of conjunctions. Empty means `false`. A single empty conjunction
 /// means `true`.
 ///
-/// Each conjunction is simplified and canonical: terms are sorted, values are
-/// sorted and deduplicated, there is at most one `∉` term per key, no `∈`
-/// value is also excluded, and unsatisfiable conjunctions are dropped. Two
-/// conjunctions are never identical.
+/// Each conjunction is [simplified](Conjunction::simplify) and canonical:
+/// terms are sorted, values are sorted and deduplicated, there is at most one
+/// `∉` term per key, no `∈` value is also excluded, and unsatisfiable
+/// conjunctions are dropped. Two conjunctions are never identical.
 #[derive(Debug)]
 pub struct DisjunctiveNormalForm<K>(Vec<Conjunction<K>>);
 
@@ -622,7 +622,8 @@ mod tests {
                 let bounds = range.map(|(lo, hi)| {
                     (lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX))
                 });
-                term.ranges
+                term.predicate
+                    .ranges
                     .extend(bounds.and_then(|(lo, hi)| Interval::new(lo, hi)));
                 term
             })

@@ -1,21 +1,50 @@
-//! Predicates shared by the expression pipeline (which produces them) and
-//! the index (which stores them).
+//! Terms and conjunctions, shared by the expression pipeline (which
+//! produces them) and the index (which stores them).
 
 use std::fmt;
 
 use crate::core::schema::{DifferingTypes, Type};
 use crate::core::value::{Value, ValueRef};
 
-/// A membership predicate on a single key: `key ∈ set`, or `key ∉ set` when
-/// `negated` is set. The set is `values` together with every integer in
-/// `ranges`. Keys are field names unless `K` says otherwise.
+/// What a [`Term`] applies to its key, the `P` of `Term<K, P>`: a [`Set`]
+/// the key's value must be in. An `∈` term holds if some value of its key
+/// satisfies it, an `∉` term if none does.
+///
+/// Its methods are the logic [`Conjunction::simplify`] rewrites terms on
+/// one key by: disjunction, `p ∧ ¬q` and implication, with no conjunction
+/// or negation of their own.
+pub trait Predicate: Ord + Clone {
+    /// One predicate that holds wherever one of `predicates` does, so one
+    /// `∉` term on a key stands for all of them, or `None` if they hold
+    /// nowhere and the `∉` term always holds.
+    fn union<'a>(
+        predicates: impl IntoIterator<Item = &'a Self>,
+    ) -> Option<Self>
+    where
+        Self: 'a;
+
+    /// `self ∧ ¬excluded`, in canonical form, or `None` if it holds
+    /// nowhere and an `∈` term on it can't hold.
+    fn without(&self, excluded: Option<&Self>) -> Option<Self>;
+
+    /// How many values it holds for. One that implies another never holds
+    /// for more, so sorting by this puts each before any it strictly
+    /// implies.
+    fn count(&self) -> u128;
+
+    /// Whether it implies `other`: holds only where `other` does. May miss
+    /// an implication, which only leaves a term in place.
+    fn is_subset(&self, other: &Self) -> bool;
+}
+
+/// A literal on a single key: `key` satisfies `predicate`, or doesn't when
+/// `negated` is set. Keys are field names and predicates are [`Set`]s,
+/// `key ∈ set` or `key ∉ set`, unless `K` and `P` say otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Term<K = String> {
+pub struct Term<K = String, P = Set> {
     pub key: K,
     pub negated: bool,
-    pub values: Vec<Value>,
-    /// From ordering comparisons: `age > 20` is `age ∈ [21, MAX]`.
-    pub ranges: Vec<Interval>,
+    pub predicate: P,
 }
 
 impl Term {
@@ -29,8 +58,7 @@ impl Term {
         Self {
             key: key.into(),
             negated,
-            values,
-            ranges: Vec::new(),
+            predicate: Set::of(values),
         }
     }
 
@@ -49,13 +77,50 @@ impl Term {
     /// `age ∈ {}`.
     pub fn compare(key: impl Into<String>, op: Comparison, value: i64) -> Self {
         let mut term = Self::is_in(key, Vec::new());
-        term.ranges.extend(op.interval(value));
+        term.predicate.ranges.extend(op.interval(value));
         term
     }
 }
 
 impl<K> Term<K> {
     /// Whether `value` is in the term's set, ignoring `negated`.
+    pub fn contains(&self, value: ValueRef<'_>) -> bool {
+        self.predicate.contains(value)
+    }
+
+    /// The one type of the set's members, or `None` if it has none.
+    pub fn ty(&self) -> Result<Option<Type>, DifferingTypes> {
+        self.predicate.ty()
+    }
+}
+
+/// e.g. `age ∉ {3, 4}`, `age ∈ [21, 29]` or `age ∈ {5} ∪ [21, +∞)`.
+impl<K: fmt::Display> fmt::Display for Term<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let op = if self.negated { "∉" } else { "∈" };
+        write!(f, "{} {op} {}", self.key, self.predicate)
+    }
+}
+
+/// A set of values, as a predicate: whether a key has a value in `values`,
+/// or in one of `ranges`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Set {
+    pub values: Vec<Value>,
+    /// From ordering comparisons: `age > 20` is `age ∈ [21, MAX]`.
+    pub ranges: Vec<Interval>,
+}
+
+impl Set {
+    /// The set `values`, with no ranges.
+    pub fn of(values: Vec<Value>) -> Self {
+        Self {
+            values,
+            ranges: Vec::new(),
+        }
+    }
+
+    /// Whether `value` is in the set.
     pub fn contains(&self, value: ValueRef<'_>) -> bool {
         set_contains(&self.values, &self.ranges, value)
     }
@@ -77,10 +142,9 @@ impl<K> Term<K> {
     }
 }
 
-/// e.g. `age ∉ {3, 4}`, `age ∈ [21, 29]` or `age ∈ {5} ∪ [21, +∞)`.
-impl<K: fmt::Display> fmt::Display for Term<K> {
+/// e.g. `{3, 4}`, `[21, 29]` or `{5} ∪ [21, +∞)`; the empty set is `{}`.
+impl fmt::Display for Set {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let op = if self.negated { "∉" } else { "∈" };
         let mut parts: Vec<String> = Vec::new();
         if !self.values.is_empty() || self.ranges.is_empty() {
             let values: Vec<String> =
@@ -88,7 +152,61 @@ impl<K: fmt::Display> fmt::Display for Term<K> {
             parts.push(format!("{{{}}}", values.join(", ")));
         }
         parts.extend(self.ranges.iter().map(ToString::to_string));
-        write!(f, "{} {op} {}", self.key, parts.join(" ∪ "))
+        f.write_str(&parts.join(" ∪ "))
+    }
+}
+
+impl Predicate for Set {
+    /// e.g. `{3}`, `{1, 3}`, `{}`  →  `{1, 3}`; `{}` alone is `None`.
+    fn union<'a>(
+        predicates: impl IntoIterator<Item = &'a Self>,
+    ) -> Option<Self> {
+        let (mut values, mut ranges) = (Vec::new(), Vec::new());
+        for t in predicates {
+            values.extend_from_slice(&t.values);
+            ranges.extend_from_slice(&t.ranges);
+        }
+        let (values, ranges) = canonical(values, ranges);
+        (!values.is_empty() || !ranges.is_empty())
+            .then_some(Self { values, ranges })
+    }
+
+    /// With `excluded = {4}`:
+    ///
+    /// ```text
+    /// {5, 3, 4, 3}  →  Some({3, 5})
+    /// {4}           →  None
+    /// [1, 9]        →  Some([1, 3] ∪ [5, 9])
+    /// ```
+    fn without(&self, excluded: Option<&Self>) -> Option<Self> {
+        let (values, ranges) = match excluded {
+            None => (self.values.clone(), self.ranges.clone()),
+            Some(e) => (
+                self.values
+                    .iter()
+                    .filter(|v| !e.contains(v.as_ref()))
+                    .cloned()
+                    .collect(),
+                subtract(&self.ranges, e),
+            ),
+        };
+        let (values, ranges) = canonical(values, ranges);
+        (!values.is_empty() || !ranges.is_empty())
+            .then_some(Self { values, ranges })
+    }
+
+    fn count(&self) -> u128 {
+        self.values.len() as u128
+            + self.ranges.iter().map(|r| r.len()).sum::<u128>()
+    }
+
+    /// A range counts only if one range of `other` holds it all, so this
+    /// misses a subset that `other` covers piecewise.
+    fn is_subset(&self, other: &Self) -> bool {
+        self.values.iter().all(|v| other.contains(v.as_ref()))
+            && self.ranges.iter().all(|r| {
+                other.ranges.iter().any(|s| s.lo <= r.lo && r.hi <= s.hi)
+            })
     }
 }
 
@@ -172,12 +290,12 @@ impl fmt::Display for Interval {
 /// Always in [simplified](Self::simplify) form, which is its only
 /// constructor, so the index can post one as is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Conjunction<K> {
-    terms: Vec<Term<K>>,
+pub struct Conjunction<K, P = Set> {
+    terms: Vec<Term<K, P>>,
 }
 
-impl<K> Conjunction<K> {
-    pub fn terms(&self) -> &[Term<K>] {
+impl<K, P> Conjunction<K, P> {
+    pub fn terms(&self) -> &[Term<K, P>] {
         &self.terms
     }
 
@@ -191,7 +309,7 @@ impl<K> Conjunction<K> {
     }
 }
 
-impl<K: Ord + Clone> Conjunction<K> {
+impl<K: Ord + Clone, P: Predicate> Conjunction<K, P> {
     /// Canonicalizes the AND of `terms`, or returns `None` if nothing
     /// satisfies it. Terms come out sorted, with sorted, deduplicated values,
     /// at most one `∉` term per key, and no `∈` value also excluded.
@@ -207,12 +325,13 @@ impl<K: Ord + Clone> Conjunction<K> {
     /// multi-valued attributes, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by
     /// `{a, b}`, and `age > 20 ∧ age < 30` by `{10, 40}`.
     pub fn simplify<'a>(
-        terms: impl IntoIterator<Item = &'a Term<K>>,
-    ) -> Option<Conjunction<K>>
+        terms: impl IntoIterator<Item = &'a Term<K, P>>,
+    ) -> Option<Conjunction<K, P>>
     where
         K: 'a,
+        P: 'a,
     {
-        let (negative, positive): (Vec<&Term<K>>, Vec<&Term<K>>) =
+        let (negative, positive): (Vec<_>, Vec<_>) =
             terms.into_iter().partition(|t| t.negated);
 
         // At most one `∉` term per key, sorted by key.
@@ -226,13 +345,35 @@ impl<K: Ord + Clone> Conjunction<K> {
 
         let positive = positive
             .into_iter()
-            .map(|t| without(t, excluded_for(&t.key)))
+            .map(|t| {
+                let excluded = excluded_for(&t.key).map(|e| &e.predicate);
+                Some(Term {
+                    key: t.key.clone(),
+                    negated: false,
+                    predicate: t.predicate.without(excluded)?,
+                })
+            })
             .collect::<Option<Vec<_>>>()?;
 
         let mut out = drop_implied(positive);
         out.extend(excluded);
         out.sort();
         Some(Conjunction { terms: out })
+    }
+}
+
+/// Terms joined by `∧`; an empty conjunction prints as `true`.
+impl<K, P> fmt::Display for Conjunction<K, P>
+where
+    Term<K, P>: fmt::Display,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.terms.is_empty() {
+            return f.write_str("true");
+        }
+        let terms: Vec<String> =
+            self.terms.iter().map(ToString::to_string).collect();
+        f.write_str(&terms.join(" ∧ "))
     }
 }
 
@@ -294,7 +435,7 @@ fn merge(mut ranges: Vec<Interval>) -> Vec<Interval> {
 /// ```text
 /// [21, 29] minus {25}, [28, 40]  →  [21, 24], [26, 27]
 /// ```
-fn subtract(ranges: &[Interval], excluded: &Term<impl Sized>) -> Vec<Interval> {
+fn subtract(ranges: &[Interval], excluded: &Set) -> Vec<Interval> {
     let points = excluded.values.iter().filter_map(|v| match v {
         Value::Integer(i) => Some(Interval { lo: *i, hi: *i }),
         Value::String(_) => None,
@@ -328,74 +469,20 @@ fn subtract(ranges: &[Interval], excluded: &Term<impl Sized>) -> Vec<Interval> {
 /// ```text
 /// b ∉ {3}, a ∉ {2}, b ∉ {1, 3}, c ∉ {}  →  a ∉ {2}, b ∉ {1, 3}
 /// ```
-fn merge_exclusions<K: Ord + Clone>(
-    mut negative: Vec<&Term<K>>,
-) -> Vec<Term<K>> {
+fn merge_exclusions<K: Ord + Clone, P: Predicate>(
+    mut negative: Vec<&Term<K, P>>,
+) -> Vec<Term<K, P>> {
     negative.sort_by(|a, b| a.key.cmp(&b.key));
     negative
         .chunk_by(|a, b| a.key == b.key)
-        .map(|same_key| {
-            let values = same_key.iter().flat_map(|t| &t.values).cloned();
-            let ranges = same_key.iter().flat_map(|t| &t.ranges).copied();
-            let (values, ranges) =
-                canonical(values.collect(), ranges.collect());
-            Term {
+        .filter_map(|same_key| {
+            Some(Term {
                 key: same_key[0].key.clone(),
                 negated: true,
-                values,
-                ranges,
-            }
+                predicate: P::union(same_key.iter().map(|t| &t.predicate))?,
+            })
         })
-        .filter(|t| !t.values.is_empty() || !t.ranges.is_empty())
         .collect()
-}
-
-/// `t`'s set minus `excluded`'s, in canonical form, or `None` if nothing
-/// is left. With `excluded = {4}`:
-///
-/// ```text
-/// age ∈ {5, 3, 4, 3}  →  Some(age ∈ {3, 5})
-/// age ∈ {4}           →  None
-/// age ∈ [1, 9]        →  Some(age ∈ [1, 3] ∪ [5, 9])
-/// ```
-fn without<K: Clone>(
-    t: &Term<K>,
-    excluded: Option<&Term<K>>,
-) -> Option<Term<K>> {
-    let (values, ranges) = match excluded {
-        None => (t.values.clone(), t.ranges.clone()),
-        Some(e) => (
-            t.values
-                .iter()
-                .filter(|v| !e.contains(v.as_ref()))
-                .cloned()
-                .collect(),
-            subtract(&t.ranges, e),
-        ),
-    };
-    let (values, ranges) = canonical(values, ranges);
-    (!values.is_empty() || !ranges.is_empty()).then(|| Term {
-        key: t.key.clone(),
-        negated: false,
-        values,
-        ranges,
-    })
-}
-
-/// How many members `t`'s set has. A subset never has more, so sorting by
-/// this puts each set before any it's a strict subset of.
-fn count<K>(t: &Term<K>) -> u128 {
-    t.values.len() as u128 + t.ranges.iter().map(|r| r.len()).sum::<u128>()
-}
-
-/// Whether every member of `a`'s set is in `b`'s. A range of `a` counts
-/// only if one range of `b` holds it all, so this can miss a subset that
-/// `b` covers piecewise, which only leaves a term in place.
-fn is_subset<K>(a: &Term<K>, b: &Term<K>) -> bool {
-    a.values.iter().all(|v| b.contains(v.as_ref()))
-        && a.ranges
-            .iter()
-            .all(|r| b.ranges.iter().any(|s| s.lo <= r.lo && r.hi <= s.hi))
 }
 
 /// Drops each `∈` term implied by a smaller one on its key (`A ⊆ B`).
@@ -407,28 +494,22 @@ fn is_subset<K>(a: &Term<K>, b: &Term<K>) -> bool {
 /// ```
 ///
 /// `{a}` and `{b}` are incomparable, so both `tag` terms stay.
-fn drop_implied<K: Ord>(mut terms: Vec<Term<K>>) -> Vec<Term<K>> {
-    terms.sort_by(|a, b| (&a.key, count(a)).cmp(&(&b.key, count(b))));
-    let mut kept: Vec<Term<K>> = Vec::with_capacity(terms.len());
+fn drop_implied<K: Ord, P: Predicate>(
+    mut terms: Vec<Term<K, P>>,
+) -> Vec<Term<K, P>> {
+    terms.sort_by(|a, b| {
+        (&a.key, a.predicate.count()).cmp(&(&b.key, b.predicate.count()))
+    });
+    let mut kept: Vec<Term<K, P>> = Vec::with_capacity(terms.len());
     for t in terms {
-        let implied = kept.iter().any(|k| k.key == t.key && is_subset(k, &t));
+        let implied = kept
+            .iter()
+            .any(|k| k.key == t.key && k.predicate.is_subset(&t.predicate));
         if !implied {
             kept.push(t);
         }
     }
     kept
-}
-
-/// Terms joined by `∧`; an empty conjunction prints as `true`.
-impl<K: fmt::Display> fmt::Display for Conjunction<K> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.terms.is_empty() {
-            return f.write_str("true");
-        }
-        let terms: Vec<String> =
-            self.terms.iter().map(ToString::to_string).collect();
-        f.write_str(&terms.join(" ∧ "))
-    }
 }
 
 #[cfg(test)]
@@ -443,7 +524,8 @@ mod tests {
     fn set(values: &[i64], ranges: &[(i64, i64)]) -> Term {
         let mut term =
             Term::is_in("age", values.iter().map(|&v| v.into()).collect());
-        term.ranges = ranges.iter().map(|&(lo, hi)| iv(lo, hi)).collect();
+        term.predicate.ranges =
+            ranges.iter().map(|&(lo, hi)| iv(lo, hi)).collect();
         term
     }
 
@@ -484,29 +566,40 @@ mod tests {
     #[test]
     fn subtract_splits_ranges() {
         assert_eq!(
-            subtract(&[iv(21, 29)], &set(&[25], &[(28, 40)])),
+            subtract(&[iv(21, 29)], &set(&[25], &[(28, 40)]).predicate),
             [iv(21, 24), iv(26, 27)]
         );
         assert_eq!(
-            subtract(&[iv(0, i64::MAX)], &set(&[i64::MAX], &[(10, 20)])),
+            subtract(
+                &[iv(0, i64::MAX)],
+                &set(&[i64::MAX], &[(10, 20)]).predicate
+            ),
             [iv(0, 9), iv(21, i64::MAX - 1)]
         );
-        assert_eq!(subtract(&[iv(1, 9)], &set(&[], &[(0, i64::MAX)])), []);
+        assert_eq!(
+            subtract(&[iv(1, 9)], &set(&[], &[(0, i64::MAX)]).predicate),
+            []
+        );
     }
 
     #[test]
     fn without_reduces_a_range_to_values() {
-        let t = set(&[], &[(1, 3)]);
-        assert_eq!(without(&t, Some(&set(&[2], &[]))), Some(set(&[1, 3], &[])));
-        assert_eq!(without(&t, Some(&set(&[], &[(0, 5)]))), None);
+        let t = set(&[], &[(1, 3)]).predicate;
+        let excluded = set(&[2], &[]).predicate;
+        assert_eq!(
+            t.without(Some(&excluded)),
+            Some(set(&[1, 3], &[]).predicate)
+        );
+        assert_eq!(t.without(Some(&set(&[], &[(0, 5)]).predicate)), None);
     }
 
     #[test]
     fn subset_requires_one_range_to_hold_a_range() {
-        assert!(is_subset(&set(&[4], &[(5, 6)]), &set(&[], &[(1, 9)])));
-        assert!(!is_subset(&set(&[], &[(1, 9)]), &set(&[], &[(1, 8)])));
+        let is_subset = |a: Term, b: Term| a.predicate.is_subset(&b.predicate);
+        assert!(is_subset(set(&[4], &[(5, 6)]), set(&[], &[(1, 9)])));
+        assert!(!is_subset(set(&[], &[(1, 9)]), set(&[], &[(1, 8)])));
         // Covered piecewise, so missed: the term just stays.
-        assert!(!is_subset(&set(&[], &[(1, 3)]), &set(&[1, 2, 3], &[])));
+        assert!(!is_subset(set(&[], &[(1, 3)]), set(&[1, 2, 3], &[])));
     }
 
     #[test]
@@ -526,7 +619,7 @@ mod tests {
     fn term_type_includes_ranges() {
         assert_eq!(set(&[], &[(1, 2)]).ty(), Ok(Some(Type::Integer)));
         let mut mixed = Term::is_in("age", vec![Value::from("x")]);
-        mixed.ranges.push(iv(1, 2));
+        mixed.predicate.ranges.push(iv(1, 2));
         assert!(mixed.ty().is_err());
     }
 }
