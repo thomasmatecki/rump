@@ -7,8 +7,8 @@ use crate::core::schema::{DifferingTypes, Type};
 use crate::core::value::{Value, ValueRef};
 
 /// What a [`Term`] applies to its key, the `P` of `Term<K, P>`: a [`Set`]
-/// the key's value must be in. An `∈` term holds if some value of its key
-/// satisfies it, an `∉` term if none does.
+/// the key's value must be in, or `()` for an atom. An `∈` term holds if
+/// some value of its key satisfies it, an `∉` term if none does.
 ///
 /// Its methods are the logic [`Conjunction::simplify`] rewrites terms on
 /// one key by: disjunction, `p ∧ ¬q` and implication, with no conjunction
@@ -99,6 +99,14 @@ impl<K: fmt::Display> fmt::Display for Term<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let op = if self.negated { "∉" } else { "∈" };
         write!(f, "{} {op} {}", self.key, self.predicate)
+    }
+}
+
+/// An atom as a literal: `x` or `¬x`.
+impl<K: fmt::Display> fmt::Display for Term<K, ()> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let not = if self.negated { "¬" } else { "" };
+        write!(f, "{not}{}", self.key)
     }
 }
 
@@ -207,6 +215,29 @@ impl Predicate for Set {
             && self.ranges.iter().all(|r| {
                 other.ranges.iter().any(|s| s.lo <= r.lo && r.hi <= s.hi)
             })
+    }
+}
+
+/// An atom: the key is a proposition, which `x` asserts and `¬x` denies,
+/// with nothing to apply to it: the trivial predicate. `x ∧ x` is `x` and
+/// `x ∧ ¬x` is unsatisfiable.
+impl Predicate for () {
+    fn union<'a>(
+        predicates: impl IntoIterator<Item = &'a Self>,
+    ) -> Option<Self> {
+        predicates.into_iter().next().copied()
+    }
+
+    fn without(&self, excluded: Option<&Self>) -> Option<Self> {
+        excluded.is_none().then_some(())
+    }
+
+    fn count(&self) -> u128 {
+        1
+    }
+
+    fn is_subset(&self, _: &Self) -> bool {
+        true
     }
 }
 
@@ -613,6 +644,34 @@ mod tests {
         let mut excluded = set(&[], &[(i64::MIN, 0)]);
         excluded.negated = true;
         assert_eq!(excluded.to_string(), "age ∉ (-∞, 0]");
+    }
+
+    /// `x`, or `¬x` when `negated`.
+    fn atom(key: u32, negated: bool) -> Term<u32, ()> {
+        Term {
+            key,
+            negated,
+            predicate: (),
+        }
+    }
+
+    #[test]
+    fn atoms_simplify_as_literals() {
+        let simplify = |terms: &[Term<u32, ()>]| {
+            Conjunction::simplify(terms).map(|c| c.to_string())
+        };
+        let (x1, x2) = (atom(1, false), atom(2, false));
+        let (not_x1, not_x2) = (atom(1, true), atom(2, true));
+        assert_eq!(
+            simplify(&[x2.clone(), x1.clone(), x2.clone()]),
+            Some("1 ∧ 2".to_string())
+        );
+        assert_eq!(
+            simplify(&[not_x2.clone(), x1.clone(), not_x2]),
+            Some("1 ∧ ¬2".to_string())
+        );
+        assert_eq!(simplify(&[x1, x2, not_x1]), None);
+        assert_eq!(simplify(&[]), Some("true".to_string()));
     }
 
     #[test]

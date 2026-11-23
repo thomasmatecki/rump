@@ -9,13 +9,14 @@
 //! The index is keyed by [`FieldId`]s, as a space's engine indexes it. The
 //! `*_text` helpers render the same workload as command text, with fields
 //! named `k0`, `k1`, …, for benchmarks that go through the parser and a
-//! `Space`.
+//! `Space`. The `atom_*` helpers build a propositional workload for an
+//! [`AtomStore`] index.
 
 use std::hint::black_box;
 
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::index::{ConjunctionIndex, DocumentIndex, Key};
+use rump::core::index::{AtomStore, ConjunctionIndex, DocumentIndex, Key};
 use rump::core::schema::FieldId;
 use rump::core::term::{Conjunction, Set, Term};
 use rump::core::value::Value;
@@ -24,6 +25,7 @@ use rump::server::space::Space;
 pub const KEYS: usize = 20;
 pub const VALUES: usize = 100;
 pub const ASSIGNMENTS: usize = 64;
+pub const ATOMS: usize = 1_000;
 
 /// xorshift64*: deterministic across runs and machines, so every run indexes
 /// the same data.
@@ -55,6 +57,13 @@ impl Rng {
 
     fn values(&mut self, n: usize) -> Vec<Value> {
         (0..n).map(|_| Value::Integer(self.value())).collect()
+    }
+
+    /// An atom id, skewed towards 0 as [`value`](Self::value) is, so a few
+    /// atoms' rows are very long.
+    fn atom(&mut self) -> u32 {
+        let u = self.next() as f64 / u64::MAX as f64;
+        ((ATOMS as f64 * u.powi(4)) as u32).min(ATOMS as u32 - 1)
     }
 
     /// `n` distinct key numbers, below `KEYS`.
@@ -178,6 +187,48 @@ pub fn index_of(
     conjunctions: &[Conjunction<FieldId>],
 ) -> DocumentIndex<FieldId> {
     let mut index = ConjunctionIndex::new();
+    for c in conjunctions {
+        index.insert(c.clone());
+    }
+    index
+}
+
+/// 1–4 literals on atoms below `ATOMS`, each negated one time in five.
+/// Repeated atoms are simplified away, or make the conjunction
+/// unsatisfiable, so it's skipped: somewhat fewer than `n` come back.
+pub fn atom_conjunctions(n: usize) -> Vec<Conjunction<u32, ()>> {
+    let mut rng = Rng(0x5eed_0004);
+    (0..n)
+        .filter_map(|_| {
+            let terms: Vec<Term<u32, ()>> = (0..1 + rng.below(4))
+                .map(|_| Term {
+                    key: rng.atom(),
+                    negated: rng.chance(20),
+                    predicate: (),
+                })
+                .collect();
+            Conjunction::simplify(&terms)
+        })
+        .collect()
+}
+
+/// About 20 true atoms each, sorted, without repeats.
+pub fn atom_assignments() -> Vec<Vec<u32>> {
+    let mut rng = Rng(0x5eed_0005);
+    (0..ASSIGNMENTS)
+        .map(|_| {
+            let mut atoms: Vec<u32> = (0..20).map(|_| rng.atom()).collect();
+            atoms.sort_unstable();
+            atoms.dedup();
+            atoms
+        })
+        .collect()
+}
+
+pub fn atom_index_of(
+    conjunctions: &[Conjunction<u32, ()>],
+) -> ConjunctionIndex<AtomStore> {
+    let mut index = ConjunctionIndex::default();
     for c in conjunctions {
         index.insert(c.clone());
     }

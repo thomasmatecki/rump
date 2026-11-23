@@ -13,7 +13,7 @@ use std::hash::Hash;
 use crate::core::term::Conjunction;
 use posting::{ConjunctionId, PostingEntry, PostingList};
 pub use query::{KeyPostings, MatchIter};
-pub use store::{DocumentStore, PostingStore};
+pub use store::{AtomStore, DocumentStore, PostingStore};
 
 /// What the index needs of a key: to hash and compare it for lookups, to
 /// order a query's pairs into groups, and to copy it into the index. Field
@@ -41,7 +41,9 @@ pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
 /// terms and finds the lists an assignment reaches; the index files
 /// conjunctions by size and runs the match. The default, [`DocumentStore`],
 /// keys lists by key-value as described here; [`DocumentIndex`] names that
-/// index.
+/// index. [`AtomStore`] keeps a row per propositional atom, for
+/// `ConjunctionIndex<AtomStore>`: an assignment
+/// is the true atoms, and it has no values, ordinals or shifts.
 ///
 /// The paper calls this a **k-index**. Each conjunction is filed under its
 /// size `k`, its number of `∈` terms, and an assignment satisfies a size-`k`
