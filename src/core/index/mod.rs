@@ -117,6 +117,10 @@ pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
 ///   integer up exactly and at each shift its key has blocks at, so
 ///   `age ∈ [16, 31]` and `age = 25` meet at one posting key. A range term
 ///   is one `∈` term, so it adds 1 to `k` however many blocks it posts.
+///
+/// `S` is a [`PostingStore`]. The struct doesn't require it; the impls
+/// that use the store do (`insert`, `match_iter`, `Default`), as
+/// `HashMap` leaves `K: Hash + Eq` to its methods.
 pub struct ConjunctionIndex<S> {
     /// The posting lists, by key and whatever else the store's predicates need.
     store: S,
@@ -190,7 +194,9 @@ impl<S: PostingStore> ConjunctionIndex<S> {
     }
 }
 
-impl<S: Default> Default for ConjunctionIndex<S> {
+// `PostingStore` rather than `Default`, though only `S::default` is
+// called, so only an index over a store can be made.
+impl<S: PostingStore> Default for ConjunctionIndex<S> {
     fn default() -> Self {
         Self {
             store: S::default(),
