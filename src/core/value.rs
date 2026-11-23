@@ -35,11 +35,34 @@ impl Hash for Value {
 }
 
 /// A borrowed [`Value`], e.g. one pointing into the text of a `MATCH`.
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum ValueRef<'a> {
     String(&'a str),
     Integer(i64),
     Boolean(bool),
+}
+
+/// By hand, so it's inlined: with three variants the derived impl wasn't,
+/// and every posting key `insert` hashed paid for a call (+16% instructions
+/// on `build_index`). A tag byte, then the value.
+impl Hash for ValueRef<'_> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match *self {
+            ValueRef::String(s) => {
+                state.write_u8(0);
+                s.hash(state);
+            }
+            ValueRef::Integer(i) => {
+                state.write_u8(1);
+                state.write_i64(i);
+            }
+            ValueRef::Boolean(b) => {
+                state.write_u8(2);
+                state.write_u8(u8::from(b));
+            }
+        }
+    }
 }
 
 impl ValueRef<'_> {
