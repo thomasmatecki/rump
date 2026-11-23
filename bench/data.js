@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795369006218,
+  "lastUpdate": 1795442025192,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -4428,6 +4428,114 @@ window.BENCHMARK_DATA = {
             "value": 72.28,
             "unit": "% of baseline",
             "extra": "head 30.3 µs, baseline 42.0 µs, noise 0.3%, AMD EPYC 7763 64-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3e9fba6f8a51f53a9553b0c610723397b34f7b40",
+          "message": "Otel pyroscope (#81)\n\n* [ergonomics] Link traces to CPU profiles with Tempo, Pyroscope and Grafana\n\nA `profiling` feature exports the server's spans over OTLP and its CPU\nprofiles to Pyroscope, labelling each sample with the id of the span it\nran in, so Grafana shows a span's profile. The devcontainer moves to\nDocker Compose, with Tempo, Pyroscope and Grafana beside it.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [readability] Wiki: how to profile a load against the server\n\nBumps rump.wiki to add PROFILING: build with the profiling feature, drive\nthe server with a generated load, and read the flame graph and span\nprofiles in Grafana.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Tag profiles with OTEL_RESOURCE_ATTRIBUTES\n\nSpans already carry OTEL_RESOURCE_ATTRIBUTES on their resource; Pyroscope's\nagent ignored it. Pass the same attributes to it as tags, so one variable\n(e.g. commit=…,run=…) tells benchmark runs apart in both.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* [readability] Wiki: tagging profiled runs, and why long runs lose traces\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Set up profiling",
+          "timestamp": "2026-11-23T08:43:43-05:00",
+          "tree_id": "4d532971fa4396394812ea3dda7094b47733a5cb",
+          "url": "https://github.com/thomasmatecki/rump/commit/3e9fba6f8a51f53a9553b0c610723397b34f7b40"
+        },
+        "date": 1795442024371,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "engine/insert/1000",
+            "value": 76.42,
+            "unit": "% of baseline",
+            "extra": "head 5,507.2 µs, baseline 7,206.5 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "engine/match/10000",
+            "value": 63.24,
+            "unit": "% of baseline",
+            "extra": "head 4,547.0 µs, baseline 7,190.1 µs, noise 3.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/1000",
+            "value": 33.11,
+            "unit": "% of baseline",
+            "extra": "head 538.1 µs, baseline 1,625.2 µs, noise 2.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 29.01,
+            "unit": "% of baseline",
+            "extra": "head 4,473.9 µs, baseline 15,424.3 µs, noise 0.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 28.17,
+            "unit": "% of baseline",
+            "extra": "head 44,974.8 µs, baseline 159,638.0 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 83.02,
+            "unit": "% of baseline",
+            "extra": "head 10.1 µs, baseline 12.1 µs, noise 8.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 88.84,
+            "unit": "% of baseline",
+            "extra": "head 82.9 µs, baseline 93.3 µs, noise 0.8%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 96.01,
+            "unit": "% of baseline",
+            "extra": "head 1,636.3 µs, baseline 1,704.3 µs, noise 0.2%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 68.07,
+            "unit": "% of baseline",
+            "extra": "head 323.0 µs, baseline 474.4 µs, noise 5.8%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 87.08,
+            "unit": "% of baseline",
+            "extra": "head 3,772.3 µs, baseline 4,332.0 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 85.62,
+            "unit": "% of baseline",
+            "extra": "head 32,847.7 µs, baseline 38,366.8 µs, noise 2.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 78.59,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.7 µs, noise 0.5%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 71.42,
+            "unit": "% of baseline",
+            "extra": "head 3.1 µs, baseline 4.3 µs, noise 0.1%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 73.94,
+            "unit": "% of baseline",
+            "extra": "head 32.1 µs, baseline 43.4 µs, noise 2.5%, AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
