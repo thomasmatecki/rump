@@ -125,32 +125,39 @@ fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr, DecodeError> {
 }
 
 fn term(t: wire::Term<'_>) -> Result<Term, DecodeError> {
-    // Sized once and extended per type rather than collected from
-    // `ints.chain(strings).chain(bools)`: with three iterators the chain's
-    // `next` stops being inlined, and every value paid for a call. That was
-    // half of #84's +3.3% on `server_insert`.
+    // Sized once, then `extend`ed from the chain rather than `collect`ed:
+    // `collect` pulls each value through the three-way chain's `next`, which
+    // isn't inlined, and that call per value was half of #84's +3.3% on
+    // `server_insert`. `extend` lets the chain push its values in one loop
+    // per source.
     let (ints, strings, bools) = (t.ints(), t.strings(), t.bools());
+
     let mut values = Vec::with_capacity(
         ints.map_or(0, |v| v.len())
             + strings.map_or(0, |v| v.len())
             + bools.map_or(0, |v| v.len()),
     );
-    values.extend(ints.into_iter().flatten().map(Value::Integer));
-    values.extend(
-        strings
-            .into_iter()
-            .flatten()
-            .map(|s| Value::String(s.to_string())),
-    );
-    values.extend(bools.into_iter().flatten().map(Value::Boolean));
-    let mut term = Term::new(t.key(), t.negated(), values);
-    for r in t.ranges().into_iter().flatten() {
+    let extent = ints
+        .into_iter()
+        .flatten()
+        .map(Value::from)
+        .chain(strings.into_iter().flatten().map(Value::from))
+        .chain(bools.into_iter().flatten().map(Value::from));
+
+    values.extend(extent);
+
+    // A loop rather than `extend`, which can't stop at an empty range: a `?`
+    // in its closure would return from the closure, not from `term`.
+    let wire_ranges = t.ranges();
+    let mut ranges = Vec::with_capacity(wire_ranges.map_or(0, |r| r.len()));
+    for r in wire_ranges.into_iter().flatten() {
         let (lo, hi) = (r.lo(), r.hi());
-        let range =
-            Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?;
-        term.ranges.push(range);
+        ranges.push(
+            Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?,
+        );
     }
-    Ok(term)
+
+    Ok(Term::new(t.key(), t.negated(), values, ranges))
 }
 
 fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {

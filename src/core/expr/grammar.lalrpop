@@ -114,8 +114,8 @@ pub Clause: Term = {
     <f:Field> "IN" <vs:ValueSet> => Term::is_in(f, vs),
     <f:Field> "NOT" "IN" <vs:ValueSet> => Term::not_in(f, vs),
 
-    <f:Field> <negated:EqOp> <vs:Values> => Term::new(f, negated, vs),
-    <vs:Values> <negated:EqOp> <f:Field> => Term::new(f, negated, vs),
+    <f:Field> <negated:EqOp> <vs:Values> => Term::new(f, negated, vs, Vec::new()),
+    <vs:Values> <negated:EqOp> <f:Field> => Term::new(f, negated, vs, Vec::new()),
 
     <l:@L> <f:Field> <op:CmpOp> <v:Value> <r:@R> =>? comparison_term(f, op, v, &input[l..r]),
     <l:@L> <v:Value> <op:CmpOp> <f:Field> <r:@R> =>? comparison_term(f, op.mirrored(), v, &input[l..r]),

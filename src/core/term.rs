@@ -25,23 +25,24 @@ impl Term {
         key: impl Into<String>,
         negated: bool,
         values: Vec<Value>,
+        ranges: Vec<Interval>,
     ) -> Self {
         Self {
             key: key.into(),
             negated,
             values,
-            ranges: Vec::new(),
+            ranges,
         }
     }
 
     /// `key ∈ values`
     pub fn is_in(key: impl Into<String>, values: Vec<Value>) -> Self {
-        Self::new(key, false, values)
+        Self::new(key, false, values, Vec::new())
     }
 
     /// `key ∉ values`
     pub fn not_in(key: impl Into<String>, values: Vec<Value>) -> Self {
-        Self::new(key, true, values)
+        Self::new(key, true, values, Vec::new())
     }
 
     /// `key op value`, as the integers it admits: `age > 20` is
