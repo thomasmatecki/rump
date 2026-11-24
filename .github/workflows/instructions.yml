@@ -162,6 +162,20 @@ jobs:
               summary.write("\n".join(out) + "\n")
           EOF
 
+      # Base's and head's callgrind profiles, for `callgrind_annotate`: a
+      # change on this runner's x86_64 may not show on another machine.
+      # Each bench directory holds head's `callgrind.*.out` and base's
+      # `callgrind.*.out.base@base`.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: callgrind-profiles
+          path: |
+            ${{ env.GUNGRAUN_HOME }}/**/callgrind.*.out
+            ${{ env.GUNGRAUN_HOME }}/**/callgrind.*.out.base@base
+          if-no-files-found: ignore
+          retention-days: 14
+
       # Runs before rust-cache saves, so no run restores another's results as
       # its own baselines.
       - name: Keep benchmark results out of the cache
