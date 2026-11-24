@@ -618,6 +618,7 @@ mod tests {
                     key,
                     negated,
                     values.into_iter().map(Value::from).collect(),
+                    Vec::new(),
                 );
                 let bounds = range.map(|(lo, hi)| {
                     (lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX))

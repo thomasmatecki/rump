@@ -48,7 +48,7 @@ pub enum DecodeError {
     /// A document or assignment field with no value.
     #[error("field {0} has no value")]
     NoValue(String),
-    /// A field with both an integer and a string value.
+    /// A field with more than one of an integer, a string and a boolean.
     #[error("field {0} has two values")]
     TwoValues(String),
     #[error(transparent)]
@@ -127,21 +127,39 @@ fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr, DecodeError> {
 }
 
 fn term(t: wire::Term<'_>) -> Result<Term, DecodeError> {
-    let ints = t.ints().into_iter().flatten().map(Value::Integer);
-    let strings = t
-        .strings()
+    // Sized once, then `extend`ed from the chain rather than `collect`ed:
+    // `collect` pulls each value through the three-way chain's `next`, which
+    // isn't inlined, and that call per value was half of #84's +3.3% on
+    // `server_insert`. `extend` lets the chain push its values in one loop
+    // per source.
+    let (ints, strings, bools) = (t.ints(), t.strings(), t.bools());
+
+    let mut values = Vec::with_capacity(
+        ints.map_or(0, |v| v.len())
+            + strings.map_or(0, |v| v.len())
+            + bools.map_or(0, |v| v.len()),
+    );
+    let extent = ints
         .into_iter()
         .flatten()
-        .map(|s| Value::String(s.to_string()));
-    let mut term =
-        Term::new(t.key(), t.negated(), ints.chain(strings).collect());
-    for r in t.ranges().into_iter().flatten() {
+        .map(Value::from)
+        .chain(strings.into_iter().flatten().map(Value::from))
+        .chain(bools.into_iter().flatten().map(Value::from));
+
+    values.extend(extent);
+
+    // A loop rather than `extend`, which can't stop at an empty range: a `?`
+    // in its closure would return from the closure, not from `term`.
+    let wire_ranges = t.ranges();
+    let mut ranges = Vec::with_capacity(wire_ranges.map_or(0, |r| r.len()));
+    for r in wire_ranges.into_iter().flatten() {
         let (lo, hi) = (r.lo(), r.hi());
-        let range =
-            Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?;
-        term.ranges.push(range);
+        ranges.push(
+            Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?,
+        );
     }
-    Ok(term)
+
+    Ok(Term::new(t.key(), t.negated(), values, ranges))
 }
 
 fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {
@@ -156,13 +174,14 @@ fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {
 
 /// `field`'s value, borrowed from the message.
 fn value<'a>(field: wire::Field<'a>) -> Result<ValueRef<'a>, DecodeError> {
-    match (field.int(), field.string()) {
-        (Some(i), None) => Ok(ValueRef::Integer(i)),
-        (None, Some(s)) => Ok(ValueRef::String(s)),
-        (None, None) => Err(DecodeError::NoValue(field.key().to_string())),
-        (Some(_), Some(_)) => {
-            Err(DecodeError::TwoValues(field.key().to_string()))
+    match (field.int(), field.string(), field.bool()) {
+        (Some(i), None, None) => Ok(ValueRef::Integer(i)),
+        (None, Some(s), None) => Ok(ValueRef::String(s)),
+        (None, None, Some(b)) => Ok(ValueRef::Boolean(b)),
+        (None, None, None) => {
+            Err(DecodeError::NoValue(field.key().to_string()))
         }
+        _ => Err(DecodeError::TwoValues(field.key().to_string())),
     }
 }
 
@@ -225,6 +244,7 @@ mod tests {
                         key: Some(key),
                         int: value,
                         string: None,
+                        bool: None,
                     },
                 )
             })
@@ -376,6 +396,7 @@ mod tests {
                 key,
                 int: Some(1),
                 string,
+                bool: None,
             },
         );
         let assignment = Some(b.create_vector(&[field]));

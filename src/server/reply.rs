@@ -130,6 +130,7 @@ fn encode_attributes<'fbb>(
             let kind = match a.ty {
                 Type::String => wire::AttributeType::String,
                 Type::Integer => wire::AttributeType::Integer,
+                Type::Boolean => wire::AttributeType::Boolean,
             };
             wire::Attribute::create(
                 fbb,

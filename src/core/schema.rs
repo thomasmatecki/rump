@@ -21,14 +21,16 @@ pub struct TypeMismatch {
 pub enum Type {
     String,
     Integer,
+    Boolean,
 }
 
-/// `integer` or `string`, as error messages name it.
+/// `integer`, `string` or `boolean`, as error messages name it.
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Type::String => "string",
             Type::Integer => "integer",
+            Type::Boolean => "boolean",
         })
     }
 }

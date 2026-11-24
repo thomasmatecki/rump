@@ -13,8 +13,8 @@ use crate::core::assignment::KeyValue;
 use crate::core::term::{Conjunction, Interval};
 use crate::core::value::ValueRef;
 use posting::{
-    ConjunctionId, PostingEntry, PostingKey, PostingKeyRef, PostingList,
-    push_at,
+    ConjunctionId, IndexValueRef, PostingEntry, PostingKey, PostingKeyRef,
+    PostingList, push_at,
 };
 use query::KeyPostings;
 pub use query::MatchIter;
@@ -226,7 +226,7 @@ impl<K: Key> ConjunctionIndex<K> {
                     &term.key,
                     ordinal,
                     0,
-                    value.as_ref(),
+                    value.as_ref().into(),
                     size,
                     entry,
                 );
@@ -249,7 +249,7 @@ impl<K: Key> ConjunctionIndex<K> {
         entry: PostingEntry,
     ) {
         for block in range::blocks(range) {
-            let value = ValueRef::Integer(block.value);
+            let value = IndexValueRef::Integer(block.value);
             self.post_at(key, ordinal, block.shift, value, size, entry);
             if block.shift > 0 {
                 self.add_shift(key, block.shift);
@@ -264,7 +264,7 @@ impl<K: Key> ConjunctionIndex<K> {
         key: &K,
         ordinal: Ordinal,
         shift: u8,
-        value: ValueRef<'_>,
+        value: IndexValueRef<'_>,
         size: usize,
         entry: PostingEntry,
     ) {
@@ -317,17 +317,19 @@ impl<K: Key> ConjunctionIndex<K> {
             }
             _ => None,
         };
+        let value = IndexValueRef::from(kv.value);
         // An ordinal can be missing below one that isn't: `tag ∈ {a} ∧
         // tag ∈ {b}` posts `b` only at 1. So try each.
         for ordinal in 0..=self.max_ordinal {
-            self.push_posting(&kv.key, ordinal, 0, kv.value, out);
+            self.push_posting(&kv.key, ordinal, 0, value, out);
             if let Some((v, mut mask)) = blocks {
                 // Each set bit, lowest first: its position is `shift - 1`,
                 // and `mask & (mask - 1)` clears it.
                 while mask != 0 {
                     let shift = mask.trailing_zeros() as u8 + 1;
                     mask &= mask - 1;
-                    let value = ValueRef::Integer(range::block_of(v, shift));
+                    let value =
+                        IndexValueRef::Integer(range::block_of(v, shift));
                     self.push_posting(&kv.key, ordinal, shift, value, out);
                 }
             }
@@ -342,7 +344,7 @@ impl<K: Key> ConjunctionIndex<K> {
         key: &K,
         ordinal: Ordinal,
         shift: u8,
-        value: ValueRef<'_>,
+        value: IndexValueRef<'_>,
         out: &mut Vec<KeyPostings<'a, K>>,
     ) {
         let probe = PostingKeyRef {
@@ -385,6 +387,7 @@ impl<K: Key> Default for ConjunctionIndex<K> {
 mod tests {
 
     use super::match_list::MatchList;
+    use super::posting::IndexValue;
     use super::query::KeyGroups;
     use super::*;
     use crate::core::schema::FieldId;
@@ -535,8 +538,8 @@ mod tests {
     /// the table can't drift from the code.
     #[test]
     fn conjunction_index_holds_its_doc_example() {
-        let i = Value::Integer;
-        let s = |v: &str| Value::from(v);
+        let i = IndexValue::Integer;
+        let s = |v: &str| IndexValue::String(v.to_string());
         let index = doc_example();
 
         // Each posting key's lists by size, as (id, negated) pairs.
@@ -941,7 +944,7 @@ mod tests {
                 key: &TAG,
                 ordinal,
                 shift: 0,
-                value: ValueRef::String(v),
+                value: IndexValueRef::String(v),
             };
             inverted_index
                 .index
@@ -1058,6 +1061,27 @@ mod tests {
         assert_eq!(matches(&[(7, 1), (7, 2)]), [both, not_3]);
         assert_eq!(matches(&[(7, 1)]), [not_3]);
         assert_eq!(matches(&[(7, 1), (7, 2), (9, 3)]), [both]);
+    }
+
+    /// `TRUE` posts as `1`, but on its own field: one key's `TRUE` and
+    /// another's `1` reach only their own conjunctions.
+    #[test]
+    fn conjunction_index_keeps_booleans_and_integers_on_their_keys() {
+        let mut index = ConjunctionIndex::new();
+        let flag =
+            index.insert(conj(vec![is_in(A, vec![Value::Boolean(true)])]));
+        let one = index.insert(conj(vec![is_in(B, vec![Value::Integer(1)])]));
+        let not_flag =
+            index.insert(conj(vec![not_in(A, vec![Value::Boolean(true)])]));
+        let matches = |assignment: &[KeyValue<'_, FieldId>]| {
+            let mut ids: Vec<_> = index.match_iter(assignment).collect();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(matches(&[kv(A, true)]), [flag]);
+        assert_eq!(matches(&[kv(B, 1)]), [one, not_flag]);
+        assert_eq!(matches(&[kv(A, false)]), [not_flag]);
+        assert_eq!(matches(&[kv(A, true), kv(B, 1)]), [flag, one]);
     }
 
     /// `match_iter` borrows the index immutably, so several queries can be in
