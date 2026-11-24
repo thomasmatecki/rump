@@ -93,7 +93,7 @@ impl<E: Engine> Space<E> {
     ) -> Result<Response<'_>, ExecuteError> {
         match command {
             Command::Insert { expr, document } => {
-                let (expr, added) = self.to_ids(expr)?;
+                let (expr, added) = self.reconcile(expr)?;
                 self.engine.insert(expr, document)?;
                 Ok(Response::Inserted { added })
             }
@@ -121,13 +121,14 @@ impl<E: Engine> Space<E> {
         write(&self.schema)
     }
 
-    /// `expr` with each attribute name replaced by its id, after checking
-    /// it against the schema and adding the attributes the schema doesn't
-    /// have yet, which it returns with their ids. Takes the schema's write
-    /// lock only if there are new attributes. The `INSERT` counterpart of
-    /// [`resolve`](Self::resolve).
+    /// `expr` with each attribute name replaced by its id, after checking it
+    /// against the schema and adding the attributes the schema doesn't have
+    /// yet, which it returns with their ids.
+    ///
+    /// Takes the schema's write lock only if there are new attributes. The
+    /// `INSERT` counterpart of [`resolve`](Self::resolve).
     #[tracing::instrument(level = "debug", skip_all)]
-    fn to_ids(
+    fn reconcile(
         &self,
         expr: BooleanExpr,
     ) -> Result<(BooleanExpr<FieldId>, Vec<Attribute>), ExecuteError> {
@@ -140,6 +141,8 @@ impl<E: Engine> Space<E> {
         debug!(attributes = ?new, "adding new attributes");
         drop(read_schema);
         let mut write_schema = write(&self.schema);
+        // Checks '&new' again; in case concurrent insert added more between the
+        // read lock for additions` and write lock.
         write_schema.add(&new)?;
         // Another `INSERT` may have added some of them first: they're still
         // new to whoever sent this one.
