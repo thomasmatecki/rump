@@ -572,3 +572,71 @@ fn parse_comparison_without_one_field_is_an_error() {
         })
     );
 }
+
+// ---- Booleans ---------------------------------------------------------
+
+#[test]
+fn parse_boolean_values() {
+    let parser = grammar::ClauseParser::new();
+    assert_eq!(
+        parser.parse_str("done = TRUE"),
+        Ok(Term::is_in("done", vec![Value::Boolean(true)]))
+    );
+    assert_eq!(
+        parser.parse_str("FALSE != done"),
+        Ok(Term::not_in("done", vec![Value::Boolean(false)]))
+    );
+    assert_eq!(
+        parser.parse_str("done IN {TRUE, FALSE}"),
+        Ok(Term::is_in(
+            "done",
+            vec![Value::Boolean(true), Value::Boolean(false)]
+        ))
+    );
+}
+
+/// A field alone is `field = TRUE`, wherever a clause may stand.
+#[test]
+fn parse_bare_field_as_true() {
+    let expr = |s| grammar::ExprParser::new().parse_str(s).unwrap();
+    assert_eq!(
+        grammar::ClauseParser::new().parse_str("done"),
+        Ok(Term::is_in("done", vec![Value::Boolean(true)]))
+    );
+    assert_eq!(
+        expr("done AND NOT late OR (a = 1 AND b)"),
+        expr("done = TRUE AND NOT late = TRUE OR (a = 1 AND b = TRUE)")
+    );
+}
+
+/// `NOT late` excludes `late = TRUE`; it isn't `late = FALSE`, which an
+/// assignment must state. With several values per field, the two differ.
+#[test]
+fn normalize_negated_bare_field_to_an_exclusion() {
+    let expr = grammar::ExprParser::new().parse_str("done AND NOT late");
+    let dnf = DisjunctiveNormalForm::try_from(expr.unwrap()).unwrap();
+    let disjuncts: Vec<String> = dnf.iter().map(|c| c.to_string()).collect();
+    assert_eq!(disjuncts, ["done ∈ {TRUE} ∧ late ∉ {TRUE}"]);
+}
+
+/// `TRUE` and `FALSE` are reserved: neither names a field.
+#[test]
+fn parse_boolean_keywords_are_not_fields() {
+    let parser = grammar::ExprParser::new();
+    for text in ["TRUE = 1", "TRUE", "a AND FALSE", "TRUE IN {1}"] {
+        assert!(parser.parse_str(text).is_err(), "{text}");
+    }
+    assert!(parser.parse_str("True = 1 AND false").is_ok());
+}
+
+#[test]
+fn parse_ordered_boolean_is_an_error() {
+    for text in ["done > FALSE", "TRUE <= done"] {
+        assert_eq!(
+            grammar::ClauseParser::new().parse_str(text),
+            Err(ParseError::User {
+                error: ExprError::CannotOrderBoolean(text.to_string())
+            })
+        );
+    }
+}

@@ -6,7 +6,7 @@ use std::fmt;
 use hashbrown::Equivalent;
 
 use super::Ordinal;
-use crate::core::value::{Value, ValueRef};
+use crate::core::value::ValueRef;
 
 /// Assigned sequentially on insert, which is what keeps every posting list
 /// sorted without re-sorting.
@@ -99,14 +99,14 @@ pub type PostingList = Vec<PostingEntry>;
 /// ordinal is a `u16` so the shift fits beside a `FieldId` key without
 /// growing the key past 32 bytes.
 ///
-/// Hashes as its [`PostingKeyRef`]: the fields hash in the same order, and a
-/// [`Value`] as its [`ValueRef`].
+/// Hashes as its [`PostingKeyRef`]: the fields hash in the same order, and
+/// an [`IndexValue`] as its [`IndexValueRef`].
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(super) struct PostingKey<K> {
     pub(super) key: K,
     pub(super) ordinal: Ordinal,
     pub(super) shift: u8,
-    pub(super) value: Value,
+    pub(super) value: IndexValue,
 }
 
 const _: () = assert!(size_of::<PostingKey<u32>>() == 32);
@@ -118,7 +118,76 @@ pub(super) struct PostingKeyRef<'a, K> {
     pub(super) key: &'a K,
     pub(super) ordinal: Ordinal,
     pub(super) shift: u8,
-    pub(super) value: ValueRef<'a>,
+    pub(super) value: IndexValueRef<'a>,
+}
+
+const _: () = assert!(size_of::<PostingKeyRef<'_, u32>>() == 32);
+
+/// A value as the index keys it: a string or an integer, with a boolean as
+/// `0` or `1`. Converted from a [`ValueRef`] once, where a value enters the
+/// index, so the hot path passes this rather than the `ValueRef`.
+///
+/// Two variants fit in 16 bytes, the string's null pointer marking an
+/// integer, so it's passed in two registers. [`ValueRef`]'s third variant
+/// needs a tag of its own, which makes it 24 bytes, passed through memory:
+/// with it in the hot path, building an index took 40% longer.
+///
+/// A boolean can't meet an integer it equals, because posting keys are per
+/// field and a field has one type: a space rejects an `INSERT` or `MATCH`
+/// value of another type before it reaches the index. Code that indexes
+/// without a space's schema must keep each key's values to one type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum IndexValueRef<'a> {
+    String(&'a str),
+    Integer(i64),
+}
+
+const _: () = assert!(size_of::<IndexValueRef<'_>>() == 16);
+
+impl<'a> From<ValueRef<'a>> for IndexValueRef<'a> {
+    #[inline(always)]
+    fn from(value: ValueRef<'a>) -> Self {
+        match value {
+            ValueRef::String(s) => IndexValueRef::String(s),
+            ValueRef::Integer(i) => IndexValueRef::Integer(i),
+            ValueRef::Boolean(b) => IndexValueRef::Integer(i64::from(b)),
+        }
+    }
+}
+
+impl IndexValueRef<'_> {
+    /// The owned value, copying a string.
+    pub(super) fn to_owned(self) -> IndexValue {
+        match self {
+            IndexValueRef::String(s) => IndexValue::String(s.to_string()),
+            IndexValueRef::Integer(i) => IndexValue::Integer(i),
+        }
+    }
+}
+
+/// An owned [`IndexValueRef`], as a [`PostingKey`] stores it. Hashes as its
+/// [`IndexValueRef`], so a probe finds it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum IndexValue {
+    String(String),
+    Integer(i64),
+}
+
+impl IndexValue {
+    #[inline]
+    pub(super) fn as_ref(&self) -> IndexValueRef<'_> {
+        match self {
+            IndexValue::String(s) => IndexValueRef::String(s),
+            IndexValue::Integer(i) => IndexValueRef::Integer(*i),
+        }
+    }
+}
+
+impl std::hash::Hash for IndexValue {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.as_ref().hash(state);
+    }
 }
 
 impl<K: Clone> PostingKeyRef<'_, K> {

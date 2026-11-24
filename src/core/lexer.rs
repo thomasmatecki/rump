@@ -22,6 +22,8 @@ pub enum Tok<'i> {
     Or,
     Not,
     In,
+    True,
+    False,
     /// `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword.
     Ident(&'i str),
     /// `[0-9]+`, as written.
@@ -44,11 +46,14 @@ pub enum Tok<'i> {
 }
 
 /// The keywords of the expression grammar. A field may use any other word.
+/// `TRUE` and `FALSE` are boolean values, so neither can name a field.
 pub const EXPR_KEYWORDS: &[(&str, Tok<'static>)] = &[
     ("AND", Tok::And),
     ("OR", Tok::Or),
     ("NOT", Tok::Not),
     ("IN", Tok::In),
+    ("TRUE", Tok::True),
+    ("FALSE", Tok::False),
 ];
 
 /// The command grammar's keywords: the expression ones, which it lexes inside
@@ -58,6 +63,8 @@ pub const COMMAND_KEYWORDS: &[(&str, Tok<'static>)] = &[
     ("OR", Tok::Or),
     ("NOT", Tok::Not),
     ("IN", Tok::In),
+    ("TRUE", Tok::True),
+    ("FALSE", Tok::False),
     ("DESCRIBE", Tok::Describe),
     ("INSERT", Tok::Insert),
     ("MATCHING", Tok::Matching),
@@ -161,6 +168,8 @@ impl fmt::Display for Tok<'_> {
             Tok::Or => "OR",
             Tok::Not => "NOT",
             Tok::In => "IN",
+            Tok::True => "TRUE",
+            Tok::False => "FALSE",
             Tok::Ident(s) | Tok::Int(s) => s,
             Tok::Str(s) => return write!(f, "'{s}'"),
             Tok::LBrace => "{",
@@ -239,6 +248,27 @@ mod tests {
                 Tok::RParen,
             ]
         );
+    }
+
+    /// Only the exact uppercase words are booleans; `True` is a field.
+    #[test]
+    fn booleans_are_keywords() {
+        for keywords in [EXPR_KEYWORDS, COMMAND_KEYWORDS] {
+            let toks: Vec<_> =
+                Lexer::new("TRUE FALSE True false TRUEX", keywords)
+                    .map(|r| r.unwrap().1)
+                    .collect();
+            assert_eq!(
+                toks,
+                vec![
+                    Tok::True,
+                    Tok::False,
+                    Tok::Ident("True"),
+                    Tok::Ident("false"),
+                    Tok::Ident("TRUEX"),
+                ]
+            );
+        }
     }
 
     #[test]

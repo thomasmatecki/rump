@@ -26,6 +26,7 @@ impl fmt::Display for Printed<'_> {
             for a in described.attributes() {
                 let ty = match a.kind() {
                     wire::AttributeType::Integer => "integer",
+                    wire::AttributeType::Boolean => "boolean",
                     _ => "string",
                 };
                 writeln!(f, "        {}=({ty})", a.name())?;
@@ -50,9 +51,10 @@ impl fmt::Display for PrintedDocument<'_> {
             if i > 0 {
                 write!(f, ", ")?;
             }
-            let value = match (field.int(), field.string()) {
-                (Some(i), _) => ValueRef::Integer(i),
-                (_, Some(s)) => ValueRef::String(s),
+            let value = match (field.int(), field.string(), field.bool()) {
+                (Some(i), _, _) => ValueRef::Integer(i),
+                (_, Some(s), _) => ValueRef::String(s),
+                (_, _, Some(b)) => ValueRef::Boolean(b),
                 _ => return write!(f, "{}=?", field.key()),
             };
             write!(f, "{}={value}", field.key())?;

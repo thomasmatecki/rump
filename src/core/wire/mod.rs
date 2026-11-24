@@ -111,6 +111,7 @@ mod tests {
                 key: Some(id),
                 int: Some(8),
                 string: None,
+                bool: None,
             },
         );
         let name = b.create_string("name");
@@ -121,6 +122,7 @@ mod tests {
                 key: Some(name),
                 int: None,
                 string: Some(x),
+                bool: None,
             },
         );
         let fields = b.create_vector(&[id_field, name_field]);

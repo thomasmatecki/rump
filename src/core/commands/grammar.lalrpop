@@ -29,6 +29,8 @@ extern {
         "OR" => Tok::Or,
         "NOT" => Tok::Not,
         "IN" => Tok::In,
+        "TRUE" => Tok::True,
+        "FALSE" => Tok::False,
         "{" => Tok::LBrace,
         "}" => Tok::RBrace,
         "(" => Tok::LParen,
@@ -86,6 +88,7 @@ ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
 ExprToken: () = {
     Field => (), IntLit => (), Str => (),
     "AND" => (), "OR" => (), "NOT" => (), "IN" => (),
+    "TRUE" => (), "FALSE" => (),
     "(" => (), ")" => (), "{" => (), "}" => (), "," => (),
     "=" => (), "!=" => (), "<" => (), "<=" => (), ">" => (), ">=" => (),
     "-" => (),
@@ -118,7 +121,8 @@ OwnedField: (String, Value) = <key:Field> "=" <value:Value> =>
 /// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
 Field: &'input str = <Ident>;
 
-/// ::= "-"? IntLit | Str, signed as in the expression grammar's `Int`
+/// ::= "-"? IntLit | Str | "TRUE" | "FALSE", signed as in the expression
+/// grammar's `Int`
 Value: ValueRef<'input> = {
     <i:IntLit> =>? i64::from_str(i).map(ValueRef::Integer).map_err(|_| ParseError::User {
         error: CommandError::IntegerOverflow(i.to_string()),
@@ -130,6 +134,8 @@ Value: ValueRef<'input> = {
         })
     },
     <Str> => ValueRef::String(<>),
+    "TRUE" => ValueRef::Boolean(true),
+    "FALSE" => ValueRef::Boolean(false),
 };
 
 /// ::= StrLit, `'[^']*'` (the lexer drops the quotes)

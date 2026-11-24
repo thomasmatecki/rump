@@ -34,8 +34,9 @@ use rump::core::term::Conjunction;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
-    assignments, conjunctions, field, hot_assignment, index_of, insert_text,
-    match_text, name, repeated_conjunctions, request, serve, skewed_assignment,
+    assignments, boolean_assignments, boolean_conjunctions, conjunctions,
+    field, hot_assignment, index_of, insert_text, match_text, name,
+    repeated_conjunctions, request, serve, skewed_assignment,
 };
 
 type Index = ConjunctionIndex<FieldId>;
@@ -91,6 +92,11 @@ fn with_repeated(n: usize) -> (&'static Index, &'static Assignments) {
     warmed((index, leak(assignments(field))), count_all)
 }
 
+fn with_booleans(n: usize) -> (&'static Index, &'static Assignments) {
+    let index = leak(index_of(&boolean_conjunctions(n)));
+    warmed((index, leak(boolean_assignments())), count_all)
+}
+
 fn count_one((index, assignment): (&Index, &Assignment)) -> usize {
     index.match_iter(black_box(assignment)).count()
 }
@@ -135,6 +141,16 @@ fn skewed(input: (&Index, &Assignment)) -> usize {
 #[bench::n10000(10_000)]
 #[bench::n100000(100_000)]
 fn repeated(input: (&Index, &Assignments)) -> usize {
+    count_all(input)
+}
+
+// A batch of sets of true boolean fields, on an index of boolean fields:
+// #82's `atoms` workload as values.
+#[library_benchmark(setup = with_booleans)]
+#[bench::n1000(1_000)]
+#[bench::n10000(10_000)]
+#[bench::n100000(100_000)]
+fn booleans(input: (&Index, &Assignments)) -> usize {
     count_all(input)
 }
 
@@ -249,7 +265,7 @@ fn server_insert(inserts: &Requests) -> Space {
 
 library_benchmark_group!(
     name = match_iter,
-    benchmarks = [mixed, hot, skewed, repeated]
+    benchmarks = [mixed, hot, skewed, repeated, booleans]
 );
 library_benchmark_group!(name = insert, benchmarks = build_index);
 library_benchmark_group!(

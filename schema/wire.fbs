@@ -41,8 +41,8 @@ struct Interval {
 
 // ---- Expressions -----------------------------------------------------
 
-/// `key ∈ set`, or `key ∉ set` when `negated`. The set is `ints`, `strings`
-/// and every integer in `ranges` together. The grammar only ever fills one
+/// `key ∈ set`, or `key ∉ set` when `negated`. The set is `ints`, `strings`,
+/// `bools` and every integer in `ranges` together. The grammar only ever fills one
 /// kind of value per term; the server's type check rejects a mix, as it
 /// does for parsed text.
 ///
@@ -54,6 +54,8 @@ table Term {
   ints: [long];
   strings: [string];
   ranges: [Interval];
+  /// `TRUE` and `FALSE`.
+  bools: [bool];
 }
 
 enum OpKind : ubyte {
@@ -98,13 +100,14 @@ table Expr {
 /// unique within a document, and the server rejects a repeat, as it does
 /// for parsed text; an assignment may repeat one.
 ///
-/// The value is `int` or `string`: exactly one is set. They're fields of
-/// their own rather than a union, whose members must be tables, so an
-/// integer is 8 bytes in place instead of a table of its own.
+/// The value is `int`, `string` or `bool`: exactly one is set. They're
+/// fields of their own rather than a union, whose members must be tables,
+/// so an integer is 8 bytes in place instead of a table of its own.
 table Field {
   key: string (required);
   int: long = null;
   string: string;
+  bool: bool = null;
 }
 
 /// What an `INSERT` stores and a `MATCH` returns, fields in written order.
@@ -166,6 +169,7 @@ table Documents {
 enum AttributeType : ubyte {
   String,
   Integer,
+  Boolean,
 }
 
 /// One attribute of a space's schema.
