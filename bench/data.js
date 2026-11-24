@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795517606727,
+  "lastUpdate": 1795519890512,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -5400,6 +5400,102 @@ window.BENCHMARK_DATA = {
             "value": 70.38,
             "unit": "% of baseline",
             "extra": "head 23.6 µs, baseline 33.5 µs, noise 2.8%, AMD EPYC 9V74 80-Core Processor"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1c0e810a8643613779f0cdf31f8df847de4d6875",
+          "message": "Store the schema by id, and let DESCRIBE ask from an id on (#77)\n\n* Return execute's response instead of passing it to a callback\n\nDESCRIBE now replies with Described, an owned copy of the schema taken\nunder its read lock, so no response borrows the lock or the Arc<Space>\na session's `DESCRIBE <name>` looks up. Space::execute and\nSession::execute return a Result; the console prints it and the\nnetwork encodes it. MATCH still borrows its documents, which live as\nlong as the space.\n\nFixes #74\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Send attribute ids, the space's epoch and an INSERT's new attributes\n\nSo a client can cache a space's field ids (#51): DESCRIBE's attributes\ncarry their ids and the space's epoch, Welcome carries the epoch of the\nsession's space, and Inserted lists the attributes the INSERT added,\nwith their ids. The epoch is random per Space, so one recreated under\nthe same name, e.g. after a restart, tells a client its ids are stale.\nAll of it is new fields at the ends of tables: older peers ignore them.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Store the schema by id, and let DESCRIBE ask from an id on\n\nThe schema keeps each attribute's name and type at its id's index too,\nso `Schema::since(from)` is a slice: the attributes a client that knows\nthe ids before `from` is missing. `Describe.from` (0 from text and older\nclients) asks for them, and `Described` lists them in id order. The\nconsole and the client still print DESCRIBE by name.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* remove default BooleanExpr K, scheam cleanup",
+          "timestamp": "2026-11-24T11:23:44Z",
+          "tree_id": "1d72f69cab6083abadc250c6ea78e1e2769b0369",
+          "url": "https://github.com/thomasmatecki/rump/commit/1c0e810a8643613779f0cdf31f8df847de4d6875"
+        },
+        "date": 1795519889612,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 33.23,
+            "unit": "% of baseline",
+            "extra": "head 472.8 µs, baseline 1,422.8 µs, noise 1.7%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "insert/10000",
+            "value": 29.38,
+            "unit": "% of baseline",
+            "extra": "head 3,922.9 µs, baseline 13,352.6 µs, noise 0.2%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "insert/100000",
+            "value": 29.87,
+            "unit": "% of baseline",
+            "extra": "head 41,722.7 µs, baseline 139,687.0 µs, noise 0.4%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 83.27,
+            "unit": "% of baseline",
+            "extra": "head 8.5 µs, baseline 10.2 µs, noise 4.5%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 86.44,
+            "unit": "% of baseline",
+            "extra": "head 137.2 µs, baseline 158.8 µs, noise 1.3%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 90.06,
+            "unit": "% of baseline",
+            "extra": "head 1,554.4 µs, baseline 1,725.9 µs, noise 1.7%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 93.32,
+            "unit": "% of baseline",
+            "extra": "head 469.2 µs, baseline 502.8 µs, noise 3.6%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 93.02,
+            "unit": "% of baseline",
+            "extra": "head 4,014.3 µs, baseline 4,315.6 µs, noise 0.8%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 92.1,
+            "unit": "% of baseline",
+            "extra": "head 34,578.0 µs, baseline 37,543.6 µs, noise 1.8%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 86.42,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.6 µs, noise 1.0%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 80.64,
+            "unit": "% of baseline",
+            "extra": "head 2.7 µs, baseline 3.4 µs, noise 0.2%, INTEL(R) XEON(R) PLATINUM 8573C"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 86.94,
+            "unit": "% of baseline",
+            "extra": "head 29.0 µs, baseline 33.4 µs, noise 0.2%, INTEL(R) XEON(R) PLATINUM 8573C"
           }
         ]
       }
