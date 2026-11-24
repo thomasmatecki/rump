@@ -154,7 +154,7 @@ fn parse_describe_the_session_space() {
             parser.parse_str(text),
             Ok(Command::Describe {
                 space: None,
-                from: FieldId::new(0),
+                from: FieldId::FIRST,
             })
         );
     }
@@ -166,7 +166,7 @@ fn parse_describe_a_named_space() {
         grammar::CommandParser::new().parse_str("DESCRIBE targeting;"),
         Ok(Command::Describe {
             space: Some("targeting"),
-            from: FieldId::new(0),
+            from: FieldId::FIRST,
         })
     );
 }

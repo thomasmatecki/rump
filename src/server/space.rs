@@ -133,7 +133,7 @@ impl<E: Engine> Space<E> {
     #[tracing::instrument(level = "debug", skip_all)]
     fn reconcile(
         &self,
-        expr: BooleanExpr,
+        expr: BooleanExpr<String>,
     ) -> Result<(BooleanExpr<FieldId>, Vec<Attribute>), ExecuteError> {
         let attributes = expr.attributes()?;
         let read_schema = read(&self.schema);

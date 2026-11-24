@@ -63,7 +63,7 @@ pub fn encode(command: &Command<'_>) -> Vec<u8> {
 /// `expr`'s ops as they're stored, with each term written in turn.
 fn encode_expr<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
-    expr: &BooleanExpr,
+    expr: &BooleanExpr<String>,
 ) -> WIPOffset<wire::Expr<'fbb>> {
     let mut terms = Vec::new();
     let ops: Vec<_> = expr

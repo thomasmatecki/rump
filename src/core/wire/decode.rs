@@ -95,7 +95,7 @@ fn command(request: wire::Request<'_>) -> Result<Command<'_>, DecodeError> {
 
 /// The expression `expr` encodes, built through [`ExprBuilder`], which
 /// checks its shape.
-fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr, DecodeError> {
+fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr<String>, DecodeError> {
     let ops = expr.ops();
     let terms = expr.terms();
     let term_ops = ops.iter().filter(|op| op.kind() == wire::OpKind::Term);

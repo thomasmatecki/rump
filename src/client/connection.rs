@@ -195,7 +195,7 @@ mod tests {
     async fn a_connection_must_open_with_hello() {
         let describe = wire::encode(&Command::Describe {
             space: None,
-            from: FieldId::new(0),
+            from: FieldId::FIRST,
         });
         let (server, reason) =
             connect(async |c| refused(c, &describe).await).await;

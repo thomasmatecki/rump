@@ -75,7 +75,7 @@ Match: Command<'input> = "MATCH" <assignment:Assignment> =>
 ///
 /// The schema of the named space, or of the session's when none is named.
 Describe: Command<'input> = "DESCRIBE" <space:Ident?> =>
-    Command::Describe { space, from: FieldId::new(0) };
+    Command::Describe { space, from: FieldId::FIRST };
 
 /// ::= ExprToken+, kept as the exact source text.
 ///

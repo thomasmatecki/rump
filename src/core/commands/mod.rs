@@ -29,7 +29,7 @@ lalrpop_mod!(
 pub enum Command<'a> {
     /// `INSERT <expr> MATCHING <document>`: store `document` under `expr`.
     Insert {
-        expr: BooleanExpr,
+        expr: BooleanExpr<String>,
         document: Document,
     },
     /// `MATCH <assignment>`: every document whose expression `assignment`

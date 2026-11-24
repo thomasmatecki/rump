@@ -85,7 +85,7 @@ mod tests {
     fn a_command_is_not_a_hello() {
         let command = crate::core::commands::Command::Describe {
             space: None,
-            from: FieldId::new(0),
+            from: FieldId::FIRST,
         };
         let bytes = wire::encode(&command);
         assert_eq!(

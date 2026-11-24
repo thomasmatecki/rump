@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::core::value::{Value, ValueRef};
 
@@ -92,6 +93,10 @@ impl FieldId {
     /// compared only with `{}`. Normalization drops such terms (`k ∈ {}`
     /// can't hold, `k ∉ {}` always does), so this never reaches an index.
     pub const UNTYPED: FieldId = FieldId(u32::MAX);
+
+    /// The first id a schema gives. A `DESCRIBE` from it asks for every
+    /// attribute, as text and clients that don't cache ids do.
+    pub const FIRST: FieldId = FieldId(0);
 }
 
 /// What a [`Schema`] holds for one attribute.
@@ -114,9 +119,11 @@ impl Field {
 /// so an id keeps its meaning for as long as the schema lives.
 #[derive(Debug, Default)]
 pub struct Schema {
-    fields: BTreeMap<String, Field>,
-    /// Each attribute's name and type, at its id's index.
-    by_id: Vec<(String, Type)>,
+    /// Each attribute's id and type, by name.
+    fields: BTreeMap<Arc<str>, Field>,
+    /// Each attribute's name and type, at its id's index. The name is the
+    /// same allocation as its key in `fields`, so each is stored once.
+    by_id: Vec<(Arc<str>, Type)>,
 }
 
 /// One attribute of a [`Described`] schema: its name, id and type.
@@ -140,7 +147,7 @@ pub struct Described {
 impl Schema {
     /// Each attribute and its type, by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, Type)> {
-        self.fields.iter().map(|(name, f)| (name.as_str(), f.ty))
+        self.fields.iter().map(|(name, f)| (&**name, f.ty))
     }
 
     /// A copy of each attribute from id `from` on, in id order: what a
@@ -151,7 +158,7 @@ impl Schema {
             .zip(&self.by_id[from..])
             .map(|(id, (name, ty))| Attribute {
                 id: FieldId(id as u32),
-                name: name.clone(),
+                name: name.to_string(),
                 ty: *ty,
             })
             .collect()
@@ -213,8 +220,9 @@ impl Schema {
                     id: FieldId(id),
                     ty,
                 };
-                self.fields.insert(name.to_string(), field);
-                self.by_id.push((name.to_string(), ty));
+                let name: Arc<str> = Arc::from(name);
+                self.fields.insert(Arc::clone(&name), field);
+                self.by_id.push((name, ty));
             }
         }
         Ok(())

@@ -14,7 +14,7 @@ use crate::core::term::{Comparison, Term};
 // `expr` is the expression being built. The rules below append to it in
 // post-order as they reduce, rather than returning nodes, so the tree
 // takes no allocation per operator (see `BooleanExpr`).
-grammar<'input, 'e>(input: &'input str, expr: &'e RefCell<BooleanExpr>);
+grammar<'input, 'e>(input: &'input str, expr: &'e RefCell<BooleanExpr<String>>);
 
 // Tokens come from `core::lexer`, not lalrpop's built-in lexer.
 extern {
@@ -47,7 +47,7 @@ extern {
 }
 
 /// ::= Disjuncts
-pub Expr: BooleanExpr = <n:Disjuncts> => {
+pub Expr: BooleanExpr<String> = <n:Disjuncts> => {
     let mut expr = expr.borrow_mut();
     expr.close_or(n);
     expr.finish()
