@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795489697125,
+  "lastUpdate": 1795493511476,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -5112,6 +5112,102 @@ window.BENCHMARK_DATA = {
             "value": 64.7,
             "unit": "% of baseline",
             "extra": "head 39.1 µs, baseline 60.4 µs, noise 15.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f18742e82c092d13186045a1eaa07ea52050c4ce",
+          "message": "Boolean values (#84)\n\n* Add boolean values: TRUE, FALSE, and a field alone as field = TRUE\n\nValue, ValueRef and Type gain a Boolean variant, so a field can be\ncompared with TRUE or FALSE in expressions, documents and assignments,\nand a schema types it as boolean. TRUE and FALSE are reserved words in\nboth grammars. A field alone is shorthand for `field = TRUE`, so\n`done AND NOT late` is `done = TRUE AND NOT late = TRUE`; `NOT late` then\nholds when late is FALSE or missing. Booleans can't be ordered.\n\nThe wire format adds Term.bools, Field.bool and AttributeType.Boolean at\nthe end, as wire.fbs requires, and PROTOCOL_VERSION becomes 2: an older\nserver would read a term of booleans as an empty set, so a client refuses\nto send booleans on a connection below BOOLEAN_VERSION.\n\nClaude-Session: 90bb29af-94c9-4bef-88e3-c4ac8ca15e38\n\n* Benchmark match_iter on boolean fields\n\nA booleans workload draws #82's atoms workload as values: the same seeds,\n1–4 literals over 1,000 skewed fields, `f = TRUE` or `NOT f`, and sets of\nabout 20 fields at TRUE. It runs in both the wall-clock and instruction\nbenches, so the DocumentStore index can be compared with #82's AtomStore\non the same propositions.\n\nClaude-Session: 90bb29af-94c9-4bef-88e3-c4ac8ca15e38\n\n* [performance] Hash ValueRef by hand, so it's inlined\n\nWith a third variant, the derived Hash was no longer inlined into the\nindex's posting-key lookups: build_index ran 15–16% more instructions,\n29.8M of them in calls to ValueRef::hash. A hand-written impl, a tag byte\nthen the value, marked inline(always), brings build_index back to within\n2% of main and match_iter to parity in time.\n\nClaude-Session: 90bb29af-94c9-4bef-88e3-c4ac8ca15e38\n\n* Drop protocol-version handling for booleans\n\nrump is pre-release, so the protocol version stays at 1 for now: the\nschema still gains its boolean fields at the end, but PROTOCOL_VERSION,\nBOOLEAN_VERSION and the client's refusal to send booleans to an older\nserver go. Versions start counting once there are released peers to\nstay compatible with.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [performance] Key the index by a 16-byte value, with booleans as 0 and 1\n\nA third ValueRef variant needs a tag of its own, so ValueRef grew from 16\nto 24 bytes and is passed through memory rather than in two registers.\nWith it in the index's hot path, building an index of 100,000\nconjunctions took 29.5 ms against main's 20.7, though instructions rose\nonly 2%: making main's ValueRef 24 bytes, with no booleans, reproduced it.\n\nThe index now converts each value once, where it enters, into its own\nIndexValueRef: a string or an integer, 16 bytes, with a boolean as 0 or 1.\nPosting keys store the owned IndexValue. A boolean never meets an integer\nit equals, since posting keys are per field and a space rejects a value of\nanother type than its field's; tests cover both. Building is back to\n20.1 ms.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* Restore the boolean workload imports lost in the merge with main\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [performance] Decode a term's values without a three-way chain\n\nCollecting ints.chain(strings).chain(bools) stopped inlining the chain's\nnext, so each decoded value paid for a call: about 95 instructions per\nterm on server_insert. Sizing the Vec once and extending it per type\ntakes server_insert n1000 from +3.3% over main to +1.5%. The rest is the\nverifier checking Term.bools and Field.bool, and the third Value variant.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* small optimizations",
+          "timestamp": "2026-11-23T23:02:35-05:00",
+          "tree_id": "bbb9e33877d3c0d643a38e2733c1065da2f27f80",
+          "url": "https://github.com/thomasmatecki/rump/commit/f18742e82c092d13186045a1eaa07ea52050c4ce"
+        },
+        "date": 1795493510737,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 30.98,
+            "unit": "% of baseline",
+            "extra": "head 656.1 µs, baseline 2,118.0 µs, noise 8.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 30.84,
+            "unit": "% of baseline",
+            "extra": "head 6,314.5 µs, baseline 20,477.9 µs, noise 12.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 24.63,
+            "unit": "% of baseline",
+            "extra": "head 53,547.7 µs, baseline 217,381.5 µs, noise 17.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 61.94,
+            "unit": "% of baseline",
+            "extra": "head 11.7 µs, baseline 18.8 µs, noise 20.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 86.81,
+            "unit": "% of baseline",
+            "extra": "head 200.6 µs, baseline 231.1 µs, noise 18.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 86.67,
+            "unit": "% of baseline",
+            "extra": "head 1,746.7 µs, baseline 2,015.4 µs, noise 2.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 68.67,
+            "unit": "% of baseline",
+            "extra": "head 560.3 µs, baseline 816.0 µs, noise 31.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 72.65,
+            "unit": "% of baseline",
+            "extra": "head 4,473.0 µs, baseline 6,157.2 µs, noise 30.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 74.81,
+            "unit": "% of baseline",
+            "extra": "head 36,462.8 µs, baseline 48,738.1 µs, noise 21.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 71.71,
+            "unit": "% of baseline",
+            "extra": "head 0.8 µs, baseline 1.1 µs, noise 18.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 64.13,
+            "unit": "% of baseline",
+            "extra": "head 4.1 µs, baseline 6.4 µs, noise 16.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 65.24,
+            "unit": "% of baseline",
+            "extra": "head 40.4 µs, baseline 61.9 µs, noise 6.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
