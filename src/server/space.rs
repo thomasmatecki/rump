@@ -267,4 +267,29 @@ mod tests {
             "<<{\n    fields={\n        a=(integer)\n    }\n}"
         );
     }
+
+    /// The index keys `TRUE` as `1`. That's safe only because a field has
+    /// one type, so a boolean never meets an integer: matching a boolean
+    /// field with `1`, or an integer field with `TRUE`, is a type error,
+    /// not a match.
+    #[test]
+    fn booleans_never_meet_integers() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT done MATCHING {id=1}");
+        run(&space, "INSERT n = 1 MATCHING {id=2}");
+        assert_eq!(run(&space, "MATCH {done=TRUE}"), "<<[\n    {id=1}\n]");
+        assert_eq!(run(&space, "MATCH {n=1}"), "<<[\n    {id=2}\n]");
+        assert_eq!(
+            run(&space, "MATCH {done=1}"),
+            "error: attribute done is boolean, not integer",
+        );
+        assert_eq!(
+            run(&space, "MATCH {n=TRUE}"),
+            "error: attribute n is integer, not boolean",
+        );
+        assert_eq!(
+            run(&space, "INSERT done = 1 MATCHING {id=3}"),
+            "error: attribute done is boolean, not integer",
+        );
+    }
 }

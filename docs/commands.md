@@ -50,7 +50,7 @@ space       ::= field ;
 expr_source ::= expr_token { expr_token } ;
 
 expr_token  ::= field | int | str
-              | "AND" | "OR" | "NOT" | "IN"
+              | "AND" | "OR" | "NOT" | "IN" | "TRUE" | "FALSE"
               | "(" | ")" | "{" | "}" | ","
               | "=" | "!=" | "<" | "<=" | ">" | ">=" | "-" ;
 
@@ -62,7 +62,7 @@ fields      ::= { field_value [ "," ] } ;
 
 field_value ::= field "=" value ;
 
-value       ::= int | str ;
+value       ::= int | str | "TRUE" | "FALSE" ;
 
 field       ::= /[a-zA-Z_][a-zA-Z0-9_]*/ ;
 int         ::= [ "-" ] /[0-9]+/ ;
@@ -184,6 +184,8 @@ flowchart LR
 flowchart LR
     s(( )) --> i[int] --> e(( ))
     s --> st[str] --> e
+    s --> t(["TRUE"]) --> e
+    s --> fa(["FALSE"]) --> e
 ```
 
 ### Lexical rules
@@ -247,7 +249,8 @@ A repeated key means different things in the two field lists:
 
 ### What `DESCRIBE` prints
 
-A space's schema gives each attribute one type, `integer` or `string`. It
+A space's schema gives each attribute one type, `integer`, `string` or
+`boolean`. It
 starts empty and grows as `INSERT`s name new attributes; an `INSERT` that
 compares an attribute with values of another type is rejected. `DESCRIBE`
 prints the schema of the session's space, or of the space it names, with
@@ -271,7 +274,7 @@ space nothing has opened is an error, `no space named name`.
 ## Lexical notes and limitations
 
 - **Keywords are uppercase and reserved.** `INSERT`, `MATCH`, `MATCHING`,
-  `DESCRIBE`, `AND`, `OR`, `NOT`, and `IN` are all tokens of this grammar, so
+  `DESCRIBE`, `AND`, `OR`, `NOT`, `IN`, `TRUE`, and `FALSE` are all tokens of this grammar, so
   none of them can be a field name in a document or assignment, or a space
   name. `INSERT`, `MATCH`, `MATCHING`, and `DESCRIBE` also can't appear inside
   an `INSERT` expression.
@@ -283,7 +286,7 @@ space nothing has opened is an error, `no space named name`.
 - **Errors inside the expression** are command parse errors
   (`CommandError::Expr` for the expression grammar's own errors), with
   positions in the command.
-- **Values** are only integers and strings. Sets such as `{1, 2}` can't be a
+- **Values** are integers, strings and booleans (`TRUE`, `FALSE`). Sets such as `{1, 2}` can't be a
   document or assignment value; repeat the attribute in an assignment instead.
 - **Integers** are non-negative decimal `i64` values. A literal that overflows
   `i64` is a parse error (`CommandError::IntegerOverflow`). `-` is only a

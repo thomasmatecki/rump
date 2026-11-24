@@ -97,7 +97,7 @@ fn encode_term<'fbb>(
         .iter()
         .filter_map(|v| match v.as_ref() {
             ValueRef::Integer(i) => Some(i),
-            ValueRef::String(_) => None,
+            ValueRef::String(_) | ValueRef::Boolean(_) => None,
         })
         .collect();
     let strings: Vec<_> = term
@@ -105,7 +105,15 @@ fn encode_term<'fbb>(
         .iter()
         .filter_map(|v| match v.as_ref() {
             ValueRef::String(s) => Some(fbb.create_string(s)),
-            ValueRef::Integer(_) => None,
+            ValueRef::Integer(_) | ValueRef::Boolean(_) => None,
+        })
+        .collect();
+    let bools: Vec<bool> = term
+        .values
+        .iter()
+        .filter_map(|v| match v.as_ref() {
+            ValueRef::Boolean(b) => Some(b),
+            ValueRef::Integer(_) | ValueRef::String(_) => None,
         })
         .collect();
     let ranges: Vec<_> = term
@@ -116,6 +124,7 @@ fn encode_term<'fbb>(
     let ints = (!ints.is_empty()).then(|| fbb.create_vector(&ints));
     let strings = (!strings.is_empty()).then(|| fbb.create_vector(&strings));
     let ranges = (!ranges.is_empty()).then(|| fbb.create_vector(&ranges));
+    let bools = (!bools.is_empty()).then(|| fbb.create_vector(&bools));
     wire::Term::create(
         fbb,
         &wire::TermArgs {
@@ -124,6 +133,7 @@ fn encode_term<'fbb>(
             ints,
             strings,
             ranges,
+            bools,
         },
     )
 }
@@ -151,12 +161,17 @@ fn encode_field<'fbb>(
         ValueRef::Integer(i) => wire::FieldArgs {
             key,
             int: Some(i),
-            string: None,
+            ..Default::default()
         },
         ValueRef::String(s) => wire::FieldArgs {
             key,
-            int: None,
             string: Some(fbb.create_string(s)),
+            ..Default::default()
+        },
+        ValueRef::Boolean(b) => wire::FieldArgs {
+            key,
+            bool: Some(b),
+            ..Default::default()
         },
     };
     wire::Field::create(fbb, &args)
@@ -183,6 +198,8 @@ mod tests {
             "INSERT NOT (a != 'x' OR b NOT IN {1, -2}) AND c <= -5 \
              MATCHING {id=-1, s='MATCHING'}",
             "INSERT a > 1 OR a < -1 OR NOT NOT b = 'y' MATCHING {}",
+            "INSERT done AND NOT late OR flag IN {TRUE, FALSE} \
+             MATCHING {id=2, ok=TRUE, gone=FALSE}",
         ] {
             assert_round_trips(text);
         }
@@ -194,6 +211,7 @@ mod tests {
             "MATCH {}",
             "MATCH {a=1}",
             "MATCH {city='NYC', age=-25, tag='a', tag='b', tag=3}",
+            "MATCH {done=TRUE, late=FALSE}",
         ] {
             assert_round_trips(text);
         }

@@ -6,6 +6,8 @@
 //! - `skewed` pairs a common value with a rare one, so one long list must
 //!   catch up to a short one.
 //! - `repeated` is `mixed` on an index whose conjunctions repeat keys (#20).
+//! - `booleans` runs a batch of sets of true boolean fields on an index of
+//!   boolean fields: #82's `atoms` workload as values.
 //!
 //! `client` and `server` run the same workload as commands, split where the
 //! network splits them so neither side's cost hides the other's: `client`
@@ -34,9 +36,9 @@ use rump::core::index::ConjunctionIndex;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
-    ASSIGNMENTS, assignments, conjunctions, field, hot_assignment, index_of,
-    insert_text, match_text, name, repeated_conjunctions, request, serve,
-    skewed_assignment,
+    ASSIGNMENTS, assignments, boolean_assignments, boolean_conjunctions,
+    conjunctions, field, hot_assignment, index_of, insert_text, match_text,
+    name, repeated_conjunctions, request, serve, skewed_assignment,
 };
 
 const SIZES: [usize; 3] = [1_000, 10_000, 100_000];
@@ -45,6 +47,7 @@ fn match_iter(c: &mut Criterion) {
     let assignments = assignments(field);
     let hot = hot_assignment();
     let skewed = skewed_assignment();
+    let boolean_assignments = boolean_assignments();
 
     let mut group = c.benchmark_group("match_iter");
     for n in SIZES {
@@ -86,6 +89,21 @@ fn match_iter(c: &mut Criterion) {
             |b, index| {
                 b.iter(|| {
                     assignments
+                        .iter()
+                        .map(|a| index.match_iter(black_box(a)).count())
+                        .sum::<usize>()
+                })
+            },
+        );
+
+        let booleans = index_of(&boolean_conjunctions(n));
+        group.throughput(Throughput::Elements(ASSIGNMENTS as u64));
+        group.bench_with_input(
+            BenchmarkId::new("booleans", n),
+            &booleans,
+            |b, index| {
+                b.iter(|| {
+                    boolean_assignments
                         .iter()
                         .map(|a| index.match_iter(black_box(a)).count())
                         .sum::<usize>()
