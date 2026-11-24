@@ -125,18 +125,25 @@ fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr, DecodeError> {
 }
 
 fn term(t: wire::Term<'_>) -> Result<Term, DecodeError> {
-    let ints = t.ints().into_iter().flatten().map(Value::Integer);
-    let strings = t
-        .strings()
-        .into_iter()
-        .flatten()
-        .map(|s| Value::String(s.to_string()));
-    let bools = t.bools().into_iter().flatten().map(Value::Boolean);
-    let mut term = Term::new(
-        t.key(),
-        t.negated(),
-        ints.chain(strings).chain(bools).collect(),
+    // Sized once and extended per type rather than collected from
+    // `ints.chain(strings).chain(bools)`: with three iterators the chain's
+    // `next` stops being inlined, and every value paid for a call. That was
+    // half of #84's +3.3% on `server_insert`.
+    let (ints, strings, bools) = (t.ints(), t.strings(), t.bools());
+    let mut values = Vec::with_capacity(
+        ints.map_or(0, |v| v.len())
+            + strings.map_or(0, |v| v.len())
+            + bools.map_or(0, |v| v.len()),
     );
+    values.extend(ints.into_iter().flatten().map(Value::Integer));
+    values.extend(
+        strings
+            .into_iter()
+            .flatten()
+            .map(|s| Value::String(s.to_string())),
+    );
+    values.extend(bools.into_iter().flatten().map(Value::Boolean));
+    let mut term = Term::new(t.key(), t.negated(), values);
     for r in t.ranges().into_iter().flatten() {
         let (lo, hi) = (r.lo(), r.hi());
         let range =
