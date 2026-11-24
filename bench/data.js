@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795517397750,
+  "lastUpdate": 1795517606727,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -5304,6 +5304,102 @@ window.BENCHMARK_DATA = {
             "value": 75.56,
             "unit": "% of baseline",
             "extra": "head 26.4 µs, baseline 34.9 µs, noise 0.8%, INTEL(R) XEON(R) PLATINUM 8573C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "613882a88a9f6f5df7d9f43169c24efb22e938b4",
+          "message": "Owned DESCRIBE response; ids and epoch in replies for a client cache (#76)\n\n* Return execute's response instead of passing it to a callback\n\nDESCRIBE now replies with Described, an owned copy of the schema taken\nunder its read lock, so no response borrows the lock or the Arc<Space>\na session's `DESCRIBE <name>` looks up. Space::execute and\nSession::execute return a Result; the console prints it and the\nnetwork encodes it. MATCH still borrows its documents, which live as\nlong as the space.\n\nFixes #74\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Send attribute ids, the space's epoch and an INSERT's new attributes\n\nSo a client can cache a space's field ids (#51): DESCRIBE's attributes\ncarry their ids and the space's epoch, Welcome carries the epoch of the\nsession's space, and Inserted lists the attributes the INSERT added,\nwith their ids. The epoch is random per Space, so one recreated under\nthe same name, e.g. after a restart, tells a client its ids are stale.\nAll of it is new fields at the ends of tables: older peers ignore them.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* cleanup",
+          "timestamp": "2026-11-24T10:44:02Z",
+          "tree_id": "778b5515ccbb5b05b343c5e1c8278b87a95f4abe",
+          "url": "https://github.com/thomasmatecki/rump/commit/613882a88a9f6f5df7d9f43169c24efb22e938b4"
+        },
+        "date": 1795517605783,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 35.97,
+            "unit": "% of baseline",
+            "extra": "head 441.1 µs, baseline 1,226.1 µs, noise 1.9%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/10000",
+            "value": 29.74,
+            "unit": "% of baseline",
+            "extra": "head 3,531.7 µs, baseline 11,877.0 µs, noise 0.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "insert/100000",
+            "value": 27.97,
+            "unit": "% of baseline",
+            "extra": "head 35,161.3 µs, baseline 125,718.6 µs, noise 2.3%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 84.4,
+            "unit": "% of baseline",
+            "extra": "head 7.7 µs, baseline 9.2 µs, noise 2.7%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 98.3,
+            "unit": "% of baseline",
+            "extra": "head 81.3 µs, baseline 82.7 µs, noise 22.4%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 97.11,
+            "unit": "% of baseline",
+            "extra": "head 1,280.3 µs, baseline 1,318.4 µs, noise 0.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 83.94,
+            "unit": "% of baseline",
+            "extra": "head 284.8 µs, baseline 339.3 µs, noise 0.9%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 89.31,
+            "unit": "% of baseline",
+            "extra": "head 2,980.4 µs, baseline 3,337.3 µs, noise 0.2%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 87.06,
+            "unit": "% of baseline",
+            "extra": "head 25,643.1 µs, baseline 29,454.0 µs, noise 0.5%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 75.62,
+            "unit": "% of baseline",
+            "extra": "head 0.4 µs, baseline 0.5 µs, noise 1.0%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 68.59,
+            "unit": "% of baseline",
+            "extra": "head 2.3 µs, baseline 3.3 µs, noise 0.2%, AMD EPYC 9V74 80-Core Processor"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 70.38,
+            "unit": "% of baseline",
+            "extra": "head 23.6 µs, baseline 33.5 µs, noise 2.8%, AMD EPYC 9V74 80-Core Processor"
           }
         ]
       }
