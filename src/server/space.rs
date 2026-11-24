@@ -1,6 +1,7 @@
 //! A [`Space`] is a named, separate index, like a postgres schema or a redis
 //! database: what is inserted in one space doesn't match in another.
 
+use std::hash::{BuildHasher, RandomState};
 use std::sync::RwLock;
 #[cfg(test)]
 use std::sync::RwLockWriteGuard;
@@ -10,7 +11,9 @@ use tracing::debug;
 use crate::core::assignment::KeyValue;
 use crate::core::commands::Command;
 use crate::core::expr::ast::BooleanExpr;
-use crate::core::schema::{FieldId, Schema, TypeMismatch};
+use crate::core::schema::{
+    Attribute, Described, FieldId, Schema, TypeMismatch,
+};
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
 use super::{read, write};
@@ -31,6 +34,8 @@ use super::{read, write};
 /// expression that added it.
 pub struct Space<E: Engine = DnfEngine> {
     pub name: String,
+    /// Picked at random when the space is created: see [`epoch`](Self::epoch).
+    epoch: u64,
     schema: RwLock<Schema>,
     engine: E,
 }
@@ -55,15 +60,26 @@ pub enum ExecuteError {
 impl<E: Engine> Space<E> {
     /// An empty space, indexed by `engine`.
     pub fn new(name: impl Into<String>, engine: E) -> Self {
+        let name = name.into();
         Space {
-            name: name.into(),
+            // `RandomState`'s keys are random per process and differ for
+            // each one made, so spaces of one name differ across restarts.
+            epoch: RandomState::new().hash_one(&name),
+            name,
             schema: RwLock::default(),
             engine,
         }
     }
 
-    /// Runs `command` and passes the result to `f`. The response borrows the
-    /// engine or the schema, so `f` runs while they're still locked. A panic
+    /// Tells this space from an earlier or later one of the same name. The
+    /// schema only grows, so a field's id keeps its meaning while the space
+    /// lives; a client that caches ids checks they're from this epoch.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Runs `command`. A `MATCH`'s documents borrow from the engine, for as
+    /// long as the space lives; no lock is held once this returns. A panic
     /// while another session held a lock doesn't poison it for the rest.
     #[tracing::instrument(
         name = "space",
@@ -71,34 +87,30 @@ impl<E: Engine> Space<E> {
         skip_all,
         fields(space = %self.name)
     )]
-    pub fn execute<R>(
+    pub fn execute(
         &self,
         command: Command,
-        f: impl FnOnce(Result<Response<'_>, ExecuteError>) -> R,
-    ) -> R {
+    ) -> Result<Response<'_>, ExecuteError> {
         match command {
             Command::Insert { expr, document } => {
-                let expr = match self.to_ids(expr) {
-                    Ok(expr) => expr,
-                    Err(e) => return f(Err(e)),
-                };
-                match self.engine.insert(expr, document) {
-                    Ok(()) => f(Ok(Response::Inserted)),
-                    Err(e) => f(Err(e.into())),
-                }
+                let (expr, added) = self.reconcile(expr)?;
+                self.engine.insert(expr, document)?;
+                Ok(Response::Inserted { added })
             }
             Command::Match { assignment } => {
-                let assignment = match self.resolve(&assignment) {
-                    Ok(assignment) => assignment,
-                    Err(e) => return f(Err(e)),
-                };
-                f(Ok(Response::Documents(self.engine.match_(&assignment))))
+                let assignment = self.resolve(&assignment)?;
+                Ok(Response::Documents(self.engine.match_(&assignment)))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
-            Command::Describe { .. } => {
-                let schema = read(&self.schema);
-                f(Ok(Response::Schema(&schema)))
-            }
+            Command::Describe { .. } => Ok(Response::Schema(self.describe())),
+        }
+    }
+
+    /// A copy of the space's schema, taken under its read lock.
+    pub fn describe(&self) -> Described {
+        Described {
+            epoch: self.epoch,
+            attributes: read(&self.schema).attributes(),
         }
     }
 
@@ -109,26 +121,36 @@ impl<E: Engine> Space<E> {
         write(&self.schema)
     }
 
-    /// `expr` with each attribute name replaced by its id, after checking
-    /// it against the schema and adding the attributes the schema doesn't
-    /// have yet. Takes the schema's write lock only if there are new
-    /// attributes. The `INSERT` counterpart of [`resolve`](Self::resolve).
+    /// `expr` with each attribute name replaced by its id, after checking it
+    /// against the schema and adding the attributes the schema doesn't have
+    /// yet, which it returns with their ids.
+    ///
+    /// Takes the schema's write lock only if there are new attributes. The
+    /// `INSERT` counterpart of [`resolve`](Self::resolve).
     #[tracing::instrument(level = "debug", skip_all)]
-    fn to_ids(
+    fn reconcile(
         &self,
         expr: BooleanExpr,
-    ) -> Result<BooleanExpr<FieldId>, ExecuteError> {
+    ) -> Result<(BooleanExpr<FieldId>, Vec<Attribute>), ExecuteError> {
         let attributes = expr.attributes()?;
         let read_schema = read(&self.schema);
         let new = read_schema.additions(&attributes)?;
         if new.is_empty() {
-            return Ok(expr.to_ids(&read_schema));
+            return Ok((expr.to_ids(&read_schema), Vec::new()));
         }
         debug!(attributes = ?new, "adding new attributes");
         drop(read_schema);
         let mut write_schema = write(&self.schema);
+        // Checks '&new' again; in case concurrent insert added more between the
+        // read lock for additions` and write lock.
         write_schema.add(&new)?;
-        Ok(expr.to_ids(&write_schema))
+        // Another `INSERT` may have added some of them first: they're still
+        // new to whoever sent this one.
+        let added = new
+            .iter()
+            .filter_map(|&(name, _)| write_schema.attribute(name))
+            .collect();
+        Ok((expr.to_ids(&write_schema), added))
     }
 
     /// `assignment` with each field name replaced by its id, leaving out
@@ -185,10 +207,19 @@ mod tests {
     /// Runs `text` in `space` and prints the result, as the console would.
     fn run(space: &Space, text: &str) -> String {
         let command = CommandParser::new().parse_str(text).unwrap();
-        space.execute(command, |result| match result {
+        match space.execute(command) {
             Ok(response) => response.to_string(),
             Err(error) => format!("error: {error}"),
-        })
+        }
+    }
+
+    /// Spaces differ by epoch even with one name, as a space recreated after
+    /// a restart does.
+    #[test]
+    fn spaces_have_their_own_epochs() {
+        let a = Space::new("a", DnfEngine::new());
+        let b = Space::new("a", DnfEngine::new());
+        assert_ne!(a.epoch(), b.epoch());
     }
 
     /// Each space has its own index and schema: an `INSERT` in one neither

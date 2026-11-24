@@ -296,9 +296,9 @@ impl BooleanExpr {
         Ok(attributes)
     }
 
-    /// The same expression with each field name replaced by its id in
-    /// `schema`, which has every name that a value types. A name compared
-    /// only with `{}` has none and gets [`FieldId::UNTYPED`].
+    /// The same expression with each field name replaced by its id in `schema`,
+    /// which has every name that a value types. A name compared only with `{}`
+    /// has none and gets [`FieldId::UNTYPED`].
     pub fn to_ids(self, schema: &Schema) -> BooleanExpr<FieldId> {
         self.map_keys(|name| schema.id(&name).unwrap_or(FieldId::UNTYPED))
     }

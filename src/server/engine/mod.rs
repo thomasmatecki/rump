@@ -11,7 +11,7 @@ use std::fmt;
 use crate::core::assignment::KeyValue;
 use crate::core::document::{Document, write_documents};
 use crate::core::expr::ast::BooleanExpr;
-use crate::core::schema::{FieldId, Schema};
+use crate::core::schema::{Attribute, Described, FieldId};
 
 pub use dnf::DnfEngine;
 
@@ -60,25 +60,25 @@ pub type FieldAssignment<'a> = [KeyValue<'a, FieldId>];
 #[error("invalid expression: {0}")]
 pub struct InvalidExpression(pub String);
 
-/// What a command returns. Borrows from the engine or the space, so it's
-/// only seen inside the callback [`Space::execute`](super::space::Space::execute)
-/// passes it to.
+/// What a command returns. Only a `MATCH`'s documents borrow, from the
+/// engine, for as long as its space lives.
 #[derive(Debug)]
 pub enum Response<'e> {
-    /// The document is stored.
-    Inserted,
+    /// The document is stored. `added` is what the `INSERT` added to the
+    /// schema, with the ids it gave them.
+    Inserted { added: Vec<Attribute> },
     /// In insertion order, each document at most once. Borrowed from the
     /// engine, so a `MATCH` copies no documents.
     Documents(Vec<&'e Document>),
-    /// A space's schema, for `DESCRIBE`. Borrowed from the space.
-    Schema(&'e Schema),
+    /// A copy of a space's schema, for `DESCRIBE`.
+    Schema(Described),
 }
 
 /// The README's output format.
 impl fmt::Display for Response<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Response::Inserted => f.write_str("<<inserted"),
+            Response::Inserted { .. } => f.write_str("<<inserted"),
             Response::Documents(docs) => write_documents(f, docs),
             Response::Schema(schema) => write!(f, "<<{schema}"),
         }

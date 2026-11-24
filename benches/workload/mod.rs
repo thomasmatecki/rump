@@ -274,13 +274,12 @@ pub fn request(parser: &CommandParser, text: &str) -> Vec<u8> {
 
 /// The server's half of a request: decodes it, runs it in `space` and
 /// encodes the reply into `fbb`, as a network connection does for each
-/// frame. The response borrows the engine, so it is encoded inside the lock.
+/// frame.
 pub fn serve(space: &Space, fbb: &mut FlatBufferBuilder<'_>, request: &[u8]) {
     let command = wire::decode(request).expect("valid request");
-    space.execute(command, |result| {
-        if let Err(e) = &result {
-            panic!("command fails: {e}");
-        }
-        black_box(encode_reply(fbb, &result));
-    })
+    let result = space.execute(command);
+    if let Err(e) = &result {
+        panic!("command fails: {e}");
+    }
+    black_box(encode_reply(fbb, &result));
 }

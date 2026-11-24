@@ -1998,6 +1998,7 @@ impl<'a> ::flatbuffers::Follow<'a> for Inserted<'a> {
 }
 
 impl<'a> Inserted<'a> {
+  pub const VT_ADDED: ::flatbuffers::VOffsetT = 4;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -2006,12 +2007,24 @@ impl<'a> Inserted<'a> {
   #[allow(unused_mut)]
   pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
     _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
-    _args: &'args InsertedArgs
+    args: &'args InsertedArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Inserted<'bldr>> {
     let mut builder = InsertedBuilder::new(_fbb);
+    if let Some(x) = args.added { builder.add_added(x); }
     builder.finish()
   }
 
+
+  /// The attributes the `INSERT` added to the space's schema, with their
+  /// ids, so a client learns them without a `DESCRIBE`. Empty or absent if
+  /// it added none.
+  #[inline]
+  pub fn added(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute>>>>(Inserted::VT_ADDED, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Inserted<'_> {
@@ -2020,16 +2033,19 @@ impl ::flatbuffers::Verifiable for Inserted<'_> {
     v: &mut ::flatbuffers::Verifier, pos: usize
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Attribute>>>>("added", Self::VT_ADDED, false)?
      .finish();
     Ok(())
   }
 }
-pub struct InsertedArgs {
+pub struct InsertedArgs<'a> {
+    pub added: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>>>>,
 }
-impl<'a> Default for InsertedArgs {
+impl<'a> Default for InsertedArgs<'a> {
   #[inline]
   fn default() -> Self {
     InsertedArgs {
+      added: None,
     }
   }
 }
@@ -2039,6 +2055,10 @@ pub struct InsertedBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
   start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
 }
 impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> InsertedBuilder<'a, 'b, A> {
+  #[inline]
+  pub fn add_added(&mut self, added: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Attribute<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Inserted::VT_ADDED, added);
+  }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> InsertedBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
@@ -2057,6 +2077,7 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> InsertedBuilder<'a, 'b, A> {
 impl ::core::fmt::Debug for Inserted<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Inserted");
+      ds.field("added", &self.added());
       ds.finish()
   }
 }
@@ -2178,6 +2199,7 @@ impl<'a> ::flatbuffers::Follow<'a> for Attribute<'a> {
 impl<'a> Attribute<'a> {
   pub const VT_NAME: ::flatbuffers::VOffsetT = 4;
   pub const VT_KIND: ::flatbuffers::VOffsetT = 6;
+  pub const VT_ID: ::flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -2189,6 +2211,7 @@ impl<'a> Attribute<'a> {
     args: &'args AttributeArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Attribute<'bldr>> {
     let mut builder = AttributeBuilder::new(_fbb);
+    builder.add_id(args.id);
     if let Some(x) = args.name { builder.add_name(x); }
     builder.add_kind(args.kind);
     builder.finish()
@@ -2209,6 +2232,15 @@ impl<'a> Attribute<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<AttributeType>(Attribute::VT_KIND, Some(AttributeType::String)).unwrap()}
   }
+  /// Its number in the space's schema. The schema only grows, so an id
+  /// keeps its meaning for as long as the space's `epoch` stays the same.
+  #[inline]
+  pub fn id(&self) -> u32 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(Attribute::VT_ID, Some(0)).unwrap()}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Attribute<'_> {
@@ -2219,6 +2251,7 @@ impl ::flatbuffers::Verifiable for Attribute<'_> {
     v.visit_table(pos)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("name", Self::VT_NAME, true)?
      .visit_field::<AttributeType>("kind", Self::VT_KIND, false)?
+     .visit_field::<u32>("id", Self::VT_ID, false)?
      .finish();
     Ok(())
   }
@@ -2226,6 +2259,7 @@ impl ::flatbuffers::Verifiable for Attribute<'_> {
 pub struct AttributeArgs<'a> {
     pub name: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub kind: AttributeType,
+    pub id: u32,
 }
 impl<'a> Default for AttributeArgs<'a> {
   #[inline]
@@ -2233,6 +2267,7 @@ impl<'a> Default for AttributeArgs<'a> {
     AttributeArgs {
       name: None, // required field
       kind: AttributeType::String,
+      id: 0,
     }
   }
 }
@@ -2249,6 +2284,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> AttributeBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_kind(&mut self, kind: AttributeType) {
     self.fbb_.push_slot::<AttributeType>(Attribute::VT_KIND, kind, AttributeType::String);
+  }
+  #[inline]
+  pub fn add_id(&mut self, id: u32) {
+    self.fbb_.push_slot::<u32>(Attribute::VT_ID, id, 0);
   }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> AttributeBuilder<'a, 'b, A> {
@@ -2271,6 +2310,7 @@ impl ::core::fmt::Debug for Attribute<'_> {
     let mut ds = f.debug_struct("Attribute");
       ds.field("name", &self.name());
       ds.field("kind", &self.kind());
+      ds.field("id", &self.id());
       ds.finish()
   }
 }
@@ -2292,6 +2332,7 @@ impl<'a> ::flatbuffers::Follow<'a> for Described<'a> {
 
 impl<'a> Described<'a> {
   pub const VT_ATTRIBUTES: ::flatbuffers::VOffsetT = 4;
+  pub const VT_EPOCH: ::flatbuffers::VOffsetT = 6;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -2303,6 +2344,7 @@ impl<'a> Described<'a> {
     args: &'args DescribedArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Described<'bldr>> {
     let mut builder = DescribedBuilder::new(_fbb);
+    builder.add_epoch(args.epoch);
     if let Some(x) = args.attributes { builder.add_attributes(x); }
     builder.finish()
   }
@@ -2315,6 +2357,16 @@ impl<'a> Described<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute>>>>(Described::VT_ATTRIBUTES, None).unwrap()}
   }
+  /// Picked at random when the space is created, so a client can tell a
+  /// recreated space, whose ids mean something else, from the one it knew.
+  /// 0 from servers older than the field.
+  #[inline]
+  pub fn epoch(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(Described::VT_EPOCH, Some(0)).unwrap()}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Described<'_> {
@@ -2324,18 +2376,21 @@ impl ::flatbuffers::Verifiable for Described<'_> {
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Attribute>>>>("attributes", Self::VT_ATTRIBUTES, true)?
+     .visit_field::<u64>("epoch", Self::VT_EPOCH, false)?
      .finish();
     Ok(())
   }
 }
 pub struct DescribedArgs<'a> {
     pub attributes: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>>>>,
+    pub epoch: u64,
 }
 impl<'a> Default for DescribedArgs<'a> {
   #[inline]
   fn default() -> Self {
     DescribedArgs {
       attributes: None, // required field
+      epoch: 0,
     }
   }
 }
@@ -2348,6 +2403,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> DescribedBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_attributes(&mut self, attributes: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Attribute<'b >>>>) {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Described::VT_ATTRIBUTES, attributes);
+  }
+  #[inline]
+  pub fn add_epoch(&mut self, epoch: u64) {
+    self.fbb_.push_slot::<u64>(Described::VT_EPOCH, epoch, 0);
   }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> DescribedBuilder<'a, 'b, A> {
@@ -2369,6 +2428,7 @@ impl ::core::fmt::Debug for Described<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Described");
       ds.field("attributes", &self.attributes());
+      ds.field("epoch", &self.epoch());
       ds.finish()
   }
 }
@@ -2508,6 +2568,7 @@ impl<'a> Welcome<'a> {
   pub const VT_VERSION: ::flatbuffers::VOffsetT = 4;
   pub const VT_SERVER: ::flatbuffers::VOffsetT = 6;
   pub const VT_SPACE: ::flatbuffers::VOffsetT = 8;
+  pub const VT_EPOCH: ::flatbuffers::VOffsetT = 10;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -2519,6 +2580,7 @@ impl<'a> Welcome<'a> {
     args: &'args WelcomeArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Welcome<'bldr>> {
     let mut builder = WelcomeBuilder::new(_fbb);
+    builder.add_epoch(args.epoch);
     if let Some(x) = args.space { builder.add_space(x); }
     if let Some(x) = args.server { builder.add_server(x); }
     builder.add_version(args.version);
@@ -2550,6 +2612,14 @@ impl<'a> Welcome<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Welcome::VT_SPACE, None)}
   }
+  /// That space's epoch, as `Described.epoch` gives it.
+  #[inline]
+  pub fn epoch(&self) -> u64 {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(Welcome::VT_EPOCH, Some(0)).unwrap()}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Welcome<'_> {
@@ -2561,6 +2631,7 @@ impl ::flatbuffers::Verifiable for Welcome<'_> {
      .visit_field::<u16>("version", Self::VT_VERSION, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("server", Self::VT_SERVER, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("space", Self::VT_SPACE, false)?
+     .visit_field::<u64>("epoch", Self::VT_EPOCH, false)?
      .finish();
     Ok(())
   }
@@ -2569,6 +2640,7 @@ pub struct WelcomeArgs<'a> {
     pub version: u16,
     pub server: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub space: Option<::flatbuffers::WIPOffset<&'a str>>,
+    pub epoch: u64,
 }
 impl<'a> Default for WelcomeArgs<'a> {
   #[inline]
@@ -2577,6 +2649,7 @@ impl<'a> Default for WelcomeArgs<'a> {
       version: 0,
       server: None,
       space: None,
+      epoch: 0,
     }
   }
 }
@@ -2599,6 +2672,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> WelcomeBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Welcome::VT_SPACE, space);
   }
   #[inline]
+  pub fn add_epoch(&mut self, epoch: u64) {
+    self.fbb_.push_slot::<u64>(Welcome::VT_EPOCH, epoch, 0);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> WelcomeBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     WelcomeBuilder {
@@ -2619,6 +2696,7 @@ impl ::core::fmt::Debug for Welcome<'_> {
       ds.field("version", &self.version());
       ds.field("server", &self.server());
       ds.field("space", &self.space());
+      ds.field("epoch", &self.epoch());
       ds.finish()
   }
 }

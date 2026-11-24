@@ -83,6 +83,11 @@ impl FieldId {
         FieldId(n)
     }
 
+    /// Its number, as the wire sends it.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
     /// For a name the schema doesn't have because nothing typed it: one
     /// compared only with `{}`. Normalization drops such terms (`k ∈ {}`
     /// can't hold, `k ∉ {}` always does), so this never reaches an index.
@@ -111,10 +116,49 @@ pub struct Schema {
     fields: BTreeMap<String, Field>,
 }
 
+/// One attribute of a [`Described`] schema: its name, id and type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attribute {
+    pub id: FieldId,
+    pub name: String,
+    pub ty: Type,
+}
+
+/// A copy of a space's schema, for `DESCRIBE`. Owned, so a reply holds no
+/// lock on the schema and can outlive the space it came from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Described {
+    /// The space's epoch: see [`Space::epoch`](crate::server::space::Space::epoch).
+    pub epoch: u64,
+    /// By name.
+    pub attributes: Vec<Attribute>,
+}
+
 impl Schema {
     /// Each attribute and its type, by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, Type)> {
         self.fields.iter().map(|(name, f)| (name.as_str(), f.ty))
+    }
+
+    /// A copy of every attribute, by name.
+    pub fn attributes(&self) -> Vec<Attribute> {
+        self.fields
+            .iter()
+            .map(|(name, f)| Attribute {
+                id: f.id,
+                name: name.clone(),
+                ty: f.ty,
+            })
+            .collect()
+    }
+
+    /// A copy of `name`'s attribute, if the schema has it.
+    pub fn attribute(&self, name: &str) -> Option<Attribute> {
+        self.field(name).map(|f| Attribute {
+            id: f.id,
+            name: name.to_string(),
+            ty: f.ty,
+        })
     }
 
     /// The id and type of `name`, if the schema has it.
@@ -195,12 +239,12 @@ impl Schema {
 ///     }
 /// }
 /// ```
-impl fmt::Display for Schema {
+impl fmt::Display for Described {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{{")?;
         writeln!(f, "    fields={{")?;
-        for (name, ty) in self.iter() {
-            writeln!(f, "        {name}=({ty})")?;
+        for a in &self.attributes {
+            writeln!(f, "        {}=({})", a.name, a.ty)?;
         }
         writeln!(f, "    }}")?;
         write!(f, "}}")

@@ -49,6 +49,7 @@ use crate::core::wire::{Reason, decode};
 use super::registry::Registry;
 use super::reply::{encode_failure, encode_reply, encode_welcome};
 use super::session::Session;
+use super::space::Space;
 
 /// How the server names itself in `Welcome`.
 pub const SERVER: &str = concat!("rump ", env!("CARGO_PKG_VERSION"));
@@ -233,7 +234,7 @@ async fn connection(
 
     // Before the handshake, which tells the client the session's space.
     let session = Session::new(registry);
-    let space = &session.space().name;
+    let space = session.space();
     idle(&mut stream, limits.idle_timeout).await?;
     let handshake =
         handshake(&mut stream, &mut buf, &mut fbb, space, max_frame);
@@ -259,9 +260,7 @@ async fn connection(
             Ok(command) => {
                 let keyword = command.keyword();
                 let execute = || {
-                    session.execute(command, |result| {
-                        encode_reply(&mut fbb, &result);
-                    })
+                    encode_reply(&mut fbb, &session.execute(command));
                 };
                 if handle.runtime_flavor() == RuntimeFlavor::MultiThread {
                     tokio::task::block_in_place(execute);
@@ -329,7 +328,7 @@ pub async fn handshake<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
     buf: &mut Vec<u8>,
     fbb: &mut FlatBufferBuilder<'_>,
-    space: &str,
+    space: &Space,
     max_frame: usize,
 ) -> io::Result<u16> {
     read_preamble(stream).await?;

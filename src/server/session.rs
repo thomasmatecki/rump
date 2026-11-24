@@ -38,23 +38,22 @@ impl<'r> Session<'r> {
     }
 
     /// Runs `command` in the session's space, or for a `DESCRIBE` that names
-    /// one, in that space, and passes the result to `f`. Fails if the named
-    /// space isn't open.
+    /// one, in that space. Fails if the named space isn't open.
     #[tracing::instrument(name = "session", level = "debug", skip_all)]
-    pub fn execute<R>(
+    pub fn execute(
         &self,
         command: Command,
-        f: impl FnOnce(Result<Response<'_>, ExecuteError>) -> R,
-    ) -> R {
-        match command {
-            Command::Describe { space: Some(name) } => {
-                match self.registry.get(name) {
-                    Some(space) => space.execute(command, f),
-                    None => f(Err(ExecuteError::NoSuchSpace(name.to_string()))),
-                }
-            }
-            // Borrow through the `Arc`: no refcount traffic per command.
-            _ => self.space.execute(command, f),
+    ) -> Result<Response<'_>, ExecuteError> {
+        // The schema is copied, so the reply doesn't borrow the space `get`
+        // returns, which only lives for this arm.  Borrow through the `Arc`: no
+        // refcount traffic per command.
+        if let Command::Describe { space: Some(name) } = &command {
+            return match self.registry.get(name) {
+                Some(space) => Ok(Response::Schema(space.describe())),
+                None => Err(ExecuteError::NoSuchSpace(name.to_string())),
+            };
         }
+
+        self.space.execute(command)
     }
 }
