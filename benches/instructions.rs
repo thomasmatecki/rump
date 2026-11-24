@@ -34,8 +34,9 @@ use rump::core::term::Conjunction;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
-    assignments, conjunctions, field, hot_assignment, index_of, insert_text,
-    match_text, name, repeated_conjunctions, request, serve, skewed_assignment,
+    assignments, boolean_assignments, boolean_conjunctions, conjunctions,
+    field, hot_assignment, index_of, insert_text, match_text, name,
+    repeated_conjunctions, request, serve, skewed_assignment,
 };
 
 type Index = ConjunctionIndex<FieldId>;

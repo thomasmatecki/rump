@@ -36,9 +36,9 @@ use rump::core::index::ConjunctionIndex;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
-    ASSIGNMENTS, assignments, conjunctions, field, hot_assignment, index_of,
-    insert_text, match_text, name, repeated_conjunctions, request, serve,
-    skewed_assignment,
+    ASSIGNMENTS, assignments, boolean_assignments, boolean_conjunctions,
+    conjunctions, field, hot_assignment, index_of, insert_text, match_text,
+    name, repeated_conjunctions, request, serve, skewed_assignment,
 };
 
 const SIZES: [usize; 3] = [1_000, 10_000, 100_000];
