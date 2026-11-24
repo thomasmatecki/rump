@@ -34,12 +34,27 @@ env:
 
 jobs:
   instructions:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
+    # `bash` runs steps with `-eo pipefail`; the default is `-e` alone, so
+    # `cargo bench … | tee` took `tee`'s status and a benchmark over its
+    # limit passed (#86).
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+      # Runners start empty: restore the registry, git checkouts and
+      # compiled dependencies from the last run on main. PRs read main's cache
+      # but don't write their own.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Base and head build in worktrees beside this checkout, into one
+          # target dir.
+          workspaces: ". -> target-shared"
       - uses: taiki-e/install-action@cargo-binstall
 
       - name: Install valgrind and the runner matching the gungraun crate
@@ -146,3 +161,23 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write("\n".join(out) + "\n")
           EOF
+
+      # Base's and head's callgrind profiles, for `callgrind_annotate`: a
+      # change on this runner's x86_64 may not show on another machine.
+      # Each bench directory holds head's `callgrind.*.out` and base's
+      # `callgrind.*.out.base@base`.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: callgrind-profiles
+          path: |
+            ${{ env.GUNGRAUN_HOME }}/**/callgrind.*.out
+            ${{ env.GUNGRAUN_HOME }}/**/callgrind.*.out.base@base
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # Runs before rust-cache saves, so no run restores another's results as
+      # its own baselines.
+      - name: Keep benchmark results out of the cache
+        if: always()
+        run: rm -rf "$CARGO_TARGET_DIR/criterion" "$CARGO_TARGET_DIR/gungraun"

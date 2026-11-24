@@ -12,10 +12,17 @@ env:
 jobs:
   build:
 
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
 
     steps:
     - uses: actions/checkout@v4
+    - uses: dtolnay/rust-toolchain@stable
+    # Runners start empty: restore the registry, git checkouts and
+    # compiled dependencies from the last run on main. PRs read main's cache
+    # but don't write their own.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: Build
       run: cargo build --verbose
     - name: Run tests

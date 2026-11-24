@@ -8,10 +8,13 @@
 //!
 //! The index is keyed by [`FieldId`]s, as a space's engine indexes it. The
 //! `*_text` helpers render the same workload as command text, with fields
-//! named `k0`, `k1`, …, for benchmarks that go through the parser and a
-//! `Space`.
+//! named `k0`, `k1`, …, and [`request`] and [`serve`] split a command's cost
+//! where the network splits it: the client parses and encodes, the server
+//! decodes, runs and encodes the reply.
 
 use std::hint::black_box;
+
+use flatbuffers::FlatBufferBuilder;
 
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
@@ -19,6 +22,8 @@ use rump::core::index::{ConjunctionIndex, Key};
 use rump::core::schema::FieldId;
 use rump::core::term::{Conjunction, Term};
 use rump::core::value::Value;
+use rump::core::wire;
+use rump::server::reply::encode_reply;
 use rump::server::space::Space;
 
 pub const KEYS: usize = 20;
@@ -214,8 +219,20 @@ pub fn match_text(a: &[KeyValue<'_, String>]) -> String {
     format!("MATCH {{{}}}", fields.join(" "))
 }
 
-/// Parses `text` and runs it in `space`, as the console does.
-pub fn execute(space: &Space, parser: &CommandParser, text: &str) {
-    let command = parser.parse_str(text).expect("valid command");
-    black_box(space.execute(command).expect("command runs"));
+/// The client's half of a request: parses a command line and encodes it
+/// for the wire, as `rump`'s shell does before sending it.
+pub fn request(parser: &CommandParser, text: &str) -> Vec<u8> {
+    wire::encode(&parser.parse_str(text).expect("valid command"))
+}
+
+/// The server's half of a request: decodes it, runs it in `space` and
+/// encodes the reply into `fbb`, as a network connection does for each
+/// frame.
+pub fn serve(space: &Space, fbb: &mut FlatBufferBuilder<'_>, request: &[u8]) {
+    let command = wire::decode(request).expect("valid request");
+    let result = space.execute(command);
+    if let Err(e) = &result {
+        panic!("command fails: {e}");
+    }
+    black_box(encode_reply(fbb, &result));
 }
