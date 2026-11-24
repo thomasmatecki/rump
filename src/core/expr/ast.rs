@@ -52,7 +52,7 @@ use crate::core::term::Term;
 /// Keys are field names as parsed; a space maps them to ids with
 /// [`map_keys`](Self::map_keys) before an engine sees them.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct BooleanExpr<K = String> {
+pub struct BooleanExpr<K> {
     ops: Vec<Op<K>>,
 }
 
@@ -267,7 +267,7 @@ impl<K> BooleanExpr<K> {
     }
 }
 
-impl BooleanExpr {
+impl BooleanExpr<String> {
     /// The type of each attribute the terms compare with values, by name,
     /// borrowed from the terms. An attribute compared only with `{}` gets no
     /// type and isn't included. Fails on the first value whose type differs
@@ -296,9 +296,9 @@ impl BooleanExpr {
         Ok(attributes)
     }
 
-    /// The same expression with each field name replaced by its id in
-    /// `schema`, which has every name that a value types. A name compared
-    /// only with `{}` has none and gets [`FieldId::UNTYPED`].
+    /// The same expression with each field name replaced by its id in `schema`,
+    /// which has every name that a value types. A name compared only with `{}`
+    /// has none and gets [`FieldId::UNTYPED`].
     pub fn to_ids(self, schema: &Schema) -> BooleanExpr<FieldId> {
         self.map_keys(|name| schema.id(&name).unwrap_or(FieldId::UNTYPED))
     }
@@ -323,9 +323,9 @@ impl From<Term> for Tree {
 }
 
 #[cfg(test)]
-impl From<Tree> for BooleanExpr {
+impl From<Tree> for BooleanExpr<String> {
     fn from(tree: Tree) -> Self {
-        fn push(expr: &mut BooleanExpr, tree: Tree) {
+        fn push(expr: &mut BooleanExpr<String>, tree: Tree) {
             match tree {
                 Tree::Term(t) => expr.push_term(t),
                 Tree::Not(t) => {
@@ -354,7 +354,7 @@ impl From<Tree> for BooleanExpr {
 
 /// Lets a test compare a parse with the tree it expects.
 #[cfg(test)]
-impl PartialEq<Tree> for BooleanExpr {
+impl PartialEq<Tree> for BooleanExpr<String> {
     fn eq(&self, tree: &Tree) -> bool {
         self.ops == BooleanExpr::from(tree.clone()).ops
     }

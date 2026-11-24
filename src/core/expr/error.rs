@@ -23,6 +23,12 @@ pub enum ExprError {
         "clause {0} orders a string; only integers can be compared with <, <=, > or >="
     )]
     CannotOrderString(String),
+    /// e.g. `done > FALSE`: only integers can be ordered. Holds the clause
+    /// as written.
+    #[error(
+        "clause {0} orders a boolean; only integers can be compared with <, <=, > or >="
+    )]
+    CannotOrderBoolean(String),
     /// Expanding to DNF would exceed `limit` conjunctions.
     #[error("expression expands to more than {limit} conjunctions")]
     TooManyConjunctions { limit: usize },

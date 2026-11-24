@@ -38,6 +38,11 @@ jobs:
       - uses: actions/checkout@v4
       # For `cargo metadata`, which reads flatc's version from Cargo.lock.
       - uses: dtolnay/rust-toolchain@stable
+      # `cargo metadata` downloads every crate; nothing is compiled.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install flatc
         run: bash .devcontainer/install-flatc.sh

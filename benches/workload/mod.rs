@@ -8,10 +8,13 @@
 //!
 //! The index is keyed by [`FieldId`]s, as a space's engine indexes it. The
 //! `*_text` helpers render the same workload as command text, with fields
-//! named `k0`, `k1`, …, for benchmarks that go through the parser and a
-//! `Space`.
+//! named `k0`, `k1`, …, and [`request`] and [`serve`] split a command's cost
+//! where the network splits it: the client parses and encodes, the server
+//! decodes, runs and encodes the reply.
 
 use std::hint::black_box;
+
+use flatbuffers::FlatBufferBuilder;
 
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
@@ -19,11 +22,15 @@ use rump::core::index::{ConjunctionIndex, Key};
 use rump::core::schema::FieldId;
 use rump::core::term::{Conjunction, Term};
 use rump::core::value::Value;
+use rump::core::wire;
+use rump::server::reply::encode_reply;
 use rump::server::space::Space;
 
 pub const KEYS: usize = 20;
 pub const VALUES: usize = 100;
 pub const ASSIGNMENTS: usize = 64;
+/// Boolean fields in the `boolean_*` workload.
+pub const BOOLEANS: usize = 1_000;
 
 /// xorshift64*: deterministic across runs and machines, so every run indexes
 /// the same data.
@@ -55,6 +62,13 @@ impl Rng {
 
     fn values(&mut self, n: usize) -> Vec<Value> {
         (0..n).map(|_| Value::Integer(self.value())).collect()
+    }
+
+    /// A boolean field's number, skewed towards 0 as [`value`](Self::value)
+    /// is, so a few fields' lists are very long.
+    fn boolean(&mut self) -> u32 {
+        let u = self.next() as f64 / u64::MAX as f64;
+        ((BOOLEANS as f64 * u.powi(4)) as u32).min(BOOLEANS as u32 - 1)
     }
 
     /// `n` distinct key numbers, below `KEYS`.
@@ -186,6 +200,44 @@ pub fn index_of(
     index
 }
 
+/// 1–4 literals on boolean fields below `BOOLEANS`, `f = TRUE` or, one
+/// time in five, `NOT f`. Seeded and drawn as #82's atoms were, so the two
+/// indexes hold the same propositions. Repeated fields are simplified
+/// away, or make the conjunction unsatisfiable, so it's skipped: somewhat
+/// fewer than `n` come back.
+pub fn boolean_conjunctions(n: usize) -> Vec<Conjunction<FieldId>> {
+    let mut rng = Rng(0x5eed_0004);
+    (0..n)
+        .filter_map(|_| {
+            let terms: Vec<Term<FieldId>> = (0..1 + rng.below(4))
+                .map(|_| Term {
+                    key: FieldId::new(rng.boolean()),
+                    negated: rng.chance(20),
+                    values: vec![Value::Boolean(true)],
+                    ranges: Vec::new(),
+                })
+                .collect();
+            Conjunction::simplify(&terms)
+        })
+        .collect()
+}
+
+/// About 20 fields at `TRUE` each, without repeats; the rest are absent.
+pub fn boolean_assignments() -> Vec<Vec<KeyValue<'static, FieldId>>> {
+    let mut rng = Rng(0x5eed_0005);
+    (0..ASSIGNMENTS)
+        .map(|_| {
+            let mut fields: Vec<u32> = (0..20).map(|_| rng.boolean()).collect();
+            fields.sort_unstable();
+            fields.dedup();
+            fields
+                .into_iter()
+                .map(|f| KeyValue::new(FieldId::new(f), true))
+                .collect()
+        })
+        .collect()
+}
+
 /// `k3 IN {1, 5} AND k7 NOT IN {2}`.
 pub fn expr_text(c: &Conjunction<String>) -> String {
     let terms: Vec<String> = c
@@ -214,8 +266,20 @@ pub fn match_text(a: &[KeyValue<'_, String>]) -> String {
     format!("MATCH {{{}}}", fields.join(" "))
 }
 
-/// Parses `text` and runs it in `space`, as the console does.
-pub fn execute(space: &Space, parser: &CommandParser, text: &str) {
-    let command = parser.parse_str(text).expect("valid command");
-    black_box(space.execute(command).expect("command runs"));
+/// The client's half of a request: parses a command line and encodes it
+/// for the wire, as `rump`'s shell does before sending it.
+pub fn request(parser: &CommandParser, text: &str) -> Vec<u8> {
+    wire::encode(&parser.parse_str(text).expect("valid command"))
+}
+
+/// The server's half of a request: decodes it, runs it in `space` and
+/// encodes the reply into `fbb`, as a network connection does for each
+/// frame.
+pub fn serve(space: &Space, fbb: &mut FlatBufferBuilder<'_>, request: &[u8]) {
+    let command = wire::decode(request).expect("valid request");
+    let result = space.execute(command);
+    if let Err(e) = &result {
+        panic!("command fails: {e}");
+    }
+    black_box(encode_reply(fbb, &result));
 }

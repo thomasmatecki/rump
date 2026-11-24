@@ -99,7 +99,7 @@ impl<E: Engine> Space<E> {
     ) -> Result<Response<'_>, ExecuteError> {
         match command {
             Command::Insert { expr, document } => {
-                let (expr, added) = self.to_ids(expr)?;
+                let (expr, added) = self.reconcile(expr)?;
                 self.engine.insert(expr, document)?;
                 Ok(Response::Inserted { added })
             }
@@ -137,15 +137,16 @@ impl<E: Engine> Space<E> {
         write(&self.schema)
     }
 
-    /// `expr` with each attribute name replaced by its id, after checking
-    /// it against the schema and adding the attributes the schema doesn't
-    /// have yet, which it returns with their ids. Takes the schema's write
-    /// lock only if there are new attributes. The `INSERT` counterpart of
-    /// [`resolve`](Self::resolve).
+    /// `expr` with each attribute name replaced by its id, after checking it
+    /// against the schema and adding the attributes the schema doesn't have
+    /// yet, which it returns with their ids.
+    ///
+    /// Takes the schema's write lock only if there are new attributes. The
+    /// `INSERT` counterpart of [`resolve`](Self::resolve).
     #[tracing::instrument(level = "debug", skip_all)]
-    fn to_ids(
+    fn reconcile(
         &self,
-        expr: BooleanExpr,
+        expr: BooleanExpr<String>,
     ) -> Result<(BooleanExpr<FieldId>, Vec<Attribute>), ExecuteError> {
         let attributes = expr.attributes()?;
         let read_schema = read(&self.schema);
@@ -156,6 +157,8 @@ impl<E: Engine> Space<E> {
         debug!(attributes = ?new, "adding new attributes");
         drop(read_schema);
         let mut write_schema = write(&self.schema);
+        // Checks '&new' again; in case concurrent insert added more between the
+        // read lock for additions` and write lock.
         write_schema.add(&new)?;
         // Another `INSERT` may have added some of them first: they're still
         // new to whoever sent this one.
@@ -394,6 +397,31 @@ mod tests {
         assert_eq!(
             run(&space, "DESCRIBE"),
             "<<{\n    fields={\n        a=(integer)\n    }\n}"
+        );
+    }
+
+    /// The index keys `TRUE` as `1`. That's safe only because a field has
+    /// one type, so a boolean never meets an integer: matching a boolean
+    /// field with `1`, or an integer field with `TRUE`, is a type error,
+    /// not a match.
+    #[test]
+    fn booleans_never_meet_integers() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT done MATCHING {id=1}");
+        run(&space, "INSERT n = 1 MATCHING {id=2}");
+        assert_eq!(run(&space, "MATCH {done=TRUE}"), "<<[\n    {id=1}\n]");
+        assert_eq!(run(&space, "MATCH {n=1}"), "<<[\n    {id=2}\n]");
+        assert_eq!(
+            run(&space, "MATCH {done=1}"),
+            "error: attribute done is boolean, not integer",
+        );
+        assert_eq!(
+            run(&space, "MATCH {n=TRUE}"),
+            "error: attribute n is integer, not boolean",
+        );
+        assert_eq!(
+            run(&space, "INSERT done = 1 MATCHING {id=3}"),
+            "error: attribute done is boolean, not integer",
         );
     }
 }

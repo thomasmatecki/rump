@@ -14,7 +14,7 @@ use crate::core::term::{Comparison, Term};
 // `expr` is the expression being built. The rules below append to it in
 // post-order as they reduce, rather than returning nodes, so the tree
 // takes no allocation per operator (see `BooleanExpr`).
-grammar<'input, 'e>(input: &'input str, expr: &'e RefCell<BooleanExpr>);
+grammar<'input, 'e>(input: &'input str, expr: &'e RefCell<BooleanExpr<String>>);
 
 // Tokens come from `core::lexer`, not lalrpop's built-in lexer.
 extern {
@@ -26,6 +26,8 @@ extern {
         "OR" => Tok::Or,
         "NOT" => Tok::Not,
         "IN" => Tok::In,
+        "TRUE" => Tok::True,
+        "FALSE" => Tok::False,
         "{" => Tok::LBrace,
         "}" => Tok::RBrace,
         "(" => Tok::LParen,
@@ -45,7 +47,7 @@ extern {
 }
 
 /// ::= Disjuncts
-pub Expr: BooleanExpr = <n:Disjuncts> => {
+pub Expr: BooleanExpr<String> = <n:Disjuncts> => {
     let mut expr = expr.borrow_mut();
     expr.close_or(n);
     expr.finish()
@@ -93,6 +95,7 @@ Primary: () = {
 ///   | Values EqOp Field
 ///   | Field CmpOp Int
 ///   | Int CmpOp Field
+///   | Field
 ///
 /// Only a field compared with values forms a term, so the field always ends up
 /// on the left whichever side it was written on: `=` becomes membership in a
@@ -100,12 +103,19 @@ Primary: () = {
 /// MAX]`. The `Field EqOp Field` and `Values EqOp Values` alternatives, and
 /// their `CmpOp` counterparts, exist only to reject the remaining shapes with a
 /// specific error rather than a generic "unrecognized token".
+///
+/// A field alone is shorthand for `Field = TRUE`, so `a AND NOT b` is
+/// `a = TRUE AND NOT b = TRUE`. Only `AND`, `OR`, `)` or the end can follow
+/// a clause, so a field followed by anything else is one of the forms
+/// above.
 pub Clause: Term = {
+    <f:Field> => Term::is_in(f, vec![Value::Boolean(true)]),
+
     <f:Field> "IN" <vs:ValueSet> => Term::is_in(f, vs),
     <f:Field> "NOT" "IN" <vs:ValueSet> => Term::not_in(f, vs),
 
-    <f:Field> <negated:EqOp> <vs:Values> => Term::new(f, negated, vs),
-    <vs:Values> <negated:EqOp> <f:Field> => Term::new(f, negated, vs),
+    <f:Field> <negated:EqOp> <vs:Values> => Term::new(f, negated, vs, Vec::new()),
+    <vs:Values> <negated:EqOp> <f:Field> => Term::new(f, negated, vs, Vec::new()),
 
     <l:@L> <f:Field> <op:CmpOp> <v:Value> <r:@R> =>? comparison_term(f, op, v, &input[l..r]),
     <l:@L> <v:Value> <op:CmpOp> <f:Field> <r:@R> =>? comparison_term(f, op.mirrored(), v, &input[l..r]),
@@ -160,10 +170,12 @@ Comma<T>: Vec<T> = {
 /// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
 Field: String = <symbol:Ident> => symbol.to_string();
 
-/// ::= Int | Str
+/// ::= Int | Str | "TRUE" | "FALSE"
 Value: Value = {
     Int => Value::Integer(<>),
     Str => Value::String(<>),
+    "TRUE" => Value::Boolean(true),
+    "FALSE" => Value::Boolean(false),
 };
 
 /// ::= "-"? IntLit, with IntLit `[0-9]+`

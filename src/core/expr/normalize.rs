@@ -447,7 +447,7 @@ mod tests {
     }
 
     /// `a = 1 AND (a = 1 AND ( … a = 1 … ))`, `levels` `AND`s deep, parsed.
-    fn nested_ands(levels: usize) -> BooleanExpr {
+    fn nested_ands(levels: usize) -> BooleanExpr<String> {
         let text = format!(
             "{}a = 1{}",
             "a = 1 AND (".repeat(levels),
@@ -458,7 +458,7 @@ mod tests {
 
     /// `NOT (a = 1 AND NOT (a = 1 AND … ))`: alternates `NOT` and `AND`, the
     /// two operators `expand` recurses through, `levels` operators deep.
-    fn nested_nots_and_ands(levels: usize) -> BooleanExpr {
+    fn nested_nots_and_ands(levels: usize) -> BooleanExpr<String> {
         let open = ["NOT (", "a = 1 AND ("];
         let text = format!(
             "{}a = 1{}",
@@ -618,6 +618,7 @@ mod tests {
                     key,
                     negated,
                     values.into_iter().map(Value::from).collect(),
+                    Vec::new(),
                 );
                 let bounds = range.map(|(lo, hi)| {
                     (lo.unwrap_or(i64::MIN), hi.unwrap_or(i64::MAX))
@@ -660,7 +661,7 @@ mod tests {
 
     /// Evaluates `expr` directly, as a stack machine over its post-order
     /// ops, to check normalization against.
-    fn eval(expr: &BooleanExpr, a: &Assignment) -> bool {
+    fn eval(expr: &BooleanExpr<String>, a: &Assignment) -> bool {
         let mut stack: Vec<bool> = Vec::new();
         for op in expr.ops() {
             let value = match *op {

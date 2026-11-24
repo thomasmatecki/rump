@@ -6,13 +6,16 @@ use std::hash::{Hash, Hasher};
 use crate::core::schema::Type;
 
 /// Equality is structural, so `Integer(3)` and `String("3")` are different
-/// posting keys. The `Ord` is only for canonical ordering.
+/// posting keys, as are `Boolean(true)` and `Integer(1)`. The `Ord` is only
+/// for canonical ordering.
 ///
 /// Hashes as its [`ValueRef`], so the two can find each other in a map.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone)]
 pub enum Value {
     String(String),
     Integer(i64),
+    /// `TRUE` or `FALSE`.
+    Boolean(bool),
 }
 
 impl Value {
@@ -20,6 +23,7 @@ impl Value {
         match self {
             Value::String(s) => ValueRef::String(s),
             Value::Integer(i) => ValueRef::Integer(*i),
+            Value::Boolean(b) => ValueRef::Boolean(*b),
         }
     }
 }
@@ -31,10 +35,34 @@ impl Hash for Value {
 }
 
 /// A borrowed [`Value`], e.g. one pointing into the text of a `MATCH`.
-#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum ValueRef<'a> {
     String(&'a str),
     Integer(i64),
+    Boolean(bool),
+}
+
+/// By hand, so it's inlined: with three variants the derived impl wasn't,
+/// and every posting key `insert` hashed paid for a call (+16% instructions
+/// on `build_index`). A tag byte, then the value.
+impl Hash for ValueRef<'_> {
+    #[inline(always)]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match *self {
+            ValueRef::String(s) => {
+                state.write_u8(0);
+                s.hash(state);
+            }
+            ValueRef::Integer(i) => {
+                state.write_u8(1);
+                state.write_i64(i);
+            }
+            ValueRef::Boolean(b) => {
+                state.write_u8(2);
+                state.write_u8(u8::from(b));
+            }
+        }
+    }
 }
 
 impl ValueRef<'_> {
@@ -42,6 +70,7 @@ impl ValueRef<'_> {
         match self {
             ValueRef::String(_) => Type::String,
             ValueRef::Integer(_) => Type::Integer,
+            ValueRef::Boolean(_) => Type::Boolean,
         }
     }
 }
@@ -58,16 +87,24 @@ impl From<i64> for ValueRef<'_> {
     }
 }
 
+impl From<bool> for ValueRef<'_> {
+    fn from(b: bool) -> Self {
+        ValueRef::Boolean(b)
+    }
+}
+
 impl ValueRef<'_> {
     pub fn to_owned(self) -> Value {
         match self {
             ValueRef::String(s) => Value::String(s.to_string()),
             ValueRef::Integer(i) => Value::Integer(i),
+            ValueRef::Boolean(b) => Value::Boolean(b),
         }
     }
 }
 
-/// Renders in query syntax: strings single-quoted.
+/// Renders in query syntax: strings single-quoted, booleans as `TRUE` and
+/// `FALSE`.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_ref().fmt(f)
@@ -80,6 +117,8 @@ impl fmt::Display for ValueRef<'_> {
         match self {
             ValueRef::String(s) => write!(f, "'{s}'"),
             ValueRef::Integer(i) => write!(f, "{i}"),
+            ValueRef::Boolean(true) => f.write_str("TRUE"),
+            ValueRef::Boolean(false) => f.write_str("FALSE"),
         }
     }
 }
@@ -93,6 +132,12 @@ impl From<&str> for Value {
 impl From<i64> for Value {
     fn from(n: i64) -> Self {
         Value::Integer(n)
+    }
+}
+
+impl From<bool> for Value {
+    fn from(b: bool) -> Self {
+        Value::Boolean(b)
     }
 }
 
@@ -113,5 +158,24 @@ mod tests {
         );
         assert_ne!(int.as_ref(), ValueRef::String("3"));
         assert_eq!(ValueRef::String("3").to_owned(), Value::from("3"));
+    }
+
+    /// `TRUE` is neither `1` nor `'TRUE'`, and prints as written.
+    #[test]
+    fn booleans_are_their_own_values() {
+        let hasher = foldhash::fast::FixedState::default();
+        let t = Value::Boolean(true);
+        assert_eq!(
+            hasher.hash_one(&t),
+            hasher.hash_one(ValueRef::Boolean(true))
+        );
+        assert_ne!(t.as_ref(), ValueRef::Integer(1));
+        assert_ne!(t.as_ref(), ValueRef::String("TRUE"));
+        assert_eq!(t.as_ref().ty(), Type::Boolean);
+        assert_eq!(
+            [Value::Boolean(true), Value::Boolean(false)]
+                .map(|v| v.to_string()),
+            ["TRUE", "FALSE"]
+        );
     }
 }

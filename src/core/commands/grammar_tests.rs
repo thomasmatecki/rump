@@ -160,7 +160,7 @@ fn parse_describe_the_session_space() {
             parser.parse_str(text),
             Ok(Command::Describe {
                 space: None,
-                from: FieldId::new(0),
+                from: FieldId::FIRST,
             })
         );
     }
@@ -172,7 +172,7 @@ fn parse_describe_a_named_space() {
         grammar::CommandParser::new().parse_str("DESCRIBE targeting;"),
         Ok(Command::Describe {
             space: Some("targeting"),
-            from: FieldId::new(0),
+            from: FieldId::FIRST,
         })
     );
 }
@@ -205,4 +205,31 @@ fn keywords_agree_with_the_parser() {
         assert_eq!(lexed, [tok]);
         assert_eq!(tok.to_string(), word);
     }
+}
+
+#[test]
+fn parse_booleans_in_documents_and_assignments() {
+    let parser = grammar::CommandParser::new();
+    let c =
+        parser.parse_str("INSERT done AND NOT late MATCHING {id=1, ok=TRUE}");
+    assert_eq!(
+        c.unwrap(),
+        Command::Insert {
+            expr: ExprParser::new().parse_str("done AND NOT late").unwrap(),
+            document: Document::new(vec![
+                ("id".to_string(), 1.into()),
+                ("ok".to_string(), Value::Boolean(true)),
+            ])
+            .unwrap(),
+        }
+    );
+    assert_eq!(
+        parser.parse_str("MATCH {done=TRUE, late=FALSE}").unwrap(),
+        Command::Match {
+            assignment: vec![kv("done", true), kv("late", false)],
+            by_id: Vec::new(),
+            epoch: None,
+        }
+    );
+    assert!(parser.parse_str("MATCH {TRUE=1}").is_err());
 }
