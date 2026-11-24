@@ -40,6 +40,15 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+      # Runners start empty: restore the registry, git checkouts and
+      # compiled dependencies from the last run on main. PRs read main's cache
+      # but don't write their own.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Base and head build in worktrees beside this checkout, into one
+          # target dir.
+          workspaces: ". -> target-shared"
       - uses: taiki-e/install-action@cargo-binstall
 
       - name: Install valgrind and the runner matching the gungraun crate
@@ -146,3 +155,9 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write("\n".join(out) + "\n")
           EOF
+
+      # Runs before rust-cache saves, so no run restores another's results as
+      # its own baselines.
+      - name: Keep benchmark results out of the cache
+        if: always()
+        run: rm -rf "$CARGO_TARGET_DIR/criterion" "$CARGO_TARGET_DIR/gungraun"
