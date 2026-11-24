@@ -35,6 +35,12 @@ env:
 jobs:
   instructions:
     runs-on: self-hosted
+    # `bash` runs steps with `-eo pipefail`; the default is `-e` alone, so
+    # `cargo bench … | tee` took `tee`'s status and a benchmark over its
+    # limit passed (#86).
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
