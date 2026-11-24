@@ -49,30 +49,53 @@ fn leak<T>(value: T) -> &'static T {
     Box::leak(Box::new(value))
 }
 
+/// Runs a benchmark's work once on `input`, in setup where callgrind isn't
+/// counting, and returns `input` for the measured run (#88).
+///
+/// Setup allocates and frees heavily while it builds an index or a space,
+/// and glibc keeps the chunks it frees in its bins. The first allocation
+/// that misses the thread cache sorts or merges them all, and when that
+/// happens inside the benchmark function it's counted as the benchmark's
+/// work. How much is left to sort depends on the exact sequence of setup's
+/// allocations, so it moves with unrelated changes, with the architecture
+/// and with the index size. On #84, `hot n10000` went up 31% on x86_64,
+/// all of it in glibc's `_int_malloc`, while rump's own code was unchanged
+/// and aarch64 saw +0.07%.
+///
+/// After one run, the heap is as the work itself leaves it, so the
+/// measured run pays only for its own allocations. Every setup that builds
+/// an index or a space for a query benchmark goes through this.
+fn warmed<T: Copy, R>(input: T, work: impl FnOnce(T) -> R) -> T {
+    black_box(work(input));
+    input
+}
+
 fn index(n: usize) -> &'static Index {
     leak(index_of(&conjunctions(n, field)))
 }
 
 fn with_mixed(n: usize) -> (&'static Index, &'static Assignments) {
-    (index(n), leak(assignments(field)))
+    warmed((index(n), leak(assignments(field))), count_all)
 }
 
 fn with_hot(n: usize) -> (&'static Index, &'static Assignment) {
-    (index(n), leak(hot_assignment()))
+    warmed((index(n), leak(hot_assignment())), count_one)
 }
 
 fn with_skewed(n: usize) -> (&'static Index, &'static Assignment) {
-    (index(n), leak(skewed_assignment()))
+    warmed((index(n), leak(skewed_assignment())), count_one)
 }
 
 fn with_repeated(n: usize) -> (&'static Index, &'static Assignments) {
-    (
-        leak(index_of(&repeated_conjunctions(n))),
-        leak(assignments(field)),
-    )
+    let index = leak(index_of(&repeated_conjunctions(n)));
+    warmed((index, leak(assignments(field))), count_all)
 }
 
-fn count_all(index: &Index, assignments: &Assignments) -> usize {
+fn count_one((index, assignment): (&Index, &Assignment)) -> usize {
+    index.match_iter(black_box(assignment)).count()
+}
+
+fn count_all((index, assignments): (&Index, &Assignments)) -> usize {
     assignments
         .iter()
         .map(|a| index.match_iter(black_box(a)).count())
@@ -85,7 +108,7 @@ fn count_all(index: &Index, assignments: &Assignments) -> usize {
 #[bench::n10000(10_000)]
 #[bench::n100000(100_000)]
 fn mixed(input: (&Index, &Assignments)) -> usize {
-    count_all(input.0, input.1)
+    count_all(input)
 }
 
 // Every key at its most common values.
@@ -94,7 +117,7 @@ fn mixed(input: (&Index, &Assignments)) -> usize {
 #[bench::n10000(10_000)]
 #[bench::n100000(100_000)]
 fn hot(input: (&Index, &Assignment)) -> usize {
-    input.0.match_iter(black_box(input.1)).count()
+    count_one(input)
 }
 
 // A common value paired with a rare one.
@@ -103,7 +126,7 @@ fn hot(input: (&Index, &Assignment)) -> usize {
 #[bench::n10000(10_000)]
 #[bench::n100000(100_000)]
 fn skewed(input: (&Index, &Assignment)) -> usize {
-    input.0.match_iter(black_box(input.1)).count()
+    count_one(input)
 }
 
 // `mixed`, on an index whose conjunctions repeat keys (#20).
@@ -112,7 +135,7 @@ fn skewed(input: (&Index, &Assignment)) -> usize {
 #[bench::n10000(10_000)]
 #[bench::n100000(100_000)]
 fn repeated(input: (&Index, &Assignments)) -> usize {
-    count_all(input.0, input.1)
+    count_all(input)
 }
 
 fn conjunctions_of(n: usize) -> Vec<Conjunction<FieldId>> {
@@ -174,7 +197,14 @@ fn with_space(n: usize) -> (&'static Space, &'static Requests) {
     for bytes in requests(&insert_texts(n)) {
         serve(space, &mut fbb, &bytes);
     }
-    (space, leak(requests(&match_texts())))
+    warmed((space, leak(requests(&match_texts()))), serve_all)
+}
+
+fn serve_all((space, requests): (&Space, &Requests)) {
+    let mut fbb = FlatBufferBuilder::new();
+    for bytes in requests {
+        serve(space, &mut fbb, black_box(bytes));
+    }
 }
 
 fn encode_all(parser: &CommandParser, texts: &Texts) {
@@ -201,11 +231,7 @@ fn client_match(input: (&CommandParser, &Texts)) {
 #[library_benchmark(setup = with_space)]
 #[bench::n10000(10_000)]
 fn server_match(input: (&Space, &Requests)) {
-    let (space, matches) = input;
-    let mut fbb = FlatBufferBuilder::new();
-    for bytes in matches {
-        serve(space, &mut fbb, black_box(bytes));
-    }
+    serve_all(input);
 }
 
 // Insert requests, decoded, run in a fresh space, and replied to. The space
