@@ -2,6 +2,8 @@
 set -euo pipefail
 
 sudo chown -R vscode:vscode /home/vscode/.claude
+# The claude-code feature installs as root; let Claude Code update itself.
+sudo chown -R vscode:nvm "$(npm root -g)/@anthropic-ai"
 
 sudo apt-get update
 sudo apt-get install -y tig tmux ripgrep valgrind

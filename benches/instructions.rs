@@ -24,6 +24,7 @@ mod workload;
 
 use std::hint::black_box;
 
+use flatbuffers::FlatBufferBuilder;
 use gungraun::{library_benchmark, library_benchmark_group, main};
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
@@ -33,9 +34,8 @@ use rump::core::term::Conjunction;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
-    assignments, boolean_assignments, boolean_conjunctions, conjunctions,
-    execute, field, hot_assignment, index_of, insert_text, match_text, name,
-    repeated_conjunctions, skewed_assignment,
+    assignments, conjunctions, field, hot_assignment, index_of, insert_text,
+    match_text, name, repeated_conjunctions, request, serve, skewed_assignment,
 };
 
 type Index = ConjunctionIndex<FieldId>;
@@ -150,50 +150,90 @@ fn build_index(conjunctions: Vec<Conjunction<FieldId>>) -> Index {
 }
 
 type Texts = [String];
+type Requests = [Vec<u8>];
 
-/// A space holding `n` conjunctions, and the match commands to run on it.
-fn space_with(
-    n: usize,
-) -> (&'static Space, &'static CommandParser, &'static Texts) {
-    let parser = leak(CommandParser::new());
-    let space = leak(Space::new("bench", DnfEngine::new()));
-    for (i, c) in conjunctions(n, name).iter().enumerate() {
-        execute(space, parser, &insert_text(i, c));
-    }
-    let matches: Vec<String> =
-        assignments(name).iter().map(|a| match_text(a)).collect();
-    (space, parser, leak(matches))
-}
-
-/// The first `n` insert commands.
-fn inserts(n: usize) -> (&'static CommandParser, &'static Texts) {
-    let inserts: Vec<String> = conjunctions(n, name)
+fn insert_texts(n: usize) -> Vec<String> {
+    conjunctions(n, name)
         .iter()
         .enumerate()
         .map(|(i, c)| insert_text(i, c))
-        .collect();
-    (leak(CommandParser::new()), leak(inserts))
+        .collect()
 }
 
-// A batch of match commands, parsed and run in a space.
-#[library_benchmark(setup = space_with)]
-#[bench::n10000(10_000)]
-fn engine_match(input: (&Space, &CommandParser, &Texts)) {
-    let (space, parser, matches) = input;
-    for text in matches {
-        execute(space, parser, black_box(text));
+fn match_texts() -> Vec<String> {
+    assignments(name).iter().map(|a| match_text(a)).collect()
+}
+
+fn requests(texts: &[String]) -> Vec<Vec<u8>> {
+    let parser = CommandParser::new();
+    texts.iter().map(|t| request(&parser, t)).collect()
+}
+
+/// The first `n` insert commands, as text.
+fn with_insert_texts(n: usize) -> (&'static CommandParser, &'static Texts) {
+    (leak(CommandParser::new()), leak(insert_texts(n)))
+}
+
+/// The match commands, as text.
+fn with_match_texts() -> (&'static CommandParser, &'static Texts) {
+    (leak(CommandParser::new()), leak(match_texts()))
+}
+
+/// The first `n` insert requests, encoded.
+fn with_insert_requests(n: usize) -> &'static Requests {
+    leak(requests(&insert_texts(n)))
+}
+
+/// A space holding `n` conjunctions, and the match requests to run on it.
+fn with_space(n: usize) -> (&'static Space, &'static Requests) {
+    let space = leak(Space::new("bench", DnfEngine::new()));
+    let mut fbb = FlatBufferBuilder::new();
+    for bytes in requests(&insert_texts(n)) {
+        serve(space, &mut fbb, &bytes);
+    }
+    (space, leak(requests(&match_texts())))
+}
+
+fn encode_all(parser: &CommandParser, texts: &Texts) {
+    for text in texts {
+        black_box(request(parser, black_box(text)));
     }
 }
 
-// Insert commands, parsed and run in a fresh space, which is returned so
-// that its drop isn't counted.
-#[library_benchmark(setup = inserts)]
+// Insert commands, parsed and encoded as the client sends them.
+#[library_benchmark(setup = with_insert_texts)]
 #[bench::n1000(1_000)]
-fn engine_insert(input: (&CommandParser, &Texts)) -> Space {
-    let (parser, inserts) = input;
+fn client_insert(input: (&CommandParser, &Texts)) {
+    encode_all(input.0, input.1);
+}
+
+// A batch of match commands, parsed and encoded as the client sends them.
+#[library_benchmark(setup = with_match_texts)]
+#[bench::batch()]
+fn client_match(input: (&CommandParser, &Texts)) {
+    encode_all(input.0, input.1);
+}
+
+// A batch of match requests, decoded, run in a space, and replied to.
+#[library_benchmark(setup = with_space)]
+#[bench::n10000(10_000)]
+fn server_match(input: (&Space, &Requests)) {
+    let (space, matches) = input;
+    let mut fbb = FlatBufferBuilder::new();
+    for bytes in matches {
+        serve(space, &mut fbb, black_box(bytes));
+    }
+}
+
+// Insert requests, decoded, run in a fresh space, and replied to. The space
+// is returned so that its drop isn't counted.
+#[library_benchmark(setup = with_insert_requests)]
+#[bench::n1000(1_000)]
+fn server_insert(inserts: &Requests) -> Space {
     let space = Space::new("bench", DnfEngine::new());
-    for text in inserts {
-        execute(&space, parser, black_box(text));
+    let mut fbb = FlatBufferBuilder::new();
+    for bytes in inserts {
+        serve(&space, &mut fbb, black_box(bytes));
     }
     space
 }
@@ -204,8 +244,12 @@ library_benchmark_group!(
 );
 library_benchmark_group!(name = insert, benchmarks = build_index);
 library_benchmark_group!(
-    name = engine,
-    benchmarks = [engine_match, engine_insert]
+    name = client,
+    benchmarks = [client_insert, client_match]
+);
+library_benchmark_group!(
+    name = server,
+    benchmarks = [server_match, server_insert]
 );
 
-main!(library_benchmark_groups = [match_iter, insert, engine]);
+main!(library_benchmark_groups = [match_iter, insert, client, server]);

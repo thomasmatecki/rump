@@ -9,9 +9,11 @@
 //! - `booleans` runs a batch of sets of true boolean fields on an index of
 //!   boolean fields: #82's `atoms` workload as values.
 //!
-//! `engine` runs the same workload as command text, parsed and then run in
-//! a `Space` on a `DnfEngine`, so parsing, name resolution, normalization
-//! and locking are measured too.
+//! `client` and `server` run the same workload as commands, split where the
+//! network splits them so neither side's cost hides the other's: `client`
+//! parses command text and encodes it for the wire; `server` decodes
+//! requests, runs them in a `Space` on a `DnfEngine` and encodes the
+//! replies.
 //!
 //! Run with `cargo bench --bench index`. To compare two versions, build both
 //! in the same tree with `--save-baseline <name>`, and run the first one
@@ -28,14 +30,15 @@ use criterion::{
     BatchSize, BenchmarkId, Criterion, Throughput, criterion_group,
     criterion_main,
 };
+use flatbuffers::FlatBufferBuilder;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
-    ASSIGNMENTS, assignments, boolean_assignments, boolean_conjunctions,
-    conjunctions, execute, field, hot_assignment, index_of, insert_text,
-    match_text, name, repeated_conjunctions, skewed_assignment,
+    ASSIGNMENTS, assignments, conjunctions, field, hot_assignment, index_of,
+    insert_text, match_text, name, repeated_conjunctions, request, serve,
+    skewed_assignment,
 };
 
 const SIZES: [usize; 3] = [1_000, 10_000, 100_000];
@@ -136,29 +139,68 @@ fn insert(c: &mut Criterion) {
     }
     group.finish();
 }
-/// client's request costs end to end, short of the network.
-fn engine(c: &mut Criterion) {
-    const N: usize = 10_000;
-    let inserts: Vec<String> = conjunctions(N, name)
+/// The workload as command text, rendered once.
+fn texts(n: usize) -> (Vec<String>, Vec<String>) {
+    let inserts = conjunctions(n, name)
         .iter()
         .enumerate()
         .map(|(i, c)| insert_text(i, c))
         .collect();
-    let matches: Vec<String> =
-        assignments(name).iter().map(|a| match_text(a)).collect();
+    let matches = assignments(name).iter().map(|a| match_text(a)).collect();
+    (inserts, matches)
+}
 
+/// The client's cost of a request: parsing a command line and encoding it
+/// for the wire. The server's cost is in `server`.
+fn client(c: &mut Criterion) {
+    let (inserts, matches) = texts(1_000);
     let parser = CommandParser::new();
+
+    let mut group = c.benchmark_group("client");
+    group.throughput(Throughput::Elements(inserts.len() as u64));
+    group.bench_function(BenchmarkId::new("insert", inserts.len()), |b| {
+        b.iter(|| {
+            for text in &inserts {
+                black_box(request(&parser, black_box(text)));
+            }
+        })
+    });
+    group.throughput(Throughput::Elements(matches.len() as u64));
+    group.bench_function(BenchmarkId::new("match", matches.len()), |b| {
+        b.iter(|| {
+            for text in &matches {
+                black_box(request(&parser, black_box(text)));
+            }
+        })
+    });
+    group.finish();
+}
+
+/// The server's cost of a request: decoding it, name resolution,
+/// normalization, locking, running it in a `Space` on a `DnfEngine`, and
+/// encoding the reply. Requests are encoded in setup, so the client's
+/// parsing isn't counted; that's in `client`.
+fn server(c: &mut Criterion) {
+    const N: usize = 10_000;
+    let parser = CommandParser::new();
+    let (inserts, matches) = texts(N);
+    let inserts: Vec<Vec<u8>> =
+        inserts.iter().map(|t| request(&parser, t)).collect();
+    let matches: Vec<Vec<u8>> =
+        matches.iter().map(|t| request(&parser, t)).collect();
+
+    let mut fbb = FlatBufferBuilder::new();
     let space = Space::new("bench", DnfEngine::new());
-    for text in &inserts {
-        execute(&space, &parser, text);
+    for bytes in &inserts {
+        serve(&space, &mut fbb, bytes);
     }
 
-    let mut group = c.benchmark_group("engine");
+    let mut group = c.benchmark_group("server");
     group.throughput(Throughput::Elements(ASSIGNMENTS as u64));
     group.bench_function(BenchmarkId::new("match", N), |b| {
         b.iter(|| {
-            for text in &matches {
-                execute(&space, &parser, black_box(text));
+            for bytes in &matches {
+                serve(&space, &mut fbb, black_box(bytes));
             }
         })
     });
@@ -170,8 +212,8 @@ fn engine(c: &mut Criterion) {
         b.iter_batched(
             || Space::new("bench", DnfEngine::new()),
             |space| {
-                for text in inserts {
-                    execute(&space, &parser, text);
+                for bytes in inserts {
+                    serve(&space, &mut fbb, black_box(bytes));
                 }
                 space
             },
@@ -181,5 +223,5 @@ fn engine(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, match_iter, insert, engine);
+criterion_group!(benches, match_iter, insert, client, server);
 criterion_main!(benches);
