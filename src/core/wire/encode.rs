@@ -37,10 +37,15 @@ pub fn encode(command: &Command<'_>) -> Vec<u8> {
                 wire::Match::create(&mut fbb, &wire::MatchArgs { assignment });
             (wire::Command::Match, m.as_union_value())
         }
-        Command::Describe { space } => {
+        Command::Describe { space, from } => {
             let space = space.map(|s| fbb.create_string(s));
-            let describe =
-                wire::Describe::create(&mut fbb, &wire::DescribeArgs { space });
+            let describe = wire::Describe::create(
+                &mut fbb,
+                &wire::DescribeArgs {
+                    space,
+                    from: from.get(),
+                },
+            );
             (wire::Command::Describe, describe.as_union_value())
         }
     };
@@ -58,7 +63,7 @@ pub fn encode(command: &Command<'_>) -> Vec<u8> {
 /// `expr`'s ops as they're stored, with each term written in turn.
 fn encode_expr<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
-    expr: &BooleanExpr,
+    expr: &BooleanExpr<String>,
 ) -> WIPOffset<wire::Expr<'fbb>> {
     let mut terms = Vec::new();
     let ops: Vec<_> = expr
@@ -181,6 +186,7 @@ fn encode_field<'fbb>(
 mod tests {
     use super::*;
     use crate::core::commands::grammar::CommandParser;
+    use crate::core::schema::FieldId;
     use crate::core::wire::decode;
 
     /// Decoding what `encode` writes gives back the parsed command.
@@ -221,6 +227,12 @@ mod tests {
     fn describes_round_trip() {
         assert_round_trips("DESCRIBE");
         assert_round_trips("DESCRIBE people");
+        // Text always asks from 0; a caching client asks from later.
+        let command = Command::Describe {
+            space: Some("people"),
+            from: FieldId::new(3),
+        };
+        assert_eq!(decode(&encode(&command)), Ok(command));
     }
 
     /// A decoded `MATCH` points into the message rather than copying it.

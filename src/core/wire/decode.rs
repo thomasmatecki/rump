@@ -15,6 +15,7 @@ use crate::core::commands::Command;
 use crate::core::document::{Document, DuplicateField};
 use crate::core::expr::ast::{BooleanExpr, ExprBuilder};
 use crate::core::expr::error::ExprError;
+use crate::core::schema::FieldId;
 use crate::core::term::{Interval, Term};
 use crate::core::value::{Value, ValueRef};
 use crate::core::wire;
@@ -83,6 +84,7 @@ fn command(request: wire::Request<'_>) -> Result<Command<'_>, DecodeError> {
     } else if let Some(describe) = request.command_as_describe() {
         Ok(Command::Describe {
             space: describe.space(),
+            from: FieldId::new(describe.from()),
         })
     } else if request.command_type() == wire::Command::Hello {
         Err(DecodeError::UnexpectedHello)
@@ -93,7 +95,7 @@ fn command(request: wire::Request<'_>) -> Result<Command<'_>, DecodeError> {
 
 /// The expression `expr` encodes, built through [`ExprBuilder`], which
 /// checks its shape.
-fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr, DecodeError> {
+fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr<String>, DecodeError> {
     let ops = expr.ops();
     let terms = expr.terms();
     let term_ops = ops.iter().filter(|op| op.kind() == wire::OpKind::Term);

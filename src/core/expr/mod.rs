@@ -70,7 +70,7 @@ macro_rules! parse_str {
 }
 
 parse_str! {
-    ExprParser -> ast::BooleanExpr,
+    ExprParser -> ast::BooleanExpr<String>,
     ClauseParser -> crate::core::term::Term,
 }
 

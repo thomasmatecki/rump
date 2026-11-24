@@ -104,6 +104,19 @@ async fn booleans_run_over_tcp() {
     );
 }
 
+/// The client prints `DESCRIBE` by name, as the console does, though the
+/// server sends attributes in the order their ids were given.
+#[tokio::test(flavor = "multi_thread")]
+async fn describe_prints_by_name() {
+    let mut c = Connection::connect(server().await).await.unwrap();
+    send(&mut c, "INSERT zone = 1 MATCHING {}").await;
+    send(&mut c, "INSERT area = 'x' MATCHING {}").await;
+    assert_eq!(
+        send(&mut c, "DESCRIBE").await,
+        "<<{\n    fields={\n        area=(string)\n        zone=(integer)\n    }\n}"
+    );
+}
+
 /// Connections share the server's spaces, each on its own task.
 #[tokio::test(flavor = "multi_thread")]
 async fn connections_share_spaces() {

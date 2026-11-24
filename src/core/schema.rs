@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use crate::core::value::{Value, ValueRef};
 
@@ -92,6 +93,10 @@ impl FieldId {
     /// compared only with `{}`. Normalization drops such terms (`k ∈ {}`
     /// can't hold, `k ∉ {}` always does), so this never reaches an index.
     pub const UNTYPED: FieldId = FieldId(u32::MAX);
+
+    /// The first id a schema gives. A `DESCRIBE` from it asks for every
+    /// attribute, as text and clients that don't cache ids do.
+    pub const FIRST: FieldId = FieldId(0);
 }
 
 /// What a [`Schema`] holds for one attribute.
@@ -110,10 +115,15 @@ impl Field {
     }
 }
 
-/// The type and id of each attribute a space has accepted.
+/// The type and id of each attribute a space has accepted. It only grows,
+/// so an id keeps its meaning for as long as the schema lives.
 #[derive(Debug, Default)]
 pub struct Schema {
-    fields: BTreeMap<String, Field>,
+    /// Each attribute's id and type, by name.
+    fields: BTreeMap<Arc<str>, Field>,
+    /// Each attribute's name and type, at its id's index. The name is the
+    /// same allocation as its key in `fields`, so each is stored once.
+    by_id: Vec<(Arc<str>, Type)>,
 }
 
 /// One attribute of a [`Described`] schema: its name, id and type.
@@ -130,24 +140,26 @@ pub struct Attribute {
 pub struct Described {
     /// The space's epoch: see [`Space::epoch`](crate::server::space::Space::epoch).
     pub epoch: u64,
-    /// By name.
+    /// In id order, from the first id the `DESCRIBE` asked for.
     pub attributes: Vec<Attribute>,
 }
 
 impl Schema {
     /// Each attribute and its type, by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, Type)> {
-        self.fields.iter().map(|(name, f)| (name.as_str(), f.ty))
+        self.fields.iter().map(|(name, f)| (&**name, f.ty))
     }
 
-    /// A copy of every attribute, by name.
-    pub fn attributes(&self) -> Vec<Attribute> {
-        self.fields
-            .iter()
-            .map(|(name, f)| Attribute {
-                id: f.id,
-                name: name.clone(),
-                ty: f.ty,
+    /// A copy of each attribute from id `from` on, in id order: what a
+    /// client that knows the ones before `from` is missing.
+    pub fn since(&self, from: FieldId) -> Vec<Attribute> {
+        let from = (from.0 as usize).min(self.by_id.len());
+        (from..)
+            .zip(&self.by_id[from..])
+            .map(|(id, (name, ty))| Attribute {
+                id: FieldId(id as u32),
+                name: name.to_string(),
+                ty: *ty,
             })
             .collect()
     }
@@ -208,7 +220,9 @@ impl Schema {
                     id: FieldId(id),
                     ty,
                 };
-                self.fields.insert(name.to_string(), field);
+                let name: Arc<str> = Arc::from(name);
+                self.fields.insert(Arc::clone(&name), field);
+                self.by_id.push((name, ty));
             }
         }
         Ok(())
@@ -241,9 +255,11 @@ impl Schema {
 /// ```
 impl fmt::Display for Described {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut by_name: Vec<_> = self.attributes.iter().collect();
+        by_name.sort_by(|a, b| a.name.cmp(&b.name));
         writeln!(f, "{{")?;
         writeln!(f, "    fields={{")?;
-        for a in &self.attributes {
+        for a in by_name {
             writeln!(f, "        {}=({})", a.name, a.ty)?;
         }
         writeln!(f, "    }}")?;
@@ -324,6 +340,31 @@ mod tests {
         assert_eq!(schema.id("state"), Some(FieldId(0)));
         assert_eq!(schema.id("age"), Some(FieldId(1)));
         assert_eq!(schema.id("city"), None);
+    }
+
+    /// What a client that knows the ids before `from` is missing.
+    #[test]
+    fn since_is_the_attributes_from_an_id_on_in_id_order() {
+        let mut schema = Schema::default();
+        schema.add(&[("state", Type::String)]).unwrap();
+        schema.add(&[("age", Type::Integer)]).unwrap();
+        let names = |from| -> Vec<_> {
+            schema
+                .since(FieldId(from))
+                .into_iter()
+                .map(|a| (a.id, a.name, a.ty))
+                .collect()
+        };
+        assert_eq!(
+            names(0),
+            [
+                (FieldId(0), "state".to_string(), Type::String),
+                (FieldId(1), "age".to_string(), Type::Integer),
+            ]
+        );
+        assert_eq!(names(1), [(FieldId(1), "age".to_string(), Type::Integer)]);
+        assert_eq!(names(2), []);
+        assert_eq!(names(9), []);
     }
 
     #[test]

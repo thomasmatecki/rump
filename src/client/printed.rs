@@ -21,9 +21,14 @@ impl fmt::Display for Printed<'_> {
                 documents.documents().iter().map(PrintedDocument),
             )
         } else if let Some(described) = response.reply_as_described() {
+            // By name, as the server's console prints them; they come in id
+            // order.
+            let mut attributes: Vec<_> =
+                described.attributes().iter().collect();
+            attributes.sort_by_key(|a| a.name());
             writeln!(f, "<<{{")?;
             writeln!(f, "    fields={{")?;
-            for a in described.attributes() {
+            for a in attributes {
                 let ty = match a.kind() {
                     wire::AttributeType::Integer => "integer",
                     wire::AttributeType::Boolean => "boolean",

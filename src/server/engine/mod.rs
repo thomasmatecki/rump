@@ -48,8 +48,8 @@ pub trait Engine: Send + Sync {
     fn match_(&self, assignment: &FieldAssignment<'_>) -> Vec<&Document>;
 }
 
-/// A `MATCH`'s attributes, by field id, values borrowed from the command.
-/// A space leaves out the attributes its schema doesn't have: no stored
+/// A `MATCH`'s attributes, by field id, values borrowed from the command.  A
+/// space leaves out the attributes its schema doesn't have: no stored
 /// expression tests them.
 pub type FieldAssignment<'a> = [KeyValue<'a, FieldId>];
 

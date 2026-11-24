@@ -102,15 +102,18 @@ impl<E: Engine> Space<E> {
                 Ok(Response::Documents(self.engine.match_(&assignment)))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
-            Command::Describe { .. } => Ok(Response::Schema(self.describe())),
+            Command::Describe { from, .. } => {
+                Ok(Response::Schema(self.describe(from)))
+            }
         }
     }
 
-    /// A copy of the space's schema, taken under its read lock.
-    pub fn describe(&self) -> Described {
+    /// A copy of the space's schema from field `from` on, taken under its
+    /// read lock.
+    pub fn describe(&self, from: FieldId) -> Described {
         Described {
             epoch: self.epoch,
-            attributes: read(&self.schema).attributes(),
+            attributes: read(&self.schema).since(from),
         }
     }
 
@@ -130,7 +133,7 @@ impl<E: Engine> Space<E> {
     #[tracing::instrument(level = "debug", skip_all)]
     fn reconcile(
         &self,
-        expr: BooleanExpr,
+        expr: BooleanExpr<String>,
     ) -> Result<(BooleanExpr<FieldId>, Vec<Attribute>), ExecuteError> {
         let attributes = expr.attributes()?;
         let read_schema = read(&self.schema);
@@ -220,6 +223,38 @@ mod tests {
         let a = Space::new("a", DnfEngine::new());
         let b = Space::new("a", DnfEngine::new());
         assert_ne!(a.epoch(), b.epoch());
+    }
+
+    /// `DESCRIBE` prints by name, though the schema keeps ids in the order
+    /// they were added.
+    #[test]
+    fn describe_prints_by_name() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT zone = 1 MATCHING {}");
+        run(&space, "INSERT area = 'x' MATCHING {}");
+        assert_eq!(
+            run(&space, "DESCRIBE"),
+            "<<{\n    fields={\n        area=(string)\n        zone=(integer)\n    }\n}"
+        );
+    }
+
+    /// From `from` on, in id order: the attributes a client is missing.
+    #[test]
+    fn describe_from_an_id_gives_the_later_attributes() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT zone = 1 MATCHING {}");
+        run(&space, "INSERT area = 'x' AND code = 2 MATCHING {}");
+        let names = |from| -> Vec<_> {
+            space
+                .describe(FieldId::new(from))
+                .attributes
+                .into_iter()
+                .map(|a| a.name)
+                .collect()
+        };
+        assert_eq!(names(0), ["zone", "area", "code"]);
+        assert_eq!(names(1), ["area", "code"]);
+        assert_eq!(names(3), Vec::<String>::new());
     }
 
     /// Each space has its own index and schema: an `INSERT` in one neither
