@@ -31,7 +31,7 @@ jobs:
       fail-fast: false
       matrix:
         filter: ${{ fromJSON(inputs.groups) }}
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     env:
       BASE: ${{ inputs.base }}
       HEAD: ${{ inputs.head }}
@@ -97,7 +97,7 @@ jobs:
   summary:
     needs: compare
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     env:
       BASE: ${{ inputs.base }}
       HEAD: ${{ inputs.head }}
