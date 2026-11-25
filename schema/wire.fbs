@@ -138,8 +138,7 @@ table Insert {
 table Match {
   assignment: [Field] (required);
   /// More of the assignment, by the ids `Described` and `Inserted` gave:
-  /// the server needn't look their names up. Protocol version 2: an older
-  /// server would ignore them and match without them.
+  /// the server needn't look their names up.
   by_id: [IdField];
   /// The epoch of the space the ids are from, required with `by_id`. A
   /// space with another epoch fails the request with `StaleSchema`.

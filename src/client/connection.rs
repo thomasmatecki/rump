@@ -12,9 +12,7 @@ use crate::core::schema::FieldId;
 use crate::core::wire::frame::{
     MAX_FRAME, read_frame, read_preamble, write_frame, write_preamble,
 };
-use crate::core::wire::handshake::{
-    BY_ID_VERSION, PROTOCOL_VERSION, encode_hello,
-};
+use crate::core::wire::handshake::{PROTOCOL_VERSION, encode_hello};
 use crate::core::wire::{self, Reason, root_as_response};
 
 /// A connection to a server, past the handshake.
@@ -120,9 +118,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         root_as_response(&self.buf).map_err(invalid)
     }
 
-    /// Whether the server takes fields by id: version 2 on, with an epoch.
+    /// Whether to send fields by id: once the server's `Welcome` has given
+    /// the space's epoch, which the ids are good for.
     fn uses_ids(&self) -> bool {
-        self.version >= BY_ID_VERSION && self.schema.epoch != 0
+        self.schema.epoch != 0
     }
 
     /// Writes `command` and reads the reply into `buf`.

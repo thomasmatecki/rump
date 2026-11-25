@@ -1659,8 +1659,7 @@ impl<'a> Match<'a> {
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field>>>>(Match::VT_ASSIGNMENT, None).unwrap()}
   }
   /// More of the assignment, by the ids `Described` and `Inserted` gave:
-  /// the server needn't look their names up. Protocol version 2: an older
-  /// server would ignore them and match without them.
+  /// the server needn't look their names up.
   #[inline]
   pub fn by_id(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField<'a>>>> {
     // Safety:
