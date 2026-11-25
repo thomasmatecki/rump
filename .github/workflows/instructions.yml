@@ -51,6 +51,7 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+        id: toolchain
       # GitHub-hosted runners start empty: restore the registry, git checkouts
       # and compiled dependencies from the last run on main. PRs read main's
       # cache but don't write their own. Skipped on self-hosted runners, which
@@ -66,11 +67,13 @@ jobs:
       - uses: taiki-e/install-action@cargo-binstall
 
       - name: Install valgrind and the runner matching the gungraun crate
+        id: tools
         run: |
           sudo apt-get -y update && sudo apt-get -y install valgrind
           version=$(cargo metadata --format-version=1 --locked | jq -r '.packages[] | select(.name == "gungraun") | .version')
           cargo binstall --no-confirm "gungraun-runner@$version"
           valgrind --version && gungraun-runner --version
+          echo "valgrind=$(valgrind --version)" >> "$GITHUB_OUTPUT"
 
       - name: Resolve base and head
         env:
@@ -90,22 +93,54 @@ jobs:
           echo "base=$base" >> "$GITHUB_ENV"; echo "head=$head" >> "$GITHUB_ENV"
           echo "base $base"; echo "head $head"
 
+      # A commit's counts are the same on every run, given the same
+      # compiler, valgrind and architecture, so base's baseline is cached by
+      # its sha: a PR's later pushes, and reruns, skip building and measuring
+      # base. Head compares against the `*.base@base` files alone. The key
+      # has whatever outside the commit changes a count; raise `v1` when a
+      # build setting here does too.
+      - name: Restore base's baseline
+        id: base-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.GUNGRAUN_HOME }}/**/*.base@base*
+          key: instructions-base-v1-${{ env.base }}-${{ runner.arch }}-rustc-${{ steps.toolchain.outputs.cachekey }}-${{ steps.tools.outputs.valgrind }}-cgu${{ env.CARGO_PROFILE_BENCH_CODEGEN_UNITS }}
+
       # Base saves a baseline; head is compared against it. A base that
       # predates the bench has nothing to compare to, so head runs alone.
       - name: Measure base
+        id: measure-base
+        env:
+          RESTORED: ${{ steps.base-cache.outputs.cache-hit }}
         run: |
+          if [ "$RESTORED" = true ]; then
+            echo "::notice::base $base's baseline is from the cache"
+            echo "has_baseline=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
           git worktree add --detach ../base "$base"
           if [ -f ../base/benches/instructions.rs ]; then
             (cd ../base && cargo bench --bench instructions -- --save-baseline=base)
+            echo "has_baseline=true" >> "$GITHUB_ENV"
+            echo "measured=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::$base has no instructions bench; head is measured without a baseline"
           fi
+
+      # Saved now, not in a post step: head's run can fail on its limit, and
+      # the job's last step deletes `$GUNGRAUN_HOME`.
+      - name: Save base's baseline
+        if: steps.measure-base.outputs.measured == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.GUNGRAUN_HOME }}/**/*.base@base*
+          key: ${{ steps.base-cache.outputs.cache-primary-key }}
 
       - name: Measure head
         run: |
           git worktree add --detach ../head "$head"
           cd ../head
-          if [ -f ../base/benches/instructions.rs ]; then
+          if [ "${has_baseline:-}" = true ]; then
             cargo bench --bench instructions -- --baseline=base --callgrind-limits='ir=5%' 2>&1 | tee "$GITHUB_WORKSPACE/instructions.log"
           else
             cargo bench --bench instructions 2>&1 | tee "$GITHUB_WORKSPACE/instructions.log"
