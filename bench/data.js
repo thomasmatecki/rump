@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795519890512,
+  "lastUpdate": 1795571464571,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -5496,6 +5496,102 @@ window.BENCHMARK_DATA = {
             "value": 86.94,
             "unit": "% of baseline",
             "extra": "head 29.0 µs, baseline 33.4 µs, noise 0.2%, INTEL(R) XEON(R) PLATINUM 8573C"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "distinct": true,
+          "id": "ac9a66d1f973488a6df34e3d5708ac7a79ff2ffe",
+          "message": "self-hosted",
+          "timestamp": "2026-11-25T01:21:29Z",
+          "tree_id": "01cfd184e4ac4acac20700fd0d6229bea6cd6d11",
+          "url": "https://github.com/thomasmatecki/rump/commit/ac9a66d1f973488a6df34e3d5708ac7a79ff2ffe"
+        },
+        "date": 1795571463634,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 31.06,
+            "unit": "% of baseline",
+            "extra": "head 617.3 µs, baseline 1,987.1 µs, noise 6.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 23.08,
+            "unit": "% of baseline",
+            "extra": "head 5,257.3 µs, baseline 22,775.6 µs, noise 20.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 25.35,
+            "unit": "% of baseline",
+            "extra": "head 56,064.5 µs, baseline 221,166.4 µs, noise 18.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 63.23,
+            "unit": "% of baseline",
+            "extra": "head 12.3 µs, baseline 19.4 µs, noise 34.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 61.1,
+            "unit": "% of baseline",
+            "extra": "head 181.1 µs, baseline 296.4 µs, noise 45.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 81.57,
+            "unit": "% of baseline",
+            "extra": "head 1,711.1 µs, baseline 2,097.8 µs, noise 6.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 103.82,
+            "unit": "% of baseline",
+            "extra": "head 701.7 µs, baseline 675.9 µs, noise 6.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 58.38,
+            "unit": "% of baseline",
+            "extra": "head 4,140.2 µs, baseline 7,091.9 µs, noise 44.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 72.61,
+            "unit": "% of baseline",
+            "extra": "head 35,889.0 µs, baseline 49,426.5 µs, noise 18.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 46.42,
+            "unit": "% of baseline",
+            "extra": "head 0.7 µs, baseline 1.6 µs, noise 60.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 44.18,
+            "unit": "% of baseline",
+            "extra": "head 3.8 µs, baseline 8.6 µs, noise 52.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 67.01,
+            "unit": "% of baseline",
+            "extra": "head 47.7 µs, baseline 71.2 µs, noise 26.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
