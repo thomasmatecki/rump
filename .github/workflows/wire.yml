@@ -38,8 +38,10 @@ jobs:
       - uses: actions/checkout@v4
       # For `cargo metadata`, which reads flatc's version from Cargo.lock.
       - uses: dtolnay/rust-toolchain@stable
-      # `cargo metadata` downloads every crate; nothing is compiled.
+      # `cargo metadata` downloads every crate; nothing is compiled. Skipped on
+      # self-hosted runners, which keep the cargo registry on their node.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           cache-targets: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
