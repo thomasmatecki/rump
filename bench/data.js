@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795613041464,
+  "lastUpdate": 1795613689309,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -5784,6 +5784,102 @@ window.BENCHMARK_DATA = {
             "value": 45.55,
             "unit": "% of baseline",
             "extra": "head 36.4 µs, baseline 79.8 µs, noise 41.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9e60d610690c02918927b2891b738fd002ae8711",
+          "message": "Draw flame graphs of the instruction benchmarks (#93)\n\n* [ergonomics] Draw flame graphs of the instruction benchmarks\n\ngungraun draws a flame graph of each benchmark from its callgrind output,\nand against a baseline a differential one, red where functions grew and\nblue where they shrank: #91's inlining change would have shown as one red\nbar. The Instructions workflow uploads them as the `flamegraphs` artifact.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [ergonomics] Bump the wiki for flame graphs\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [ergonomics] Show what moved in the Instructions summary\n\nA job summary can't embed the flame graph SVGs, so for each benchmark\nthat changed by 1% or more it shows the functions whose own count moved\nmost, from base's and head's callgrind profiles: the differential flame\ngraph in text. #91's would have read `RawTable::find` +30.7M,\n`post_at` -16.8M. scripts/callgrind-movers.py makes the table, and runs\nlocally on any two profiles.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [ergonomics] Bump the wiki for callgrind-movers.py\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [ergonomics] Bump the wiki: #86, #88 and #91 are fixed\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs",
+          "timestamp": "2026-11-25T08:25:41-05:00",
+          "tree_id": "614bdb6bc815b3637acec260ded7fe671c8db6d6",
+          "url": "https://github.com/thomasmatecki/rump/commit/9e60d610690c02918927b2891b738fd002ae8711"
+        },
+        "date": 1795613688496,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 26.98,
+            "unit": "% of baseline",
+            "extra": "head 617.7 µs, baseline 2,289.6 µs, noise 23.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 22.49,
+            "unit": "% of baseline",
+            "extra": "head 5,374.5 µs, baseline 23,898.6 µs, noise 36.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 26.48,
+            "unit": "% of baseline",
+            "extra": "head 52,008.0 µs, baseline 196,430.8 µs, noise 19.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 75.31,
+            "unit": "% of baseline",
+            "extra": "head 12.3 µs, baseline 16.3 µs, noise 3.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 83.74,
+            "unit": "% of baseline",
+            "extra": "head 183.6 µs, baseline 219.2 µs, noise 4.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 73.59,
+            "unit": "% of baseline",
+            "extra": "head 1,689.4 µs, baseline 2,295.7 µs, noise 9.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 71.33,
+            "unit": "% of baseline",
+            "extra": "head 548.1 µs, baseline 768.5 µs, noise 19.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 84.42,
+            "unit": "% of baseline",
+            "extra": "head 4,389.4 µs, baseline 5,199.5 µs, noise 7.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 80,
+            "unit": "% of baseline",
+            "extra": "head 36,767.4 µs, baseline 45,960.3 µs, noise 3.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 64.19,
+            "unit": "% of baseline",
+            "extra": "head 0.7 µs, baseline 1.0 µs, noise 19.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 62.99,
+            "unit": "% of baseline",
+            "extra": "head 3.4 µs, baseline 5.5 µs, noise 0.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 51.46,
+            "unit": "% of baseline",
+            "extra": "head 34.7 µs, baseline 67.4 µs, noise 21.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
