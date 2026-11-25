@@ -31,6 +31,13 @@ test-case = "3.3.1"
 [build-dependencies]
 lalrpop = "0.23.1"
 
+# One codegen unit, so a benchmark's code compiles the same whatever else
+# changed (#91). With the default 16, which functions share a unit decides
+# what LLVM inlines, and code elsewhere in the crate moved `build_index` by
+# ±7%. Release builds keep the default.
+[profile.bench]
+codegen-units = 1
+
 [[bench]]
 name = "index"
 harness = false

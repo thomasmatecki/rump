@@ -30,6 +30,11 @@ env:
   # One target dir and one gungraun home, so the base run's baseline is
   # where the head run looks for it.
   CARGO_TARGET_DIR: ${{ github.workspace }}/target-shared
+  # One codegen unit for both builds (#91): with the default 16, which
+  # functions share a unit, and so what LLVM inlines, changes with unrelated
+  # code, and moved `build_index` by ±7%. Cargo.toml's `[profile.bench]` says
+  # the same, but a base from before it would build with 16.
+  CARGO_PROFILE_BENCH_CODEGEN_UNITS: 1
   GUNGRAUN_HOME: ${{ github.workspace }}/target-shared/gungraun
 
 jobs:
