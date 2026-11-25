@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795574551291,
+  "lastUpdate": 1795613041464,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -5688,6 +5688,102 @@ window.BENCHMARK_DATA = {
             "value": 60.04,
             "unit": "% of baseline",
             "extra": "head 33.0 µs, baseline 55.0 µs, noise 13.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ac64693ca972d7a92cde08188b6a703b780c958e",
+          "message": "Skip rust-cache on self-hosted runners (#94)\n\nThe self-hosted runners now keep the cargo registry, git checkouts and an\nsccache cache on their node, shared by every (ephemeral) runner pod.\nRestoring Swatinem/rust-cache from GitHub's cache took ~2 min per job\nthere, and its save step would prune the shared registry. Keep it for\nGitHub-hosted runners only.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-25T08:14:40-05:00",
+          "tree_id": "983d1d9cd215f07193364eb9edefce4558baa6e9",
+          "url": "https://github.com/thomasmatecki/rump/commit/ac64693ca972d7a92cde08188b6a703b780c958e"
+        },
+        "date": 1795613040635,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 24.11,
+            "unit": "% of baseline",
+            "extra": "head 614.8 µs, baseline 2,549.9 µs, noise 39.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 18.82,
+            "unit": "% of baseline",
+            "extra": "head 5,254.0 µs, baseline 27,912.2 µs, noise 48.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 25.03,
+            "unit": "% of baseline",
+            "extra": "head 52,051.2 µs, baseline 207,915.1 µs, noise 18.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 81.73,
+            "unit": "% of baseline",
+            "extra": "head 16.4 µs, baseline 20.1 µs, noise 33.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 66.54,
+            "unit": "% of baseline",
+            "extra": "head 175.9 µs, baseline 264.4 µs, noise 35.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 85.34,
+            "unit": "% of baseline",
+            "extra": "head 1,737.5 µs, baseline 2,036.0 µs, noise 4.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 73.44,
+            "unit": "% of baseline",
+            "extra": "head 578.2 µs, baseline 787.3 µs, noise 21.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 85.71,
+            "unit": "% of baseline",
+            "extra": "head 4,379.0 µs, baseline 5,109.2 µs, noise 0.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 74.63,
+            "unit": "% of baseline",
+            "extra": "head 35,959.4 µs, baseline 48,182.8 µs, noise 14.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 106.51,
+            "unit": "% of baseline",
+            "extra": "head 1.0 µs, baseline 0.9 µs, noise 5.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 61.5,
+            "unit": "% of baseline",
+            "extra": "head 3.5 µs, baseline 5.7 µs, noise 5.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 45.55,
+            "unit": "% of baseline",
+            "extra": "head 36.4 µs, baseline 79.8 µs, noise 41.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
