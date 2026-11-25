@@ -176,6 +176,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # Flame graphs of each benchmark, as SVGs to open in a browser:
+      # `*.flamegraph.svg` for head, `*.flamegraph.base@base.svg` for base,
+      # and `*.flamegraph.diff.base@base.svg` comparing them, with functions
+      # that grew in red and ones that shrank in blue.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flamegraphs
+          path: ${{ env.GUNGRAUN_HOME }}/**/*.flamegraph*.svg
+          if-no-files-found: ignore
+          retention-days: 14
+
       # Runs before rust-cache saves, so no run restores another's results as
       # its own baselines.
       - name: Keep benchmark results out of the cache

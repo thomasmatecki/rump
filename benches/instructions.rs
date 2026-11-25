@@ -25,7 +25,10 @@ mod workload;
 use std::hint::black_box;
 
 use flatbuffers::FlatBufferBuilder;
-use gungraun::{library_benchmark, library_benchmark_group, main};
+use gungraun::{
+    Callgrind, FlamegraphConfig, LibraryBenchmarkConfig, library_benchmark,
+    library_benchmark_group, main,
+};
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
 use rump::core::index::ConjunctionIndex;
@@ -277,4 +280,13 @@ library_benchmark_group!(
     benchmarks = [server_match, server_insert]
 );
 
-main!(library_benchmark_groups = [match_iter, insert, client, server]);
+// A flame graph of each benchmark, and against a baseline (`--baseline`), a
+// differential one: functions that grew are red, ones that shrank blue. It
+// shows an inlining change at a glance, as in #91, where `RawTable::find`
+// moved in and out of `post_at`. They're SVGs beside the callgrind output
+// under `target/gungraun`.
+main!(
+    config = LibraryBenchmarkConfig::default()
+        .tool(Callgrind::default().flamegraph(FlamegraphConfig::default())),
+    library_benchmark_groups = [match_iter, insert, client, server]
+);
