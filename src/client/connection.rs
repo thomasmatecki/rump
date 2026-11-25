@@ -8,6 +8,7 @@ use tokio::net::{TcpStream, ToSocketAddrs};
 use super::schema::SchemaCache;
 use super::{CLIENT, invalid};
 use crate::core::commands::Command;
+use crate::core::request::Request;
 use crate::core::schema::FieldId;
 use crate::core::wire::frame::{
     MAX_FRAME, read_frame, read_preamble, write_frame, write_preamble,
@@ -96,28 +97,36 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     ///
     /// A `MATCH` sends the fields whose ids the connection knows by id. If
     /// the server says they're stale, as after a restart, the connection
-    /// learns the space's ids again and resends the command by name.
+    /// learns the space's ids again and resends the command with those.
     pub async fn request(
         &mut self,
-        command: &Command<'_>,
+        command: Command<'_>,
     ) -> io::Result<wire::Response<'_>> {
-        if let Some(command_by_id) = self.schema.by_id(command) {
-            self.send(&command_by_id).await?;
-            if self.failed_with(Reason::StaleSchema) {
-                self.refresh().await?;
-                self.send(command).await?;
+        let describes_ours = match command {
+            Command::Describe { space } => {
+                space.is_none() || space == self.space.as_deref()
             }
-        } else {
-            self.send(command).await?;
+            _ => false,
+        };
+        match command {
+            Command::Match { assignment } => {
+                let request = self.schema.bind(&assignment);
+                self.send(&request).await?;
+                if self.failed_with(Reason::StaleSchema) {
+                    self.refresh().await?;
+                    let request = self.schema.bind(&assignment);
+                    self.send(&request).await?;
+                }
+            }
+            command => self.send(&command.into()).await?,
         }
-
-        self.learn(command);
+        self.learn(describes_ours);
         root_as_response(&self.buf).map_err(invalid)
     }
 
-    /// Writes `command` and reads the reply into `buf`.
-    async fn send(&mut self, command: &Command<'_>) -> io::Result<()> {
-        write_frame(&mut self.stream, &wire::encode(command)).await?;
+    /// Writes `request` and reads the reply into `buf`.
+    async fn send(&mut self, request: &Request<'_>) -> io::Result<()> {
+        write_frame(&mut self.stream, &wire::encode(request)).await?;
         if !read_frame(&mut self.stream, &mut self.buf, MAX_FRAME).await? {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
@@ -135,18 +144,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     /// Learns every field id of the session's space, with its epoch, from
     /// a `DESCRIBE`.
     async fn refresh(&mut self) -> io::Result<()> {
-        let describe = Command::Describe {
+        let describe = Request::Describe {
             space: None,
-            from: FieldId::new(0),
+            from: FieldId::FIRST,
         };
         self.send(&describe).await?;
-        self.learn(&describe);
+        self.learn(true);
         Ok(())
     }
 
     /// Learns the ids the reply in `buf` gives for the session's space: an
-    /// `INSERT`'s new fields, or a `DESCRIBE` of it.
-    fn learn(&mut self, command: &Command<'_>) {
+    /// `INSERT`'s new fields, or, if `describes_ours`, a `DESCRIBE` of it.
+    fn learn(&mut self, describes_ours: bool) {
         let Ok(response) = root_as_response(&self.buf) else {
             return;
         };
@@ -154,16 +163,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
             response.reply_as_inserted().and_then(|i| i.added())
         {
             self.schema.learn(added);
-        } else if let Some(described) = response.reply_as_described() {
-            let ours = match command {
-                Command::Describe { space, .. } => {
-                    space.is_none() || *space == self.space.as_deref()
-                }
-                _ => false,
-            };
-            if ours {
-                self.schema.learn_described(described);
-            }
+        } else if let Some(described) = response.reply_as_described()
+            && describes_ours
+        {
+            self.schema.learn_described(described);
         }
     }
 }
@@ -265,7 +268,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_connection_must_open_with_hello() {
-        let describe = wire::encode(&Command::Describe {
+        let describe = wire::encode(&Request::Describe {
             space: None,
             from: FieldId::FIRST,
         });
@@ -291,7 +294,7 @@ mod tests {
         let command = crate::core::commands::grammar::CommandParser::new()
             .parse_str(text)
             .unwrap();
-        crate::client::Printed(c.request(&command).await.unwrap()).to_string()
+        crate::client::Printed(c.request(command).await.unwrap()).to_string()
     }
 
     /// From its own `INSERT`s, and from a `DESCRIBE` when it connects.

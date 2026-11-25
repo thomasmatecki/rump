@@ -1,22 +1,22 @@
-//! Commands to their wire form: a parsed [`Command`] to the
-//! [`Request`](super::Request) a client sends. [`decode`](super::decode())
-//! reads it back as the same command.
+//! Requests to their wire form: a [`Request`] to the
+//! [`wire::Request`](super::Request) message a client sends.
+//! [`decode`](super::decode()) reads it back as the same request.
 
 use flatbuffers::{FlatBufferBuilder, WIPOffset};
 
-use crate::core::commands::Command;
 use crate::core::document::Document;
 use crate::core::expr::ast::{BooleanExpr, Op};
+use crate::core::request::{FieldRef, Request};
 use crate::core::schema::FieldId;
 use crate::core::term::Term;
 use crate::core::value::ValueRef;
 use crate::core::wire;
 
-/// `command` as a `Request` message.
-pub fn encode(command: &Command<'_>) -> Vec<u8> {
+/// `request` as a `Request` message.
+pub fn encode(request: &Request<'_>) -> Vec<u8> {
     let mut fbb = FlatBufferBuilder::new();
-    let (command_type, command) = match command {
-        Command::Insert { expr, document } => {
+    let (command_type, command) = match request {
+        Request::Insert { expr, document } => {
             let expr = encode_expr(&mut fbb, expr);
             let document = encode_document(&mut fbb, document);
             let insert = wire::Insert::create(
@@ -28,23 +28,22 @@ pub fn encode(command: &Command<'_>) -> Vec<u8> {
             );
             (wire::Command::Insert, insert.as_union_value())
         }
-        Command::Match {
-            assignment,
-            by_id,
-            epoch,
-        } => {
-            let fields: Vec<_> = assignment
-                .iter()
-                .map(|kv| encode_field(&mut fbb, kv.key, kv.value))
-                .collect();
-            let assignment = Some(fbb.create_vector(&fields));
-            let by_id = (!by_id.is_empty()).then(|| {
-                let fields: Vec<_> = by_id
-                    .iter()
-                    .map(|kv| encode_id_field(&mut fbb, kv.key, kv.value))
-                    .collect();
-                fbb.create_vector(&fields)
-            });
+        Request::Match { assignment, epoch } => {
+            // The message keeps fields by name and by id in two vectors.
+            let mut names = Vec::with_capacity(assignment.len());
+            let mut ids = Vec::new();
+            for kv in assignment {
+                match kv.key {
+                    FieldRef::Name(name) => {
+                        names.push(encode_field(&mut fbb, name, kv.value));
+                    }
+                    FieldRef::Id(id) => {
+                        ids.push(encode_id_field(&mut fbb, id, kv.value));
+                    }
+                }
+            }
+            let assignment = Some(fbb.create_vector(&names));
+            let by_id = (!ids.is_empty()).then(|| fbb.create_vector(&ids));
             let m = wire::Match::create(
                 &mut fbb,
                 &wire::MatchArgs {
@@ -55,7 +54,7 @@ pub fn encode(command: &Command<'_>) -> Vec<u8> {
             );
             (wire::Command::Match, m.as_union_value())
         }
-        Command::Describe { space, from } => {
+        Request::Describe { space, from } => {
             let space = space.map(|s| fbb.create_string(s));
             let describe = wire::Describe::create(
                 &mut fbb,
@@ -236,10 +235,15 @@ mod tests {
     use crate::core::commands::grammar::CommandParser;
     use crate::core::wire::decode;
 
+    /// `text`'s command, as text sends it.
+    fn parse(text: &str) -> Request<'_> {
+        CommandParser::new().parse_str(text).unwrap().into()
+    }
+
     /// Decoding what `encode` writes gives back the parsed command.
     fn assert_round_trips(text: &str) {
-        let command = CommandParser::new().parse_str(text).unwrap();
-        assert_eq!(decode(&encode(&command)), Ok(command), "{text}");
+        let request = parse(text);
+        assert_eq!(decode(&encode(&request)), Ok(request), "{text}");
     }
 
     #[test]
@@ -275,40 +279,44 @@ mod tests {
         assert_round_trips("DESCRIBE");
         assert_round_trips("DESCRIBE people");
         // Text always asks from 0; a caching client asks from later.
-        let command = Command::Describe {
+        let request = Request::Describe {
             space: Some("people"),
             from: FieldId::new(3),
         };
-        assert_eq!(decode(&encode(&command)), Ok(command));
+        assert_eq!(decode(&encode(&request)), Ok(request));
     }
 
-    /// A caching client's `MATCH`: some fields by name, some by id.
+    /// A caching client's `MATCH`: some fields by name, some by id. The
+    /// message keeps the two apart, so they decode names first.
     #[test]
     fn matches_by_id_round_trip() {
-        let command = Command::Match {
-            assignment: vec![KeyValue::new("zone", 9)],
-            by_id: vec![
-                KeyValue::new(FieldId::new(1), 3),
-                KeyValue::new(FieldId::new(0), "NYC"),
-                KeyValue::new(FieldId::new(2), ValueRef::Boolean(true)),
+        let request = Request::Match {
+            assignment: vec![
+                KeyValue::new(FieldRef::Name("zone"), 9),
+                KeyValue::new(FieldRef::Id(FieldId::new(1)), 3),
+                KeyValue::new(FieldRef::Id(FieldId::new(0)), "NYC"),
+                KeyValue::new(FieldRef::Id(FieldId::new(2)), true),
             ],
             epoch: Some(7),
         };
-        assert_eq!(decode(&encode(&command)), Ok(command));
+        assert_eq!(decode(&encode(&request)), Ok(request));
     }
 
     /// A decoded `MATCH` points into the message rather than copying it.
     #[test]
     fn a_match_borrows_from_the_message() {
-        let command = CommandParser::new().parse_str("MATCH {city='NYC'}");
-        let bytes = encode(&command.unwrap());
-        let Ok(Command::Match { assignment, .. }) = decode(&bytes) else {
+        let bytes = encode(&parse("MATCH {city='NYC'}"));
+        let Ok(Request::Match { assignment, .. }) = decode(&bytes) else {
             panic!("not a match");
         };
-        let ValueRef::String(city) = assignment[0].value else {
-            panic!("not a string");
+        let KeyValue {
+            key: FieldRef::Name(key),
+            value: ValueRef::String(city),
+        } = assignment[0]
+        else {
+            panic!("not a string by name");
         };
         assert!(bytes.as_ptr_range().contains(&city.as_ptr()));
-        assert!(bytes.as_ptr_range().contains(&assignment[0].key.as_ptr()));
+        assert!(bytes.as_ptr_range().contains(&key.as_ptr()));
     }
 }

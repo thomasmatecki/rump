@@ -9,7 +9,6 @@ use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
 use crate::core::document::{Document, DuplicateField};
 use crate::core::expr::grammar::ExprParser;
-use crate::core::schema::FieldId;
 use crate::core::value::{Value, ValueRef};
 
 fn kv<'a>(
@@ -104,8 +103,6 @@ fn parse_match_command_with_space_separated_fields() {
         c.unwrap(),
         Command::Match {
             assignment: vec![kv("city", "NYC"), kv("age", 25)],
-            by_id: Vec::new(),
-            epoch: None,
         }
     );
 }
@@ -118,8 +115,6 @@ fn parse_match_allows_repeated_keys() {
         c.unwrap(),
         Command::Match {
             assignment: vec![kv("tag", "a"), kv("tag", "b")],
-            by_id: Vec::new(),
-            epoch: None,
         }
     );
 }
@@ -132,8 +127,6 @@ fn parse_match_negative_integers() {
         c.unwrap(),
         Command::Match {
             assignment: vec![kv("age", -3), kv("low", i64::MIN)],
-            by_id: Vec::new(),
-            epoch: None,
         }
     );
 }
@@ -158,10 +151,7 @@ fn parse_describe_the_session_space() {
     for text in ["DESCRIBE", "DESCRIBE;"] {
         assert_eq!(
             parser.parse_str(text),
-            Ok(Command::Describe {
-                space: None,
-                from: FieldId::FIRST,
-            })
+            Ok(Command::Describe { space: None })
         );
     }
 }
@@ -171,8 +161,7 @@ fn parse_describe_a_named_space() {
     assert_eq!(
         grammar::CommandParser::new().parse_str("DESCRIBE targeting;"),
         Ok(Command::Describe {
-            space: Some("targeting"),
-            from: FieldId::FIRST,
+            space: Some("targeting")
         })
     );
 }
@@ -227,8 +216,6 @@ fn parse_booleans_in_documents_and_assignments() {
         parser.parse_str("MATCH {done=TRUE, late=FALSE}").unwrap(),
         Command::Match {
             assignment: vec![kv("done", true), kv("late", false)],
-            by_id: Vec::new(),
-            epoch: None,
         }
     );
     assert!(parser.parse_str("MATCH {TRUE=1}").is_err());

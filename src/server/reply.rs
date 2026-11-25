@@ -200,7 +200,7 @@ mod tests {
     /// Runs `text` in `space` and encodes the reply into `fbb`.
     fn reply(fbb: &mut FlatBufferBuilder<'_>, space: &Space, text: &str) {
         let command = CommandParser::new().parse_str(text).unwrap();
-        encode_reply(fbb, &space.execute(command));
+        encode_reply(fbb, &space.execute(command.into()));
     }
 
     /// Each attribute's name, type and id.

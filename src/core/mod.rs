@@ -8,6 +8,7 @@ pub mod index;
 pub mod lexer;
 pub mod logging;
 pub mod repl;
+pub mod request;
 pub mod schema;
 #[cfg(feature = "profiling")]
 pub mod telemetry;

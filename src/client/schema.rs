@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::core::assignment::KeyValue;
-use crate::core::commands::Command;
+use crate::core::request::{FieldRef, Request};
 use crate::core::schema::FieldId;
 use crate::core::wire;
 
@@ -53,40 +53,40 @@ impl SchemaCache {
         self.learn(described.attributes());
     }
 
-    /// `command` with each field of a `MATCH` the cache knows sent by id,
-    /// or `None` if it's not a `MATCH` or the cache knows none of them.
-    pub(super) fn by_id<'c>(
+    /// A `MATCH` of `assignment`, with each field the cache knows by id
+    /// and the rest by name. It carries the cache's epoch if any field is
+    /// by id.
+    pub(super) fn bind<'a>(
         &self,
-        command: &Command<'c>,
-    ) -> Option<Command<'c>> {
-        let Command::Match { assignment, .. } = command else {
-            return None;
-        };
-        let (known, names): (Vec<KeyValue<'c, &str>>, Vec<_>) = assignment
+        assignment: &[KeyValue<'a, &'a str>],
+    ) -> Request<'a> {
+        let mut by_id = false;
+        let assignment = assignment
             .iter()
-            .partition(|kv| self.ids.contains_key(kv.key));
-        if known.is_empty() {
-            return None;
-        }
-        let by_id = known
-            .iter()
-            .map(|kv| KeyValue {
-                key: self.ids[kv.key],
-                value: kv.value,
+            .map(|kv| {
+                let key = match self.ids.get(kv.key) {
+                    Some(&id) => {
+                        by_id = true;
+                        FieldRef::Id(id)
+                    }
+                    None => FieldRef::Name(kv.key),
+                };
+                KeyValue {
+                    key,
+                    value: kv.value,
+                }
             })
             .collect();
-        Some(Command::Match {
-            assignment: names,
-            by_id,
-            epoch: Some(self.epoch),
-        })
+        Request::Match {
+            assignment,
+            epoch: by_id.then_some(self.epoch),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::commands::grammar::CommandParser;
 
     fn cache(epoch: u64, names: &[&str]) -> SchemaCache {
         let mut cache = SchemaCache::new(epoch);
@@ -99,34 +99,34 @@ mod tests {
     /// Known fields go by id, with the epoch; the rest stay by name.
     #[test]
     fn a_match_sends_the_fields_it_knows_by_id() {
-        let command = CommandParser::new()
-            .parse_str("MATCH {age=3, city='NYC', zone=9}")
-            .unwrap();
-        let Some(Command::Match {
-            assignment,
-            by_id,
-            epoch,
-        }) = cache(7, &["city", "age"]).by_id(&command)
-        else {
-            panic!("expected a MATCH by id");
-        };
-        assert_eq!(assignment, [KeyValue::new("zone", 9)]);
+        let assignment = [
+            KeyValue::new("age", 3),
+            KeyValue::new("city", "NYC"),
+            KeyValue::new("zone", 9),
+        ];
         assert_eq!(
-            by_id,
-            [
-                KeyValue::new(FieldId::new(1), 3),
-                KeyValue::new(FieldId::new(0), "NYC")
-            ]
+            cache(7, &["city", "age"]).bind(&assignment),
+            Request::Match {
+                assignment: vec![
+                    KeyValue::new(FieldRef::Id(FieldId::new(1)), 3),
+                    KeyValue::new(FieldRef::Id(FieldId::new(0)), "NYC"),
+                    KeyValue::new(FieldRef::Name("zone"), 9),
+                ],
+                epoch: Some(7),
+            }
         );
-        assert_eq!(epoch, Some(7));
     }
 
-    /// Nothing to send by id: the command goes as it is.
+    /// Nothing known: every field by name, and no epoch.
     #[test]
-    fn by_id_changes_nothing_it_cant() {
-        let parse = |text| CommandParser::new().parse_str(text).unwrap();
-        let known = cache(7, &["age"]);
-        assert!(known.by_id(&parse("MATCH {zone=9}")).is_none());
-        assert!(known.by_id(&parse("DESCRIBE")).is_none());
+    fn a_match_it_knows_nothing_of_goes_by_name() {
+        let assignment = [KeyValue::new("zone", 9)];
+        assert_eq!(
+            cache(7, &["age"]).bind(&assignment),
+            Request::Match {
+                assignment: vec![KeyValue::new(FieldRef::Name("zone"), 9)],
+                epoch: None,
+            }
+        );
     }
 }

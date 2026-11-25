@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::core::commands::Command;
+use crate::core::request::Request;
 
 use super::engine::Response;
 use super::registry::Registry;
@@ -37,20 +37,20 @@ impl<'r> Session<'r> {
         &self.space
     }
 
-    /// Runs `command` in the session's space, or for a `DESCRIBE` that names
+    /// Runs `request` in the session's space, or for a `DESCRIBE` that names
     /// one, in that space. Fails if the named space isn't open.
     #[tracing::instrument(name = "session", level = "debug", skip_all)]
     pub fn execute(
         &self,
-        command: Command,
+        request: Request,
     ) -> Result<Response<'_>, ExecuteError> {
         // The schema is copied, so the reply doesn't borrow the space `get`
         // returns, which only lives for this arm. Borrow through the `Arc`: no
         // refcount traffic per command.
-        if let Command::Describe {
+        if let Request::Describe {
             space: Some(name),
             from,
-        } = &command
+        } = &request
         {
             return match self.registry.get(name) {
                 Some(space) => Ok(Response::Schema(space.describe(*from))),
@@ -58,6 +58,6 @@ impl<'r> Session<'r> {
             };
         }
 
-        self.space.execute(command)
+        self.space.execute(request)
     }
 }
