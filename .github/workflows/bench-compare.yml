@@ -48,10 +48,13 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
-      # Runners start empty: restore the registry, git checkouts and
-      # compiled dependencies from the last run on main. PRs read main's cache
-      # but don't write their own.
+      # GitHub-hosted runners start empty: restore the registry, git checkouts
+      # and compiled dependencies from the last run on main. PRs read main's
+      # cache but don't write their own. Skipped on self-hosted runners, which
+      # keep the cargo registry and sccache on their node: there, restoring
+      # took ~2 min, and saving would prune the shared registry.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Base and head build in worktrees beside this checkout, into one
