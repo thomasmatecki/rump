@@ -103,17 +103,22 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         &mut self,
         command: &Command<'_>,
     ) -> io::Result<wire::Response<'_>> {
-        let by_id = self.uses_ids().then(|| self.schema.by_id(command));
-        match by_id.flatten() {
-            Some(by_id) => {
-                self.send(&by_id).await?;
-                if self.failed_with(Reason::StaleSchema) {
-                    self.refresh().await?;
-                    self.send(command).await?;
-                }
+        let by_id = if self.uses_ids() {
+            self.schema.by_id(command)
+        } else {
+            None
+        };
+
+        if let Some(command_by_id) = by_id {
+            self.send(&command_by_id).await?;
+            if self.failed_with(Reason::StaleSchema) {
+                self.refresh().await?;
+                self.send(command).await?;
             }
-            None => self.send(command).await?,
+        } else {
+            self.send(command).await?;
         }
+
         self.learn(command);
         root_as_response(&self.buf).map_err(invalid)
     }
