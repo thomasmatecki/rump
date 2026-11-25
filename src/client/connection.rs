@@ -34,15 +34,13 @@ pub struct Connection<S = BufStream<TcpStream>> {
 
 impl Connection {
     /// Connects to `addr`, runs the handshake, and learns the field ids of
-    /// the session's space, if the server gives them.
+    /// the session's space.
     pub async fn connect(addr: impl ToSocketAddrs) -> io::Result<Self> {
         let stream = TcpStream::connect(addr).await?;
         stream.set_nodelay(true)?;
         let mut connection = Connection::new(BufStream::new(stream));
         connection.handshake().await?;
-        if connection.uses_ids() {
-            connection.refresh().await?;
-        }
+        connection.refresh().await?;
         Ok(connection)
     }
 }
@@ -103,13 +101,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         &mut self,
         command: &Command<'_>,
     ) -> io::Result<wire::Response<'_>> {
-        let by_id = if self.uses_ids() {
-            self.schema.by_id(command)
-        } else {
-            None
-        };
-
-        if let Some(command_by_id) = by_id {
+        if let Some(command_by_id) = self.schema.by_id(command) {
             self.send(&command_by_id).await?;
             if self.failed_with(Reason::StaleSchema) {
                 self.refresh().await?;
@@ -121,12 +113,6 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
 
         self.learn(command);
         root_as_response(&self.buf).map_err(invalid)
-    }
-
-    /// Whether to send fields by id: once the server's `Welcome` has given
-    /// the space's epoch, which the ids are good for.
-    fn uses_ids(&self) -> bool {
-        self.schema.epoch != 0
     }
 
     /// Writes `command` and reads the reply into `buf`.

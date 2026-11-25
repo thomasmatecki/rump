@@ -14,8 +14,7 @@ use crate::core::wire;
 /// the client starts over.
 #[derive(Debug, Default)]
 pub(super) struct SchemaCache {
-    /// The space's epoch, from `Welcome` or `Described`. 0 if the server
-    /// didn't say, and then no ids are sent.
+    /// The space's epoch, from `Welcome` or `Described`.
     pub(super) epoch: u64,
     ids: HashMap<String, FieldId>,
 }
@@ -55,8 +54,7 @@ impl SchemaCache {
     }
 
     /// `command` with each field of a `MATCH` the cache knows sent by id,
-    /// or `None` if it's not a `MATCH`, the cache knows none of them, or
-    /// has no epoch to send.
+    /// or `None` if it's not a `MATCH` or the cache knows none of them.
     pub(super) fn by_id<'c>(
         &self,
         command: &Command<'c>,
@@ -64,9 +62,6 @@ impl SchemaCache {
         let Command::Match { assignment, .. } = command else {
             return None;
         };
-        if self.epoch == 0 {
-            return None;
-        }
         let (known, names): (Vec<KeyValue<'c, &str>>, Vec<_>) = assignment
             .iter()
             .partition(|kv| self.ids.contains_key(kv.key));
@@ -133,7 +128,5 @@ mod tests {
         let known = cache(7, &["age"]);
         assert!(known.by_id(&parse("MATCH {zone=9}")).is_none());
         assert!(known.by_id(&parse("DESCRIBE")).is_none());
-        // A server that gave no epoch can't check ids.
-        assert!(cache(0, &["age"]).by_id(&parse("MATCH {age=1}")).is_none());
     }
 }
