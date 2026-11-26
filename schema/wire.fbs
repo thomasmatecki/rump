@@ -111,7 +111,7 @@ table Field {
 }
 
 /// A `Field` named by its id in the space's schema rather than by name:
-/// see `Match.by_id`.
+/// see `Match.id_fields`.
 table IdField {
   id: uint;
   int: long = null;
@@ -132,16 +132,19 @@ table Insert {
   document: Document (required);
 }
 
-/// `MATCH <assignment>`: every document whose expression `assignment`
-/// satisfies. A key may repeat, giving the attribute several values:
+/// `MATCH <assignment>`: every document whose expression the assignment
+/// satisfies. The assignment is `fields` and `id_fields` together: a
+/// client sends a field by id if it knows the id, from `Described` or
+/// `Inserted`, so the server needn't look its name up, and by name
+/// otherwise. A key may repeat, giving the attribute several values:
 /// `MATCH tag='a', tag='b'` is two fields with the key `tag`.
 table Match {
-  assignment: [Field] (required);
-  /// More of the assignment, by the ids `Described` and `Inserted` gave:
-  /// the server needn't look their names up.
-  by_id: [IdField];
-  /// The epoch of the space the ids are from, required with `by_id`. A
-  /// space with another epoch fails the request with `StaleSchema`.
+  /// The fields by name.
+  fields: [Field] (required);
+  /// The fields by id.
+  id_fields: [IdField];
+  /// The epoch of the space the ids are from, required with `id_fields`.
+  /// A space with another epoch fails the request with `StaleSchema`.
   epoch: ulong = null;
 }
 

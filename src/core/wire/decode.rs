@@ -74,7 +74,7 @@ fn request(message: wire::Request<'_>) -> Result<Request<'_>, DecodeError> {
             document: document(insert.document())?,
         })
     } else if let Some(m) = message.command_as_match() {
-        let (names, ids) = (m.assignment(), m.by_id());
+        let (names, ids) = (m.fields(), m.id_fields());
         let epoch = m.epoch();
         if ids.is_some_and(|ids| !ids.is_empty()) && epoch.is_none() {
             return Err(DecodeError::NoEpoch);
@@ -426,11 +426,11 @@ mod tests {
                 bool: None,
             },
         );
-        let assignment = Some(b.create_vector(&[field]));
+        let fields = Some(b.create_vector(&[field]));
         let m = wire::Match::create(
             &mut b,
             &wire::MatchArgs {
-                assignment,
+                fields,
                 ..Default::default()
             },
         );

@@ -1253,7 +1253,7 @@ pub enum IdFieldOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
 /// A `Field` named by its id in the space's schema rather than by name:
-/// see `Match.by_id`.
+/// see `Match.id_fields`.
 pub struct IdField<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
@@ -1614,8 +1614,11 @@ impl ::core::fmt::Debug for Insert<'_> {
 pub enum MatchOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
-/// `MATCH <assignment>`: every document whose expression `assignment`
-/// satisfies. A key may repeat, giving the attribute several values:
+/// `MATCH <assignment>`: every document whose expression the assignment
+/// satisfies. The assignment is `fields` and `id_fields` together: a
+/// client sends a field by id if it knows the id, from `Described` or
+/// `Inserted`, so the server needn't look its name up, and by name
+/// otherwise. A key may repeat, giving the attribute several values:
 /// `MATCH tag='a', tag='b'` is two fields with the key `tag`.
 pub struct Match<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
@@ -1630,8 +1633,8 @@ impl<'a> ::flatbuffers::Follow<'a> for Match<'a> {
 }
 
 impl<'a> Match<'a> {
-  pub const VT_ASSIGNMENT: ::flatbuffers::VOffsetT = 4;
-  pub const VT_BY_ID: ::flatbuffers::VOffsetT = 6;
+  pub const VT_FIELDS: ::flatbuffers::VOffsetT = 4;
+  pub const VT_ID_FIELDS: ::flatbuffers::VOffsetT = 6;
   pub const VT_EPOCH: ::flatbuffers::VOffsetT = 8;
 
   #[inline]
@@ -1645,30 +1648,30 @@ impl<'a> Match<'a> {
   ) -> ::flatbuffers::WIPOffset<Match<'bldr>> {
     let mut builder = MatchBuilder::new(_fbb);
     if let Some(x) = args.epoch { builder.add_epoch(x); }
-    if let Some(x) = args.by_id { builder.add_by_id(x); }
-    if let Some(x) = args.assignment { builder.add_assignment(x); }
+    if let Some(x) = args.id_fields { builder.add_id_fields(x); }
+    if let Some(x) = args.fields { builder.add_fields(x); }
     builder.finish()
   }
 
 
+  /// The fields by name.
   #[inline]
-  pub fn assignment(&self) -> ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>> {
+  pub fn fields(&self) -> ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field>>>>(Match::VT_ASSIGNMENT, None).unwrap()}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field>>>>(Match::VT_FIELDS, None).unwrap()}
   }
-  /// More of the assignment, by the ids `Described` and `Inserted` gave:
-  /// the server needn't look their names up.
+  /// The fields by id.
   #[inline]
-  pub fn by_id(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField<'a>>>> {
+  pub fn id_fields(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField<'a>>>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField>>>>(Match::VT_BY_ID, None)}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField>>>>(Match::VT_ID_FIELDS, None)}
   }
-  /// The epoch of the space the ids are from, required with `by_id`. A
-  /// space with another epoch fails the request with `StaleSchema`.
+  /// The epoch of the space the ids are from, required with `id_fields`.
+  /// A space with another epoch fails the request with `StaleSchema`.
   #[inline]
   pub fn epoch(&self) -> Option<u64> {
     // Safety:
@@ -1684,24 +1687,24 @@ impl ::flatbuffers::Verifiable for Match<'_> {
     v: &mut ::flatbuffers::Verifier, pos: usize
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Field>>>>("assignment", Self::VT_ASSIGNMENT, true)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<IdField>>>>("by_id", Self::VT_BY_ID, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Field>>>>("fields", Self::VT_FIELDS, true)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<IdField>>>>("id_fields", Self::VT_ID_FIELDS, false)?
      .visit_field::<u64>("epoch", Self::VT_EPOCH, false)?
      .finish();
     Ok(())
   }
 }
 pub struct MatchArgs<'a> {
-    pub assignment: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>>>,
-    pub by_id: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField<'a>>>>>,
+    pub fields: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>>>,
+    pub id_fields: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField<'a>>>>>,
     pub epoch: Option<u64>,
 }
 impl<'a> Default for MatchArgs<'a> {
   #[inline]
   fn default() -> Self {
     MatchArgs {
-      assignment: None, // required field
-      by_id: None,
+      fields: None, // required field
+      id_fields: None,
       epoch: None,
     }
   }
@@ -1713,12 +1716,12 @@ pub struct MatchBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
 }
 impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> MatchBuilder<'a, 'b, A> {
   #[inline]
-  pub fn add_assignment(&mut self, assignment: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Field<'b >>>>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_ASSIGNMENT, assignment);
+  pub fn add_fields(&mut self, fields: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Field<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_FIELDS, fields);
   }
   #[inline]
-  pub fn add_by_id(&mut self, by_id: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<IdField<'b >>>>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_BY_ID, by_id);
+  pub fn add_id_fields(&mut self, id_fields: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<IdField<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_ID_FIELDS, id_fields);
   }
   #[inline]
   pub fn add_epoch(&mut self, epoch: u64) {
@@ -1735,7 +1738,7 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> MatchBuilder<'a, 'b, A> {
   #[inline]
   pub fn finish(self) -> ::flatbuffers::WIPOffset<Match<'a>> {
     let o = self.fbb_.end_table(self.start_);
-    self.fbb_.required(o, Match::VT_ASSIGNMENT,"assignment");
+    self.fbb_.required(o, Match::VT_FIELDS,"fields");
     ::flatbuffers::WIPOffset::new(o.value())
   }
 }
@@ -1743,8 +1746,8 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> MatchBuilder<'a, 'b, A> {
 impl ::core::fmt::Debug for Match<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Match");
-      ds.field("assignment", &self.assignment());
-      ds.field("by_id", &self.by_id());
+      ds.field("fields", &self.fields());
+      ds.field("id_fields", &self.id_fields());
       ds.field("epoch", &self.epoch());
       ds.finish()
   }

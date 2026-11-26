@@ -42,13 +42,13 @@ pub fn encode(request: &Request<'_>) -> Vec<u8> {
                     }
                 }
             }
-            let assignment = Some(fbb.create_vector(&names));
-            let by_id = (!ids.is_empty()).then(|| fbb.create_vector(&ids));
+            let fields = Some(fbb.create_vector(&names));
+            let id_fields = (!ids.is_empty()).then(|| fbb.create_vector(&ids));
             let m = wire::Match::create(
                 &mut fbb,
                 &wire::MatchArgs {
-                    assignment,
-                    by_id,
+                    fields,
+                    id_fields,
                     epoch: *epoch,
                 },
             );
