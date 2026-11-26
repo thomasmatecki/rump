@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795613689309,
+  "lastUpdate": 1795713642305,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -5880,6 +5880,102 @@ window.BENCHMARK_DATA = {
             "value": 51.46,
             "unit": "% of baseline",
             "extra": "head 34.7 µs, baseline 67.4 µs, noise 21.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "da9941c4aaf0b49005a8f8cd3c3dc78cdc087259",
+          "message": "Let a MATCH send fields by id, from a client cache of them (#80)\n\n* Return execute's response instead of passing it to a callback\n\nDESCRIBE now replies with Described, an owned copy of the schema taken\nunder its read lock, so no response borrows the lock or the Arc<Space>\na session's `DESCRIBE <name>` looks up. Space::execute and\nSession::execute return a Result; the console prints it and the\nnetwork encodes it. MATCH still borrows its documents, which live as\nlong as the space.\n\nFixes #74\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Send attribute ids, the space's epoch and an INSERT's new attributes\n\nSo a client can cache a space's field ids (#51): DESCRIBE's attributes\ncarry their ids and the space's epoch, Welcome carries the epoch of the\nsession's space, and Inserted lists the attributes the INSERT added,\nwith their ids. The epoch is random per Space, so one recreated under\nthe same name, e.g. after a restart, tells a client its ids are stale.\nAll of it is new fields at the ends of tables: older peers ignore them.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Store the schema by id, and let DESCRIBE ask from an id on\n\nThe schema keeps each attribute's name and type at its id's index too,\nso `Schema::since(from)` is a slice: the attributes a client that knows\nthe ids before `from` is missing. `Describe.from` (0 from text and older\nclients) asks for them, and `Described` lists them in id order. The\nconsole and the client still print DESCRIBE by name.\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Let a MATCH send fields by id, from a client cache of them\n\nA Match may carry `by_id` fields, with the `epoch` of the space their\nids are from. The space checks the epoch (else StaleSchema), finds each\nid in its by-id table without hashing the name (else UnknownField), and\ntype-checks it as it does a name. Protocol version 2: an older server\nwould ignore `by_id`, so a client sends it only on a version-2\nconnection.\n\nThe client's Connection keeps a SchemaCache of the session space's ids:\nfrom Welcome's epoch and a DESCRIBE when it connects, then from each\nInserted.added. A MATCH sends the fields it knows by id. On StaleSchema,\nas after a restart, it learns the ids again and resends by name.\n\nINSERT still sends names: its terms are mostly on fields new to the\nschema, and ids there can follow.\n\nFixes #51\n\nClaude-Session: https://claude.ai/code/session_01QjKixXEA3SgXq9zbDYr6KS\n\n* Keep protocol version 1 for MATCH by id\n\nrump is pre-release, so wire changes don't raise PROTOCOL_VERSION or gate\nfeatures on the negotiated version. BY_ID_VERSION goes, and a client\nsends fields by id whenever the server's Welcome has given an epoch.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* Refactor\n\n* [readability] Drop the no-epoch case from the client's id cache\n\nrump is pre-release until 1.0.0, so a client needn't handle a server that\nsends no epoch. Every Welcome has one: connect always learns the ids, and\nuses_ids and SchemaCache::by_id's epoch == 0 check go.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [readability] Split Request out of Command: names or ids per field\n\nCommand is now only what the text says: MATCH has names, DESCRIBE has\nno `from`. Request, in core/request.rs, is what a client sends and the\nserver runs. Each MATCH field is a FieldRef, a name or an id, with the\nepoch the ids are from. The client binds a MATCH through its id cache;\nthe console and other commands convert with Request::from. On the\nserver, Space::bind is the one place names become ids. The wire format\nis unchanged: encode splits fields by name and by id into Match's two\nvectors, and decode joins them, names first.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [readability] Name Match's two lists fields and id_fields\n\n`assignment` was only the fields by name, and `by_id` said how its\nfields are keyed rather than what they are. The assignment is both\nlists together, as Match's doc now says.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs",
+          "timestamp": "2026-11-26T12:12:36-05:00",
+          "tree_id": "48f846355bedb58109d710f843160af2e8540c99",
+          "url": "https://github.com/thomasmatecki/rump/commit/da9941c4aaf0b49005a8f8cd3c3dc78cdc087259"
+        },
+        "date": 1795713641519,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 34.68,
+            "unit": "% of baseline",
+            "extra": "head 603.6 µs, baseline 1,740.4 µs, noise 2.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 28.03,
+            "unit": "% of baseline",
+            "extra": "head 4,960.4 µs, baseline 17,697.1 µs, noise 0.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 28.82,
+            "unit": "% of baseline",
+            "extra": "head 49,371.6 µs, baseline 171,313.1 µs, noise 4.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 75.4,
+            "unit": "% of baseline",
+            "extra": "head 11.9 µs, baseline 15.8 µs, noise 8.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 87.51,
+            "unit": "% of baseline",
+            "extra": "head 175.7 µs, baseline 200.8 µs, noise 1.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 87.92,
+            "unit": "% of baseline",
+            "extra": "head 1,655.3 µs, baseline 1,882.7 µs, noise 0.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 80.7,
+            "unit": "% of baseline",
+            "extra": "head 528.2 µs, baseline 654.5 µs, noise 4.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 86.51,
+            "unit": "% of baseline",
+            "extra": "head 4,225.8 µs, baseline 4,884.8 µs, noise 3.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 84.14,
+            "unit": "% of baseline",
+            "extra": "head 34,825.3 µs, baseline 41,388.0 µs, noise 0.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 72.36,
+            "unit": "% of baseline",
+            "extra": "head 0.6 µs, baseline 0.9 µs, noise 1.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 71.77,
+            "unit": "% of baseline",
+            "extra": "head 3.7 µs, baseline 5.2 µs, noise 0.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 68.47,
+            "unit": "% of baseline",
+            "extra": "head 35.1 µs, baseline 51.3 µs, noise 3.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
