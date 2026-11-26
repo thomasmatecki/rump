@@ -35,14 +35,14 @@ async fn server_with(limits: Limits) -> SocketAddr {
 /// Sends `text` and prints the reply as the client does.
 async fn send(connection: &mut Connection, text: &str) -> String {
     let command = CommandParser::new().parse_str(text).unwrap();
-    let response = connection.request(&command).await.unwrap();
+    let response = connection.request(command).await.unwrap();
     Printed(response).to_string()
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn commands_run_over_tcp() {
     let mut c = Connection::connect(server().await).await.unwrap();
-    assert_eq!(c.version, 1);
+    assert_eq!(c.version, PROTOCOL_VERSION);
 
     assert_eq!(
         send(
@@ -149,7 +149,7 @@ async fn a_deeply_nested_insert_is_rejected() {
         ")".repeat(levels)
     );
     let command = CommandParser::new().parse_str(&text).unwrap();
-    let response = c.request(&command).await.unwrap();
+    let response = c.request(command).await.unwrap();
     let failed = response.reply_as_failed().unwrap();
     assert_eq!(failed.reason(), Reason::InvalidExpression);
     assert_eq!(
@@ -210,8 +210,8 @@ async fn idle_connections_are_closed() {
     }
 
     let command = CommandParser::new().parse_str("DESCRIBE").unwrap();
-    assert!(idle.request(&command).await.is_err());
-    assert!(active.request(&command).await.is_ok());
+    assert!(idle.request(command.clone()).await.is_err());
+    assert!(active.request(command).await.is_ok());
 }
 
 /// A client that starts a frame and doesn't finish it is closed once the
@@ -262,5 +262,5 @@ async fn a_request_over_max_frame_is_refused() {
 
     let long = format!("MATCH {{s='{}'}}", "x".repeat(256));
     let command = CommandParser::new().parse_str(&long).unwrap();
-    assert!(c.request(&command).await.is_err());
+    assert!(c.request(command).await.is_err());
 }

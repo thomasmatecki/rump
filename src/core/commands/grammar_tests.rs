@@ -9,7 +9,6 @@ use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
 use crate::core::document::{Document, DuplicateField};
 use crate::core::expr::grammar::ExprParser;
-use crate::core::schema::FieldId;
 use crate::core::value::{Value, ValueRef};
 
 fn kv<'a>(
@@ -152,10 +151,7 @@ fn parse_describe_the_session_space() {
     for text in ["DESCRIBE", "DESCRIBE;"] {
         assert_eq!(
             parser.parse_str(text),
-            Ok(Command::Describe {
-                space: None,
-                from: FieldId::FIRST,
-            })
+            Ok(Command::Describe { space: None })
         );
     }
 }
@@ -165,8 +161,7 @@ fn parse_describe_a_named_space() {
     assert_eq!(
         grammar::CommandParser::new().parse_str("DESCRIBE targeting;"),
         Ok(Command::Describe {
-            space: Some("targeting"),
-            from: FieldId::FIRST,
+            space: Some("targeting")
         })
     );
 }

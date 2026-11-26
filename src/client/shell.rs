@@ -46,7 +46,7 @@ impl Shell for Client {
         output: &mut W,
     ) -> io::Result<()> {
         let response =
-            self.runtime.block_on(self.connection.request(&command))?;
+            self.runtime.block_on(self.connection.request(command))?;
         writeln!(output, "{}", Printed(response))
     }
 }

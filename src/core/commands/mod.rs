@@ -10,7 +10,6 @@ use crate::core::commands::error::CommandError;
 use crate::core::document::Document;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::lexer::{COMMAND_KEYWORDS, Lexer, Tok};
-use crate::core::schema::FieldId;
 
 lalrpop_mod!(
     // See `expr::grammar`: redirects the reference doc's `.md` link.
@@ -21,11 +20,11 @@ lalrpop_mod!(
     "/core/commands/grammar.rs"
 );
 
-/// A command, as the grammar parses it from text or
-/// [`wire::decode`](crate::core::wire::decode) reads it from a message. A
-/// `MATCH` borrows the text; an `INSERT` owns its expression and document,
-/// which the server stores.
-#[derive(Debug, PartialEq, Eq)]
+/// A command, as the grammar parses it from text: names, and nothing the
+/// text doesn't say. A client sends it, and the server runs it, as a
+/// [`Request`](crate::core::request::Request). A `MATCH` borrows the text;
+/// an `INSERT` owns its expression and document, which the server stores.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command<'a> {
     /// `INSERT <expr> MATCHING <document>`: store `document` under `expr`.
     Insert {
@@ -38,12 +37,8 @@ pub enum Command<'a> {
         assignment: Vec<KeyValue<'a, &'a str>>,
     },
     /// `DESCRIBE [<space>]`: the schema of `space`, or of the session's
-    /// space when it's `None`, from field `from` on. Text always asks for
-    /// all of it; a client that caches ids asks for the ones it's missing.
-    Describe {
-        space: Option<&'a str>,
-        from: FieldId,
-    },
+    /// space when it's `None`.
+    Describe { space: Option<&'a str> },
 }
 
 /// A command parse error, quoting the offending token from the input.
@@ -53,16 +48,21 @@ impl Command<'_> {
     /// The command's keyword, e.g. for logs: `INSERT`, `MATCH` or
     /// `DESCRIBE`, spelled as the lexer's [`COMMAND_KEYWORDS`] spells it.
     pub fn keyword(&self) -> &'static str {
-        let tok = match self {
+        keyword(match self {
             Command::Insert { .. } => Tok::Insert,
             Command::Match { .. } => Tok::Match,
             Command::Describe { .. } => Tok::Describe,
-        };
-        COMMAND_KEYWORDS
-            .iter()
-            .find_map(|&(word, t)| (t == tok).then_some(word))
-            .expect("every command starts with a keyword")
+        })
     }
+}
+
+/// `tok`, a command's first token, spelled as [`COMMAND_KEYWORDS`] spells
+/// it.
+pub(crate) fn keyword(tok: Tok<'_>) -> &'static str {
+    COMMAND_KEYWORDS
+        .iter()
+        .find_map(|&(word, t)| (t == tok).then_some(word))
+        .expect("every command starts with a keyword")
 }
 
 impl grammar::CommandParser {

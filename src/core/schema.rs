@@ -173,6 +173,14 @@ impl Schema {
         })
     }
 
+    /// The name and type of the attribute with id `id`, if there is one:
+    /// an index, no hashing.
+    pub fn by_id(&self, id: FieldId) -> Option<(&str, Type)> {
+        self.by_id
+            .get(id.0 as usize)
+            .map(|(name, ty)| (&**name, *ty))
+    }
+
     /// The id and type of `name`, if the schema has it.
     pub fn field(&self, name: &str) -> Option<&Field> {
         self.fields.get(name)

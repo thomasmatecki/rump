@@ -9,7 +9,6 @@ use crate::core::value::{Value, ValueRef};
 use crate::core::commands::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::document::Document;
-use crate::core::schema::FieldId;
 use crate::core::expr::grammar::ExprParser;
 
 grammar<'input>(input: &'input str);
@@ -75,7 +74,7 @@ Match: Command<'input> = "MATCH" <assignment:Assignment> =>
 ///
 /// The schema of the named space, or of the session's when none is named.
 Describe: Command<'input> = "DESCRIBE" <space:Ident?> =>
-    Command::Describe { space, from: FieldId::FIRST };
+    Command::Describe { space };
 
 /// ::= ExprToken+, kept as the exact source text.
 ///

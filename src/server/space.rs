@@ -9,10 +9,10 @@ use std::sync::RwLockWriteGuard;
 use tracing::debug;
 
 use crate::core::assignment::KeyValue;
-use crate::core::commands::Command;
 use crate::core::expr::ast::BooleanExpr;
+use crate::core::request::{FieldRef, Request};
 use crate::core::schema::{
-    Attribute, Described, FieldId, Schema, TypeMismatch,
+    Attribute, Described, FieldId, Schema, Type, TypeMismatch,
 };
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
@@ -24,8 +24,8 @@ use super::{read, write};
 /// [`Engine`]). A command never holds the schema's lock while it calls the
 /// engine. An `INSERT` checks its expression against the schema and maps
 /// its names to ids, then hands it to the engine's
-/// [`insert`](Engine::insert); a `MATCH` maps its names, then calls
-/// [`match_`](Engine::match_).
+/// [`insert`](Engine::insert); a `MATCH` maps its names to ids and checks
+/// the ids it was sent, then calls [`match_`](Engine::match_).
 ///
 /// The schema gives each attribute one type. It starts empty and grows with
 /// each `INSERT` whose expression names new attributes, which it may not
@@ -55,6 +55,12 @@ pub enum ExecuteError {
     /// A `DESCRIBE` named a space that isn't open.
     #[error("no space named {0}")]
     NoSuchSpace(String),
+    /// A `MATCH` used ids from another epoch of the space.
+    #[error("field ids are from another epoch of the space")]
+    StaleSchema,
+    /// A `MATCH` used an id past the end of the schema.
+    #[error("no field with id {}", .0.get())]
+    UnknownField(FieldId),
 }
 
 impl<E: Engine> Space<E> {
@@ -78,7 +84,7 @@ impl<E: Engine> Space<E> {
         self.epoch
     }
 
-    /// Runs `command`. A `MATCH`'s documents borrow from the engine, for as
+    /// Runs `request`. A `MATCH`'s documents borrow from the engine, for as
     /// long as the space lives; no lock is held once this returns. A panic
     /// while another session held a lock doesn't poison it for the rest.
     #[tracing::instrument(
@@ -89,20 +95,20 @@ impl<E: Engine> Space<E> {
     )]
     pub fn execute(
         &self,
-        command: Command,
+        request: Request,
     ) -> Result<Response<'_>, ExecuteError> {
-        match command {
-            Command::Insert { expr, document } => {
+        match request {
+            Request::Insert { expr, document } => {
                 let (expr, added) = self.reconcile(expr)?;
                 self.engine.insert(expr, document)?;
                 Ok(Response::Inserted { added })
             }
-            Command::Match { assignment } => {
-                let assignment = self.resolve(&assignment)?;
+            Request::Match { assignment, epoch } => {
+                let assignment = self.bind(&assignment, epoch)?;
                 Ok(Response::Documents(self.engine.match_(&assignment)))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
-            Command::Describe { from, .. } => {
+            Request::Describe { from, .. } => {
                 Ok(Response::Schema(self.describe(from)))
             }
         }
@@ -129,7 +135,7 @@ impl<E: Engine> Space<E> {
     /// yet, which it returns with their ids.
     ///
     /// Takes the schema's write lock only if there are new attributes. The
-    /// `INSERT` counterpart of [`resolve`](Self::resolve).
+    /// `INSERT` counterpart of [`bind`](Self::bind).
     #[tracing::instrument(level = "debug", skip_all)]
     fn reconcile(
         &self,
@@ -156,49 +162,72 @@ impl<E: Engine> Space<E> {
         Ok((expr.to_ids(&write_schema), added))
     }
 
-    /// `assignment` with each field name replaced by its id, leaving out
-    /// the names the schema doesn't have: no stored expression tests them.
-    /// Fails on the first value of a type other than its field's.
+    /// `assignment` keyed by id: each name replaced by its id, leaving out
+    /// the names the schema doesn't have, since no stored expression tests
+    /// them, and each id checked against the schema. Fails on the first
+    /// value of a type other than its field's, on an id the schema doesn't
+    /// have, or on any id if `epoch` isn't this space's.
     #[tracing::instrument(level = "debug", skip_all)]
-    fn resolve<'a>(
+    fn bind<'a>(
         &self,
-        assignment: &[KeyValue<'a, &str>],
+        assignment: &[KeyValue<'a, FieldRef<'_>>],
+        epoch: Option<u64>,
     ) -> Result<Vec<KeyValue<'a, FieldId>>, ExecuteError> {
         let schema = read(&self.schema);
-
-        assignment
-            .iter()
-            .filter_map(|kv| {
-                let field = schema.field(kv.key)?;
-                // TODO(#54): strict mode: fail on a field the schema doesn't have rather than leave it out:
-                //                .ok_or_else(|| {
-                //                    ExecuteError::NoSuchField(kv.key.to_string())
-                //                })?;
-
-                let expected = *field.ty();
-                let actual = kv.value.ty();
-                if expected != actual {
-                    debug!(
-                        attribute = %kv.key,
-                        expected = ?expected,
-                        actual = ?actual,
-                        "type mismatch"
-                    );
-                    return Some(Err(TypeMismatch {
-                        attribute: kv.key.to_string(),
-                        expected,
-                        actual,
-                    }
-                    .into()));
+        let mut bound = Vec::with_capacity(assignment.len());
+        for kv in assignment {
+            let (name, id, ty) = match kv.key {
+                FieldRef::Name(name) => {
+                    // TODO(#54): strict mode: fail with
+                    // `ExecuteError::NoSuchField` rather than leave it out.
+                    let Some(field) = schema.field(name) else {
+                        continue;
+                    };
+                    (name, field.id(), *field.ty())
                 }
-
-                Some(Ok(KeyValue {
-                    key: field.id(),
-                    value: kv.value,
-                }))
-            })
-            .collect()
+                FieldRef::Id(id) => {
+                    if epoch != Some(self.epoch) {
+                        return Err(ExecuteError::StaleSchema);
+                    }
+                    let (name, ty) = schema
+                        .by_id(id)
+                        .ok_or(ExecuteError::UnknownField(id))?;
+                    (name, id, ty)
+                }
+            };
+            bound.push(typed(name, id, ty, kv)?);
+        }
+        Ok(bound)
     }
+}
+
+/// `kv` keyed by `id`, the id of the attribute `name` of type `expected`,
+/// or a mismatch if its value has another type.
+fn typed<'a, K>(
+    name: &str,
+    id: FieldId,
+    expected: Type,
+    kv: &KeyValue<'a, K>,
+) -> Result<KeyValue<'a, FieldId>, ExecuteError> {
+    let actual = kv.value.ty();
+    if expected != actual {
+        debug!(
+            attribute = %name,
+            expected = ?expected,
+            actual = ?actual,
+            "type mismatch"
+        );
+        return Err(TypeMismatch {
+            attribute: name.to_string(),
+            expected,
+            actual,
+        }
+        .into());
+    }
+    Ok(KeyValue {
+        key: id,
+        value: kv.value,
+    })
 }
 
 #[cfg(test)]
@@ -210,10 +239,78 @@ mod tests {
     /// Runs `text` in `space` and prints the result, as the console would.
     fn run(space: &Space, text: &str) -> String {
         let command = CommandParser::new().parse_str(text).unwrap();
-        match space.execute(command) {
+        match space.execute(command.into()) {
             Ok(response) => response.to_string(),
             Err(error) => format!("error: {error}"),
         }
+    }
+
+    /// A `MATCH` of `by_id`, with the ids from epoch `epoch`.
+    fn match_by_id(
+        space: &Space,
+        by_id: Vec<KeyValue<'_, FieldId>>,
+        epoch: u64,
+    ) -> String {
+        let request = Request::Match {
+            assignment: by_id
+                .into_iter()
+                .map(|kv| KeyValue::new(FieldRef::Id(kv.key), kv.value))
+                .collect(),
+            epoch: Some(epoch),
+        };
+        match space.execute(request) {
+            Ok(response) => response.to_string(),
+            Err(error) => format!("error: {error}"),
+        }
+    }
+
+    /// By id, as by name: `a` is field 0, `b` field 1.
+    #[test]
+    fn a_match_by_id_finds_what_one_by_name_does() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT a = 1 AND b = 'x' MATCHING {id=1}");
+        let both = vec![
+            KeyValue::new(FieldId::new(0), 1),
+            KeyValue::new(FieldId::new(1), "x"),
+        ];
+        assert_eq!(
+            match_by_id(&space, both, space.epoch()),
+            run(&space, "MATCH {a=1, b='x'}")
+        );
+        assert_eq!(
+            match_by_id(
+                &space,
+                vec![KeyValue::new(FieldId::new(0), 1)],
+                space.epoch()
+            ),
+            "<<[\n]"
+        );
+    }
+
+    /// Ids from another epoch, an id past the schema, and a value of the
+    /// wrong type are refused.
+    #[test]
+    fn a_match_by_id_checks_the_ids() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT a = 1 MATCHING {id=1}");
+        let a = |v| vec![KeyValue::new(FieldId::new(0), v)];
+        assert_eq!(
+            match_by_id(&space, a(1), space.epoch().wrapping_add(1)),
+            "error: field ids are from another epoch of the space"
+        );
+        assert_eq!(
+            match_by_id(
+                &space,
+                vec![KeyValue::new(FieldId::new(1), 1)],
+                space.epoch()
+            ),
+            "error: no field with id 1"
+        );
+        let wrong = vec![KeyValue::new(FieldId::new(0), "x")];
+        assert_eq!(
+            match_by_id(&space, wrong, space.epoch()),
+            "error: attribute a is integer, not string"
+        );
     }
 
     /// Spaces differ by epoch even with one name, as a space recreated after

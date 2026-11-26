@@ -1,8 +1,8 @@
-//! Commands from their wire form: a [`Request`](super::Request) to the
-//! [`Command`] the server runs, the same one the grammar parses from text.
-//! A `MATCH` borrows its keys and values from the message, as a text
-//! `MATCH` borrows from the text; an `INSERT` is copied out, since the
-//! server stores it.
+//! Requests from their wire form: a [`wire::Request`](super::Request)
+//! message to the [`Request`] the server runs, the same one a parsed
+//! command converts to. A `MATCH` borrows its keys and values from the
+//! message, as a text `MATCH` borrows from the text; an `INSERT` is copied
+//! out, since the server stores it.
 //!
 //! A message can come from any client, so decoding checks what the
 //! grammar guarantees for text: the expression's shape, one term per
@@ -11,10 +11,10 @@
 //! schema, as it does for text.
 
 use crate::core::assignment::KeyValue;
-use crate::core::commands::Command;
 use crate::core::document::{Document, DuplicateField};
 use crate::core::expr::ast::{BooleanExpr, ExprBuilder};
 use crate::core::expr::error::ExprError;
+use crate::core::request::{FieldRef, Request};
 use crate::core::schema::FieldId;
 use crate::core::term::{Interval, Term};
 use crate::core::value::{Value, ValueRef};
@@ -51,42 +51,58 @@ pub enum DecodeError {
     /// A field with more than one of an integer, a string and a boolean.
     #[error("field {0} has two values")]
     TwoValues(String),
+    /// A `MATCH` with fields by id but no epoch to say which ids.
+    #[error("fields by id need the epoch they're from")]
+    NoEpoch,
     #[error(transparent)]
     Expr(#[from] ExprError),
     #[error(transparent)]
     Duplicate(#[from] DuplicateField),
 }
 
-/// Verifies `bytes` as a `Request` and decodes its command.
-pub fn decode(bytes: &[u8]) -> Result<Command<'_>, DecodeError> {
-    command(wire::root_as_request(bytes)?)
+/// Verifies `bytes` as a `Request` and decodes it.
+pub fn decode(bytes: &[u8]) -> Result<Request<'_>, DecodeError> {
+    request(wire::root_as_request(bytes)?)
 }
 
-/// The command `request` holds.
-fn command(request: wire::Request<'_>) -> Result<Command<'_>, DecodeError> {
-    if let Some(insert) = request.command_as_insert() {
-        Ok(Command::Insert {
+/// The request `message` holds. A `MATCH` has its fields by name first,
+/// then those by id.
+fn request(message: wire::Request<'_>) -> Result<Request<'_>, DecodeError> {
+    if let Some(insert) = message.command_as_insert() {
+        Ok(Request::Insert {
             expr: expr(insert.expr())?,
             document: document(insert.document())?,
         })
-    } else if let Some(m) = request.command_as_match() {
-        let assignment = m
-            .assignment()
-            .iter()
-            .map(|f| {
-                Ok(KeyValue {
-                    key: f.key(),
-                    value: value(f)?,
-                })
-            })
-            .collect::<Result<_, DecodeError>>()?;
-        Ok(Command::Match { assignment })
-    } else if let Some(describe) = request.command_as_describe() {
-        Ok(Command::Describe {
+    } else if let Some(m) = message.command_as_match() {
+        let (names, ids) = (m.fields(), m.id_fields());
+        let epoch = m.epoch();
+        if ids.is_some_and(|ids| !ids.is_empty()) && epoch.is_none() {
+            return Err(DecodeError::NoEpoch);
+        }
+        // A loop rather than `collect`, as in `term`: a chain of the two
+        // vectors would pull each field through the chain's `next`.
+        let mut assignment =
+            Vec::with_capacity(names.len() + ids.map_or(0, |ids| ids.len()));
+        for f in names {
+            assignment.push(KeyValue {
+                key: FieldRef::Name(f.key()),
+                value: value(f)?,
+            });
+        }
+        for f in ids.into_iter().flatten() {
+            let name = || format!("#{}", f.id());
+            assignment.push(KeyValue {
+                key: FieldRef::Id(FieldId::new(f.id())),
+                value: value_of(f.int(), f.string(), f.bool(), name)?,
+            });
+        }
+        Ok(Request::Match { assignment, epoch })
+    } else if let Some(describe) = message.command_as_describe() {
+        Ok(Request::Describe {
             space: describe.space(),
             from: FieldId::new(describe.from()),
         })
-    } else if request.command_type() == wire::Command::Hello {
+    } else if message.command_type() == wire::Command::Hello {
         Err(DecodeError::UnexpectedHello)
     } else {
         Err(DecodeError::UnknownCommand)
@@ -174,14 +190,25 @@ fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {
 
 /// `field`'s value, borrowed from the message.
 fn value<'a>(field: wire::Field<'a>) -> Result<ValueRef<'a>, DecodeError> {
-    match (field.int(), field.string(), field.bool()) {
+    value_of(field.int(), field.string(), field.bool(), || {
+        field.key().to_string()
+    })
+}
+
+/// The value a field's `int`, `string` and `bool` hold: exactly one of
+/// them. `name` names the field for an error.
+fn value_of<'a>(
+    int: Option<i64>,
+    string: Option<&'a str>,
+    bool: Option<bool>,
+    name: impl FnOnce() -> String,
+) -> Result<ValueRef<'a>, DecodeError> {
+    match (int, string, bool) {
         (Some(i), None, None) => Ok(ValueRef::Integer(i)),
         (None, Some(s), None) => Ok(ValueRef::String(s)),
         (None, None, Some(b)) => Ok(ValueRef::Boolean(b)),
-        (None, None, None) => {
-            Err(DecodeError::NoValue(field.key().to_string()))
-        }
-        _ => Err(DecodeError::TwoValues(field.key().to_string())),
+        (None, None, None) => Err(DecodeError::NoValue(name())),
+        _ => Err(DecodeError::TwoValues(name())),
     }
 }
 
@@ -293,7 +320,7 @@ mod tests {
         let mut b = FlatBufferBuilder::new();
         assert_eq!(
             decode(super::super::tests::insert(&mut b)),
-            Ok(CommandParser::new().parse_str(text).unwrap())
+            Ok(CommandParser::new().parse_str(text).unwrap().into())
         );
     }
 
@@ -399,8 +426,14 @@ mod tests {
                 bool: None,
             },
         );
-        let assignment = Some(b.create_vector(&[field]));
-        let m = wire::Match::create(&mut b, &wire::MatchArgs { assignment });
+        let fields = Some(b.create_vector(&[field]));
+        let m = wire::Match::create(
+            &mut b,
+            &wire::MatchArgs {
+                fields,
+                ..Default::default()
+            },
+        );
         let request = wire::Request::create(
             &mut b,
             &RequestArgs {
@@ -413,6 +446,16 @@ mod tests {
             decode(b.finished_data()),
             Err(DecodeError::TwoValues("a".into()))
         );
+    }
+
+    /// Ids mean something only in one epoch of a space.
+    #[test]
+    fn fields_by_id_without_an_epoch_are_an_error() {
+        let bytes = crate::core::wire::encode(&Request::Match {
+            assignment: vec![KeyValue::new(FieldRef::Id(FieldId::new(0)), 1)],
+            epoch: None,
+        });
+        assert_eq!(decode(&bytes), Err(DecodeError::NoEpoch));
     }
 
     #[test]

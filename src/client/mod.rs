@@ -11,6 +11,7 @@
 
 mod connection;
 mod printed;
+mod schema;
 mod shell;
 
 use std::io::{self, BufRead, IsTerminal, Write};

@@ -181,7 +181,7 @@ fn execute<'s>(
     text: &str,
 ) -> Result<Response<'s>, ExecuteError> {
     let command = CommandParser::new().parse_str(text).expect("valid command");
-    space.execute(command)
+    space.execute(command.into())
 }
 
 /// A space holding `n` documents, all matched by `MATCH {a=1}`.

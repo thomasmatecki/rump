@@ -257,10 +257,10 @@ async fn connection(
         let started = Instant::now();
 
         let command = match decode(&buf) {
-            Ok(command) => {
-                let keyword = command.keyword();
+            Ok(request) => {
+                let keyword = request.keyword();
                 let execute = || {
-                    encode_reply(&mut fbb, &session.execute(command));
+                    encode_reply(&mut fbb, &session.execute(request));
                 };
                 if handle.runtime_flavor() == RuntimeFlavor::MultiThread {
                     tokio::task::block_in_place(execute);
@@ -425,7 +425,7 @@ mod tests {
     /// Sends `text` and prints the reply as the client does.
     async fn send(connection: &mut Connection, text: &str) -> String {
         let command = CommandParser::new().parse_str(text).unwrap();
-        let response = connection.request(&command).await.unwrap();
+        let response = connection.request(command).await.unwrap();
         Printed(response).to_string()
     }
 

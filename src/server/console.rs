@@ -33,13 +33,14 @@ impl Shell for &Session<'_> {
         format!("{}> ", self.space().name)
     }
 
-    /// Runs `command`, printing the response or the error.
+    /// Runs `command`, by name as text gives it, printing the response or
+    /// the error.
     fn execute<W: Write>(
         &mut self,
         command: Command<'_>,
         output: &mut W,
     ) -> io::Result<()> {
-        match Session::execute(self, command) {
+        match Session::execute(self, command.into()) {
             Ok(response) => writeln!(output, "{response}"),
             Err(error) => writeln!(output, "error: {error}"),
         }

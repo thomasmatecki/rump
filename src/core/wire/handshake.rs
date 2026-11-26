@@ -83,11 +83,11 @@ mod tests {
 
     #[test]
     fn a_command_is_not_a_hello() {
-        let command = crate::core::commands::Command::Describe {
+        let request = crate::core::request::Request::Describe {
             space: None,
             from: FieldId::FIRST,
         };
-        let bytes = wire::encode(&command);
+        let bytes = wire::encode(&request);
         assert_eq!(
             decode_hello(&bytes).err(),
             Some(DecodeError::ExpectedHello)
