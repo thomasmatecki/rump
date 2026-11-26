@@ -7,7 +7,7 @@ use crate::core::assignment::KeyValue;
 use crate::core::commands::Command;
 use crate::core::commands::error::CommandError;
 use crate::core::commands::grammar;
-use crate::core::document::{Document, DuplicateField};
+use crate::core::document::{Document, DuplicateAttribute};
 use crate::core::expr::grammar::ExprParser;
 use crate::core::value::{Value, ValueRef};
 
@@ -47,7 +47,7 @@ fn parse_insert_expression_may_contain_matching_in_a_string() {
 
 #[test]
 fn parse_insert_rejects_an_invalid_expression() {
-    // Lowercase `and` is a field to the expression grammar.
+    // Lowercase `and` is a name to the expression grammar.
     let text = "INSERT city='NYC' and age=3 MATCHING {id=3}";
     let e = grammar::CommandParser::new().parse_str(text).unwrap_err();
     // Positions are in the command, not the expression.
@@ -71,7 +71,7 @@ fn parse_insert_requires_an_expression() {
 }
 
 #[test]
-fn parse_insert_document_with_several_fields() {
+fn parse_insert_document_with_several_attributes() {
     let c = grammar::CommandParser::new()
         .parse_str("INSERT age=3 MATCHING {id=3, name='kid'};");
     let Command::Insert { document, .. } = c.unwrap() else {
@@ -82,13 +82,13 @@ fn parse_insert_document_with_several_fields() {
 }
 
 #[test]
-fn parse_insert_rejects_duplicate_document_field() {
+fn parse_insert_rejects_duplicate_document_attribute() {
     let c = grammar::CommandParser::new()
         .parse_str("INSERT age=3 MATCHING {id=3, id=4}");
     assert_eq!(
         c.unwrap_err(),
         ParseError::User {
-            error: CommandError::DuplicateField(DuplicateField(
+            error: CommandError::DuplicateAttribute(DuplicateAttribute(
                 "id".to_string()
             ))
         }
@@ -96,7 +96,7 @@ fn parse_insert_rejects_duplicate_document_field() {
 }
 
 #[test]
-fn parse_match_command_with_space_separated_fields() {
+fn parse_match_command_with_space_separated_attributes() {
     let c =
         grammar::CommandParser::new().parse_str("MATCH {city='NYC' age=25};");
     assert_eq!(
@@ -109,7 +109,7 @@ fn parse_match_command_with_space_separated_fields() {
 
 #[test]
 fn parse_match_allows_repeated_keys() {
-    // A repeated attribute has several values.
+    // A repeated field has several values.
     let c = grammar::CommandParser::new().parse_str("MATCH {tag='a' tag='b'}");
     assert_eq!(
         c.unwrap(),

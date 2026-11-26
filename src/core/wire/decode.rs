@@ -4,14 +4,14 @@
 //! message, as a text `MATCH` borrows from the text; an `INSERT` is copied
 //! out, since the server stores it.
 //!
-//! A message can come from any client, so decoding checks what the
-//! grammar guarantees for text: the expression's shape, one term per
-//! `Term` op, non-empty ranges, a value for every field, and unique field
-//! names in a document. Types aren't checked here; the space checks them against its
+//! A message can come from any client, so decoding checks what the grammar
+//! guarantees for text: the expression's shape, one term per `Term` op,
+//! non-empty ranges, a value for every attribute, and unique keys in a
+//! document. Types aren't checked here; the space checks them against its
 //! schema, as it does for text.
 
 use crate::core::assignment::KeyValue;
-use crate::core::document::{Document, DuplicateField};
+use crate::core::document::{Document, DuplicateAttribute};
 use crate::core::expr::ast::{BooleanExpr, ExprBuilder};
 use crate::core::expr::error::ExprError;
 use crate::core::request::{FieldRef, Request};
@@ -45,19 +45,19 @@ pub enum DecodeError {
     /// A range with `lo > hi`.
     #[error("range [{lo}, {hi}] is empty")]
     EmptyRange { lo: i64, hi: i64 },
-    /// A document or assignment field with no value.
-    #[error("field {0} has no value")]
+    /// A document or assignment attribute with no value.
+    #[error("attribute {0} has no value")]
     NoValue(String),
-    /// A field with more than one of an integer, a string and a boolean.
-    #[error("field {0} has two values")]
+    /// An attribute with more than one of an integer, a string and a boolean.
+    #[error("attribute {0} has two values")]
     TwoValues(String),
-    /// A `MATCH` with fields by id but no epoch to say which ids.
-    #[error("fields by id need the epoch they're from")]
+    /// A `MATCH` with attributes by id but no epoch to say which ids.
+    #[error("attributes by id need the epoch they're from")]
     NoEpoch,
     #[error(transparent)]
     Expr(#[from] ExprError),
     #[error(transparent)]
-    Duplicate(#[from] DuplicateField),
+    Duplicate(#[from] DuplicateAttribute),
 }
 
 /// Verifies `bytes` as a `Request` and decodes it.
@@ -65,7 +65,7 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>, DecodeError> {
     request(wire::root_as_request(bytes)?)
 }
 
-/// The request `message` holds. A `MATCH` has its fields by name first,
+/// The request `message` holds. A `MATCH` has its attributes by name first,
 /// then those by id.
 fn request(message: wire::Request<'_>) -> Result<Request<'_>, DecodeError> {
     if let Some(insert) = message.command_as_insert() {
@@ -74,13 +74,13 @@ fn request(message: wire::Request<'_>) -> Result<Request<'_>, DecodeError> {
             document: document(insert.document())?,
         })
     } else if let Some(m) = message.command_as_match() {
-        let (names, ids) = (m.fields(), m.id_fields());
+        let (names, ids) = (m.attributes(), m.id_attributes());
         let epoch = m.epoch();
         if ids.is_some_and(|ids| !ids.is_empty()) && epoch.is_none() {
             return Err(DecodeError::NoEpoch);
         }
         // A loop rather than `collect`, as in `term`: a chain of the two
-        // vectors would pull each field through the chain's `next`.
+        // vectors would pull each attribute through the chain's `next`.
         let mut assignment =
             Vec::with_capacity(names.len() + ids.map_or(0, |ids| ids.len()));
         for f in names {
@@ -179,24 +179,29 @@ fn term(t: wire::Term<'_>) -> Result<Term, DecodeError> {
 }
 
 fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {
-    let fields = doc
-        .fields()
+    let attributes = doc
+        .attributes()
         .into_iter()
         .flatten()
         .map(|f| Ok((f.key().to_string(), value(f)?.to_owned())))
         .collect::<Result<_, DecodeError>>()?;
-    Ok(Document::new(fields)?)
+    Ok(Document::new(attributes)?)
 }
 
-/// `field`'s value, borrowed from the message.
-fn value<'a>(field: wire::Field<'a>) -> Result<ValueRef<'a>, DecodeError> {
-    value_of(field.int(), field.string(), field.bool(), || {
-        field.key().to_string()
-    })
+/// `attribute`'s value, borrowed from the message.
+fn value<'a>(
+    attribute: wire::Attribute<'a>,
+) -> Result<ValueRef<'a>, DecodeError> {
+    value_of(
+        attribute.int(),
+        attribute.string(),
+        attribute.bool(),
+        || attribute.key().to_string(),
+    )
 }
 
-/// The value a field's `int`, `string` and `bool` hold: exactly one of
-/// them. `name` names the field for an error.
+/// The value an attribute's `int`, `string` and `bool` hold: exactly one of
+/// them. `name` names the attribute for an error.
 fn value_of<'a>(
     int: Option<i64>,
     string: Option<&'a str>,
@@ -220,18 +225,18 @@ mod tests {
     use crate::core::commands::grammar::CommandParser;
     use crate::core::expr::normalize::MAX_DEPTH;
     use crate::core::wire::{
-        DocumentArgs, ExprArgs, FieldArgs, InsertArgs, Op, OpKind, RequestArgs,
-        TermArgs,
+        AttributeArgs, DocumentArgs, ExprArgs, InsertArgs, Op, OpKind,
+        RequestArgs, TermArgs,
     };
 
     /// An `INSERT` whose expression is `ops` over `terms` terms `a ∈ {i}`,
-    /// the first also holding `range`, with a document of `fields`; a
-    /// field of `None` has no value.
+    /// the first also holding `range`, with a document of `attributes`; a
+    /// attribute of `None` has no value.
     fn encode(
         ops: &[Op],
         terms: usize,
         range: Option<(i64, i64)>,
-        fields: &[(&str, Option<i64>)],
+        attributes: &[(&str, Option<i64>)],
     ) -> Vec<u8> {
         let mut b = FlatBufferBuilder::new();
         let terms: Vec<_> = (0..terms)
@@ -261,13 +266,13 @@ mod tests {
                 terms: Some(terms),
             },
         );
-        let fields: Vec<_> = fields
+        let attributes: Vec<_> = attributes
             .iter()
             .map(|&(key, value)| {
                 let key = b.create_string(key);
-                wire::Field::create(
+                wire::Attribute::create(
                     &mut b,
-                    &FieldArgs {
+                    &AttributeArgs {
                         key: Some(key),
                         int: value,
                         string: None,
@@ -276,11 +281,11 @@ mod tests {
                 )
             })
             .collect();
-        let fields = b.create_vector(&fields);
+        let attributes = b.create_vector(&attributes);
         let document = wire::Document::create(
             &mut b,
             &DocumentArgs {
-                fields: Some(fields),
+                attributes: Some(attributes),
             },
         );
         let insert = wire::Insert::create(
@@ -404,33 +409,33 @@ mod tests {
     }
 
     #[test]
-    fn document_fields_need_a_value_and_a_unique_key() {
+    fn document_attributes_need_a_value_and_a_unique_key() {
         let bytes = encode(&[term()], 1, None, &[("id", None)]);
         assert_eq!(decode(&bytes), Err(DecodeError::NoValue("id".into())));
         let bytes =
             encode(&[term()], 1, None, &[("id", Some(1)), ("id", Some(2))]);
-        assert_eq!(decode(&bytes), Err(DuplicateField("id".into()).into()));
+        assert_eq!(decode(&bytes), Err(DuplicateAttribute("id".into()).into()));
     }
 
     #[test]
-    fn a_field_with_two_values_is_an_error() {
+    fn a_attribute_with_two_values_is_an_error() {
         let mut b = FlatBufferBuilder::new();
         let key = Some(b.create_string("a"));
         let string = Some(b.create_string("x"));
-        let field = wire::Field::create(
+        let attribute = wire::Attribute::create(
             &mut b,
-            &FieldArgs {
+            &AttributeArgs {
                 key,
                 int: Some(1),
                 string,
                 bool: None,
             },
         );
-        let fields = Some(b.create_vector(&[field]));
+        let attributes = Some(b.create_vector(&[attribute]));
         let m = wire::Match::create(
             &mut b,
             &wire::MatchArgs {
-                fields,
+                attributes,
                 ..Default::default()
             },
         );
@@ -450,7 +455,7 @@ mod tests {
 
     /// Ids mean something only in one epoch of a space.
     #[test]
-    fn fields_by_id_without_an_epoch_are_an_error() {
+    fn attributes_by_id_without_an_epoch_are_an_error() {
         let bytes = crate::core::wire::encode(&Request::Match {
             assignment: vec![KeyValue::new(FieldRef::Id(FieldId::new(0)), 1)],
             epoch: None,

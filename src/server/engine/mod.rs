@@ -11,7 +11,7 @@ use std::fmt;
 use crate::core::assignment::KeyValue;
 use crate::core::document::{Document, write_documents};
 use crate::core::expr::ast::BooleanExpr;
-use crate::core::schema::{Attribute, Described, FieldId};
+use crate::core::schema::{Described, Field, FieldId};
 
 pub use dnf::DnfEngine;
 
@@ -43,15 +43,15 @@ pub trait Engine: Send + Sync {
     /// `MATCH`: every stored document whose expression `assignment`
     /// satisfies, in insertion order, each at most once. The documents are
     /// borrowed from the engine, so a match copies none of them, but not
-    /// from a lock: inserts may run while they're held. An attribute may
+    /// from a lock: inserts may run while they're held. A field may
     /// repeat in `assignment`, giving it several values.
-    fn match_(&self, assignment: &FieldAssignment<'_>) -> Vec<&Document>;
+    fn match_(&self, assignment: &IdAssignment<'_>) -> Vec<&Document>;
 }
 
-/// A `MATCH`'s attributes, by field id, values borrowed from the command.  A
-/// space leaves out the attributes its schema doesn't have: no stored
-/// expression tests them.
-pub type FieldAssignment<'a> = [KeyValue<'a, FieldId>];
+/// A `MATCH`'s attributes, keyed by field id, values borrowed from the
+/// command. A space leaves out the fields its schema doesn't have: no
+/// stored expression tests them.
+pub type IdAssignment<'a> = [KeyValue<'a, FieldId>];
 
 /// Why the engine can't index an `INSERT`'s expression: for [`DnfEngine`],
 /// it expands to too many conjunctions. Parse errors come from the command
@@ -66,7 +66,7 @@ pub struct InvalidExpression(pub String);
 pub enum Response<'e> {
     /// The document is stored. `added` is what the `INSERT` added to the
     /// schema, with the ids it gave them.
-    Inserted { added: Vec<Attribute> },
+    Inserted { added: Vec<Field> },
     /// In insertion order, each document at most once. Borrowed from the
     /// engine, so a `MATCH` copies no documents.
     Documents(Vec<&'e Document>),

@@ -97,28 +97,29 @@ Primary: () = {
 ///   | Int CmpOp Field
 ///   | Field
 ///
-/// Only a field compared with values forms a term, so the field always ends up
-/// on the left whichever side it was written on: `=` becomes membership in a
-/// one-element set, and `3 < age` becomes `age > 3`, the range `age ∈ [4,
-/// MAX]`. The `Field EqOp Field` and `Values EqOp Values` alternatives, and
-/// their `CmpOp` counterparts, exist only to reject the remaining shapes with a
-/// specific error rather than a generic "unrecognized token".
+/// Only a field compared with values forms a term, so the field
+/// always ends up on the left whichever side it was written on: `=` becomes
+/// membership in a one-element set, and `3 < age` becomes `age > 3`, the
+/// range `age ∈ [4, MAX]`. The `Field EqOp Field` and `Values EqOp
+/// Values` alternatives, and their `CmpOp` counterparts, exist only to reject
+/// the remaining shapes with a specific error rather than a generic
+/// "unrecognized token".
 ///
 /// A field alone is shorthand for `Field = TRUE`, so `a AND NOT b` is
 /// `a = TRUE AND NOT b = TRUE`. Only `AND`, `OR`, `)` or the end can follow
 /// a clause, so a field followed by anything else is one of the forms
 /// above.
 pub Clause: Term = {
-    <f:Field> => Term::is_in(f, vec![Value::Boolean(true)]),
+    <a:Field> => Term::is_in(a, vec![Value::Boolean(true)]),
 
-    <f:Field> "IN" <vs:ValueSet> => Term::is_in(f, vs),
-    <f:Field> "NOT" "IN" <vs:ValueSet> => Term::not_in(f, vs),
+    <a:Field> "IN" <vs:ValueSet> => Term::is_in(a, vs),
+    <a:Field> "NOT" "IN" <vs:ValueSet> => Term::not_in(a, vs),
 
-    <f:Field> <negated:EqOp> <vs:Values> => Term::new(f, negated, vs, Vec::new()),
-    <vs:Values> <negated:EqOp> <f:Field> => Term::new(f, negated, vs, Vec::new()),
+    <a:Field> <negated:EqOp> <vs:Values> => Term::new(a, negated, vs, Vec::new()),
+    <vs:Values> <negated:EqOp> <a:Field> => Term::new(a, negated, vs, Vec::new()),
 
-    <l:@L> <f:Field> <op:CmpOp> <v:Value> <r:@R> =>? comparison_term(f, op, v, &input[l..r]),
-    <l:@L> <v:Value> <op:CmpOp> <f:Field> <r:@R> =>? comparison_term(f, op.mirrored(), v, &input[l..r]),
+    <l:@L> <a:Field> <op:CmpOp> <v:Value> <r:@R> =>? comparison_term(a, op, v, &input[l..r]),
+    <l:@L> <v:Value> <op:CmpOp> <a:Field> <r:@R> =>? comparison_term(a, op.mirrored(), v, &input[l..r]),
 
     <l:@L> Field EqOp Field <r:@R> =>? Err(ParseError::User {
         error: ExprError::TwoFields(input[l..r].to_string()),

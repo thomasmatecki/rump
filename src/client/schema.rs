@@ -34,12 +34,12 @@ impl SchemaCache {
         self.ids.get(name).copied()
     }
 
-    /// Learns the ids in `attributes`, from a reply.
+    /// Learns the ids in `fields`, from a reply.
     pub(super) fn learn<'a>(
         &mut self,
-        attributes: impl IntoIterator<Item = wire::Attribute<'a>>,
+        fields: impl IntoIterator<Item = wire::Field<'a>>,
     ) {
-        for a in attributes {
+        for a in fields {
             self.ids.insert(a.name().to_string(), FieldId::new(a.id()));
         }
     }
@@ -50,11 +50,11 @@ impl SchemaCache {
         if described.epoch() != self.epoch {
             *self = SchemaCache::new(described.epoch());
         }
-        self.learn(described.attributes());
+        self.learn(described.fields());
     }
 
-    /// A `MATCH` of `assignment`, with each field the cache knows by id
-    /// and the rest by name. It carries the cache's epoch if any field is
+    /// A `MATCH` of `assignment`, with each attribute the cache knows by id
+    /// and the rest by name. It carries the cache's epoch if any attribute is
     /// by id.
     pub(super) fn bind<'a>(
         &self,
@@ -96,9 +96,9 @@ mod tests {
         cache
     }
 
-    /// Known fields go by id, with the epoch; the rest stay by name.
+    /// Known attributes go by id, with the epoch; the rest stay by name.
     #[test]
-    fn a_match_sends_the_fields_it_knows_by_id() {
+    fn a_match_sends_the_attributes_it_knows_by_id() {
         let assignment = [
             KeyValue::new("age", 3),
             KeyValue::new("city", "NYC"),
@@ -117,7 +117,7 @@ mod tests {
         );
     }
 
-    /// Nothing known: every field by name, and no epoch.
+    /// Nothing known: every attribute by name, and no epoch.
     #[test]
     fn a_match_it_knows_nothing_of_goes_by_name() {
         let assignment = [KeyValue::new("zone", 9)];

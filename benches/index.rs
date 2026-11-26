@@ -37,21 +37,21 @@ use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
     ASSIGNMENTS, assignments, boolean_assignments, boolean_conjunctions,
-    conjunctions, field, hot_assignment, index_of, insert_text, match_text,
-    name, repeated_conjunctions, request, serve, skewed_assignment,
+    conjunctions, hot_assignment, id, index_of, insert_text, match_text, name,
+    repeated_conjunctions, request, serve, skewed_assignment,
 };
 
 const SIZES: [usize; 3] = [1_000, 10_000, 100_000];
 
 fn match_iter(c: &mut Criterion) {
-    let assignments = assignments(field);
+    let assignments = assignments(id);
     let hot = hot_assignment();
     let skewed = skewed_assignment();
     let boolean_assignments = boolean_assignments();
 
     let mut group = c.benchmark_group("match_iter");
     for n in SIZES {
-        let index = index_of(&conjunctions(n, field));
+        let index = index_of(&conjunctions(n, id));
 
         // One iteration runs every assignment, so the time is per batch of
         // `ASSIGNMENTS` queries.
@@ -117,7 +117,7 @@ fn match_iter(c: &mut Criterion) {
 fn insert(c: &mut Criterion) {
     let mut group = c.benchmark_group("insert");
     for n in SIZES {
-        let conjunctions = conjunctions(n, field);
+        let conjunctions = conjunctions(n, id);
         group.throughput(Throughput::Elements(n as u64));
         group.bench_with_input(
             BenchmarkId::from_parameter(n),

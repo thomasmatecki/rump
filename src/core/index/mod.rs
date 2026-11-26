@@ -20,8 +20,8 @@ use query::KeyPostings;
 pub use query::MatchIter;
 
 /// What the index needs of a key: to hash and compare it for lookups, to
-/// order a query's pairs into groups, and to copy it into the index. Field
-/// names (`String`) are one; any type with these is another.
+/// order a query's pairs into groups, and to copy it into the index.
+/// Field names (`String`) are one; any type with these is another.
 pub trait Key: Hash + Eq + Ord + Clone {}
 
 impl<T: Hash + Eq + Ord + Clone> Key for T {}
@@ -43,7 +43,7 @@ pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
 ///
 /// The paper calls this a **k-index**. Each conjunction is filed under its
 /// size `k`, its number of `∈` terms, and an assignment satisfies a size-`k`
-/// conjunction only if `k` of its attributes (`k` match lines) hit it and
+/// conjunction only if `k` of its fields (`k` match lines) hit it and
 /// none hits a `∉` term. The code calls `k` a *size* and each partition a
 /// *bucket*; each place `k` appears is marked `k` in a comment:
 ///
@@ -363,12 +363,12 @@ impl<K: Key> ConjunctionIndex<K> {
     }
 
     /// Scans only buckets `k` in `0..=min(match lines, largest k)`. A
-    /// conjunction that needs more attributes than the assignment has can't
+    /// conjunction that needs more fields than the assignment has can't
     /// match.
     ///
-    /// Takes key-values keyed as the index is: `FieldId`s for a `FieldId`
-    /// index, as a space resolves a `MATCH`. The result borrows only the
-    /// index, not the assignment.
+    /// Takes key-values keyed as the index is: `FieldId`s for an
+    /// `FieldId` index, as a space resolves a `MATCH`. The result borrows
+    /// only the index, not the assignment.
     pub fn match_iter(
         &self,
         assignment: &[KeyValue<'_, K>],
@@ -776,7 +776,7 @@ mod tests {
     }
 
     /// A multi-valued assignment hits `tag ∈ {a, b}` through two values of
-    /// one attribute; the conjunction is still yielded only once.
+    /// one field; the conjunction is still yielded only once.
     #[test]
     fn conjunction_index_match_iter_multivalued_assignment_yields_one_match() {
         let mut inverted_index = ConjunctionIndex::new();
@@ -796,7 +796,7 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// Two values of one attribute must not stand in for a second one:
+    /// Two values of one field must not stand in for a second one:
     /// `tag ∈ {a, b} ∧ color ∈ {red}` needs `color`, which is absent.
     #[test]
     fn conjunction_index_match_iter_multivalued_key_counts_once_toward_k() {
@@ -858,7 +858,7 @@ mod tests {
         assert_eq!(matches, vec![0]);
     }
 
-    /// With the negated attribute absent from the assignment, `state ∉ {CA, NY}` is
+    /// With the negated field absent from the assignment, `state ∉ {CA, NY}` is
     /// vacuously satisfied.
     #[test]
     fn conjunction_index_match_iter_all_negative_conjunction_key_absent() {
@@ -1028,8 +1028,8 @@ mod tests {
         );
     }
 
-    /// The index takes any [`Key`], not just `FieldId`s: here, plain integer
-    /// ids, with a repeated key and an exclusion.
+    /// The index takes any [`Key`], not just `FieldId`s: here, plain
+    /// integer ids, with a repeated key and an exclusion.
     #[test]
     fn conjunction_index_keyed_by_integers() {
         let term = |key: u32, negated, values: &[i64]| Term {

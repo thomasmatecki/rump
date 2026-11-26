@@ -29,26 +29,27 @@ pub fn encode(request: &Request<'_>) -> Vec<u8> {
             (wire::Command::Insert, insert.as_union_value())
         }
         Request::Match { assignment, epoch } => {
-            // The message keeps fields by name and by id in two vectors.
+            // The message keeps attributes by name and by id in two vectors.
             let mut names = Vec::with_capacity(assignment.len());
             let mut ids = Vec::new();
             for kv in assignment {
                 match kv.key {
                     FieldRef::Name(name) => {
-                        names.push(encode_field(&mut fbb, name, kv.value));
+                        names.push(encode_attribute(&mut fbb, name, kv.value));
                     }
                     FieldRef::Id(id) => {
-                        ids.push(encode_id_field(&mut fbb, id, kv.value));
+                        ids.push(encode_id_attribute(&mut fbb, id, kv.value));
                     }
                 }
             }
-            let fields = Some(fbb.create_vector(&names));
-            let id_fields = (!ids.is_empty()).then(|| fbb.create_vector(&ids));
+            let attributes = Some(fbb.create_vector(&names));
+            let id_attributes =
+                (!ids.is_empty()).then(|| fbb.create_vector(&ids));
             let m = wire::Match::create(
                 &mut fbb,
                 &wire::MatchArgs {
-                    fields,
-                    id_fields,
+                    attributes,
+                    id_attributes,
                     epoch: *epoch,
                 },
             );
@@ -165,67 +166,67 @@ pub fn encode_document<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
     document: &Document,
 ) -> WIPOffset<wire::Document<'fbb>> {
-    let fields: Vec<_> = document
-        .fields()
-        .map(|(key, value)| encode_field(fbb, key, value.as_ref()))
+    let attributes: Vec<_> = document
+        .attributes()
+        .map(|(key, value)| encode_attribute(fbb, key, value.as_ref()))
         .collect();
-    let fields = Some(fbb.create_vector(&fields));
-    wire::Document::create(fbb, &wire::DocumentArgs { fields })
+    let attributes = Some(fbb.create_vector(&attributes));
+    wire::Document::create(fbb, &wire::DocumentArgs { attributes })
 }
 
-fn encode_field<'fbb>(
+fn encode_attribute<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
     key: &str,
     value: ValueRef<'_>,
-) -> WIPOffset<wire::Field<'fbb>> {
+) -> WIPOffset<wire::Attribute<'fbb>> {
     let key = Some(fbb.create_string(key));
     let args = match value {
-        ValueRef::Integer(i) => wire::FieldArgs {
+        ValueRef::Integer(i) => wire::AttributeArgs {
             key,
             int: Some(i),
             ..Default::default()
         },
-        ValueRef::String(s) => wire::FieldArgs {
+        ValueRef::String(s) => wire::AttributeArgs {
             key,
             string: Some(fbb.create_string(s)),
             ..Default::default()
         },
-        ValueRef::Boolean(b) => wire::FieldArgs {
+        ValueRef::Boolean(b) => wire::AttributeArgs {
             key,
             bool: Some(b),
             ..Default::default()
         },
     };
-    wire::Field::create(fbb, &args)
+    wire::Attribute::create(fbb, &args)
 }
 
-fn encode_id_field<'fbb>(
+fn encode_id_attribute<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
     id: FieldId,
     value: ValueRef<'_>,
-) -> WIPOffset<wire::IdField<'fbb>> {
+) -> WIPOffset<wire::IdAttribute<'fbb>> {
     let id = id.get();
     let args = match value {
-        ValueRef::Integer(i) => wire::IdFieldArgs {
+        ValueRef::Integer(i) => wire::IdAttributeArgs {
             id,
             int: Some(i),
             string: None,
             bool: None,
         },
-        ValueRef::String(s) => wire::IdFieldArgs {
+        ValueRef::String(s) => wire::IdAttributeArgs {
             id,
             int: None,
             string: Some(fbb.create_string(s)),
             bool: None,
         },
-        ValueRef::Boolean(b) => wire::IdFieldArgs {
+        ValueRef::Boolean(b) => wire::IdAttributeArgs {
             id,
             int: None,
             string: None,
             bool: Some(b),
         },
     };
-    wire::IdField::create(fbb, &args)
+    wire::IdAttribute::create(fbb, &args)
 }
 
 #[cfg(test)]
@@ -286,7 +287,7 @@ mod tests {
         assert_eq!(decode(&encode(&request)), Ok(request));
     }
 
-    /// A caching client's `MATCH`: some fields by name, some by id. The
+    /// A caching client's `MATCH`: some attributes by name, some by id. The
     /// message keeps the two apart, so they decode names first.
     #[test]
     fn matches_by_id_round_trip() {

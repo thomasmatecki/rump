@@ -207,22 +207,22 @@ impl ::flatbuffers::SimpleToVerifyInSlice for Command {}
 pub struct CommandUnionTableOffset {}
 
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MIN_ATTRIBUTE_TYPE: u8 = 0;
+pub const ENUM_MIN_FIELD_TYPE: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_ATTRIBUTE_TYPE: u8 = 2;
+pub const ENUM_MAX_FIELD_TYPE: u8 = 2;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_ATTRIBUTE_TYPE: [AttributeType; 3] = [
-  AttributeType::String,
-  AttributeType::Integer,
-  AttributeType::Boolean,
+pub const ENUM_VALUES_FIELD_TYPE: [FieldType; 3] = [
+  FieldType::String,
+  FieldType::Integer,
+  FieldType::Boolean,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[repr(transparent)]
-pub struct AttributeType(pub u8);
+pub struct FieldType(pub u8);
 #[allow(non_upper_case_globals)]
-impl AttributeType {
+impl FieldType {
   pub const String: Self = Self(0);
   pub const Integer: Self = Self(1);
   pub const Boolean: Self = Self(2);
@@ -244,7 +244,7 @@ impl AttributeType {
     }
   }
 }
-impl ::core::fmt::Debug for AttributeType {
+impl ::core::fmt::Debug for FieldType {
   fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
     if let Some(name) = self.variant_name() {
       f.write_str(name)
@@ -253,7 +253,7 @@ impl ::core::fmt::Debug for AttributeType {
     }
   }
 }
-impl<'a> ::flatbuffers::Follow<'a> for AttributeType {
+impl<'a> ::flatbuffers::Follow<'a> for FieldType {
   type Inner = Self;
   #[inline]
   unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
@@ -262,15 +262,15 @@ impl<'a> ::flatbuffers::Follow<'a> for AttributeType {
   }
 }
 
-impl ::flatbuffers::Push for AttributeType {
-    type Output = AttributeType;
+impl ::flatbuffers::Push for FieldType {
+    type Output = FieldType;
     #[inline]
     unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
         unsafe { ::flatbuffers::emplace_scalar::<u8>(dst, self.0) };
     }
 }
 
-impl ::flatbuffers::EndianScalar for AttributeType {
+impl ::flatbuffers::EndianScalar for FieldType {
   type Scalar = u8;
   #[inline]
   fn to_little_endian(self) -> u8 {
@@ -284,7 +284,7 @@ impl ::flatbuffers::EndianScalar for AttributeType {
   }
 }
 
-impl<'a> ::flatbuffers::Verifiable for AttributeType {
+impl<'a> ::flatbuffers::Verifiable for FieldType {
   #[inline]
   fn run_verifier(
     v: &mut ::flatbuffers::Verifier, pos: usize
@@ -293,7 +293,7 @@ impl<'a> ::flatbuffers::Verifiable for AttributeType {
   }
 }
 
-impl ::flatbuffers::SimpleToVerifyInSlice for AttributeType {}
+impl ::flatbuffers::SimpleToVerifyInSlice for FieldType {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REASON: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
@@ -321,7 +321,7 @@ impl Reason {
   /// The request isn't a valid message, or isn't a well-formed command:
   /// a client bug, not the user's.
   pub const BadRequest: Self = Self(0);
-  /// An `INSERT` gave an attribute a type other than the space's.
+  /// An `INSERT` gave a field a type other than the space's.
   pub const TypeMismatch: Self = Self(1);
   /// The space can't index the `INSERT`'s expression, e.g. it has too many
   /// conjunctions.
@@ -330,7 +330,7 @@ impl Reason {
   pub const NoSuchSpace: Self = Self(3);
   /// `Hello` offered only protocol versions the server no longer speaks.
   pub const UnsupportedVersion: Self = Self(4);
-  /// A `MATCH` named an attribute the space's schema doesn't have.
+  /// A `MATCH` named a field the space's schema doesn't have.
   pub const NoSuchField: Self = Self(5);
   /// A `MATCH` used ids from another epoch of the space: the client's ids
   /// are stale. It should `DESCRIBE` again and retry.
@@ -1094,7 +1094,7 @@ impl ::core::fmt::Debug for Expr<'_> {
       ds.finish()
   }
 }
-pub enum FieldOffset {}
+pub enum AttributeOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
 /// One `key=value`, of a document or of a `MATCH` assignment. Keys are
@@ -1104,19 +1104,19 @@ pub enum FieldOffset {}
 /// The value is `int`, `string` or `bool`: exactly one is set. They're
 /// fields of their own rather than a union, whose members must be tables,
 /// so an integer is 8 bytes in place instead of a table of its own.
-pub struct Field<'a> {
+pub struct Attribute<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
 
-impl<'a> ::flatbuffers::Follow<'a> for Field<'a> {
-  type Inner = Field<'a>;
+impl<'a> ::flatbuffers::Follow<'a> for Attribute<'a> {
+  type Inner = Attribute<'a>;
   #[inline]
   unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
     Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
   }
 }
 
-impl<'a> Field<'a> {
+impl<'a> Attribute<'a> {
   pub const VT_KEY: ::flatbuffers::VOffsetT = 4;
   pub const VT_INT: ::flatbuffers::VOffsetT = 6;
   pub const VT_STRING: ::flatbuffers::VOffsetT = 8;
@@ -1124,14 +1124,14 @@ impl<'a> Field<'a> {
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
-    Field { _tab: table }
+    Attribute { _tab: table }
   }
   #[allow(unused_mut)]
   pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
     _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
-    args: &'args FieldArgs<'args>
-  ) -> ::flatbuffers::WIPOffset<Field<'bldr>> {
-    let mut builder = FieldBuilder::new(_fbb);
+    args: &'args AttributeArgs<'args>
+  ) -> ::flatbuffers::WIPOffset<Attribute<'bldr>> {
+    let mut builder = AttributeBuilder::new(_fbb);
     if let Some(x) = args.int { builder.add_int(x); }
     if let Some(x) = args.string { builder.add_string(x); }
     if let Some(x) = args.key { builder.add_key(x); }
@@ -1145,32 +1145,32 @@ impl<'a> Field<'a> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Field::VT_KEY, None).unwrap()}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Attribute::VT_KEY, None).unwrap()}
   }
   #[inline]
   pub fn int(&self) -> Option<i64> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<i64>(Field::VT_INT, None)}
+    unsafe { self._tab.get::<i64>(Attribute::VT_INT, None)}
   }
   #[inline]
   pub fn string(&self) -> Option<&'a str> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Field::VT_STRING, None)}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Attribute::VT_STRING, None)}
   }
   #[inline]
   pub fn bool(&self) -> Option<bool> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<bool>(Field::VT_BOOL, None)}
+    unsafe { self._tab.get::<bool>(Attribute::VT_BOOL, None)}
   }
 }
 
-impl ::flatbuffers::Verifiable for Field<'_> {
+impl ::flatbuffers::Verifiable for Attribute<'_> {
   #[inline]
   fn run_verifier(
     v: &mut ::flatbuffers::Verifier, pos: usize
@@ -1184,16 +1184,16 @@ impl ::flatbuffers::Verifiable for Field<'_> {
     Ok(())
   }
 }
-pub struct FieldArgs<'a> {
+pub struct AttributeArgs<'a> {
     pub key: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub int: Option<i64>,
     pub string: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub bool: Option<bool>,
 }
-impl<'a> Default for FieldArgs<'a> {
+impl<'a> Default for AttributeArgs<'a> {
   #[inline]
   fn default() -> Self {
-    FieldArgs {
+    AttributeArgs {
       key: None, // required field
       int: None,
       string: None,
@@ -1202,46 +1202,46 @@ impl<'a> Default for FieldArgs<'a> {
   }
 }
 
-pub struct FieldBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+pub struct AttributeBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
   fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
   start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
 }
-impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> FieldBuilder<'a, 'b, A> {
+impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> AttributeBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_key(&mut self, key: ::flatbuffers::WIPOffset<&'b  str>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Field::VT_KEY, key);
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Attribute::VT_KEY, key);
   }
   #[inline]
   pub fn add_int(&mut self, int: i64) {
-    self.fbb_.push_slot_always::<i64>(Field::VT_INT, int);
+    self.fbb_.push_slot_always::<i64>(Attribute::VT_INT, int);
   }
   #[inline]
   pub fn add_string(&mut self, string: ::flatbuffers::WIPOffset<&'b  str>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Field::VT_STRING, string);
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Attribute::VT_STRING, string);
   }
   #[inline]
   pub fn add_bool(&mut self, bool: bool) {
-    self.fbb_.push_slot_always::<bool>(Field::VT_BOOL, bool);
+    self.fbb_.push_slot_always::<bool>(Attribute::VT_BOOL, bool);
   }
   #[inline]
-  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> FieldBuilder<'a, 'b, A> {
+  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> AttributeBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
-    FieldBuilder {
+    AttributeBuilder {
       fbb_: _fbb,
       start_: start,
     }
   }
   #[inline]
-  pub fn finish(self) -> ::flatbuffers::WIPOffset<Field<'a>> {
+  pub fn finish(self) -> ::flatbuffers::WIPOffset<Attribute<'a>> {
     let o = self.fbb_.end_table(self.start_);
-    self.fbb_.required(o, Field::VT_KEY,"key");
+    self.fbb_.required(o, Attribute::VT_KEY,"key");
     ::flatbuffers::WIPOffset::new(o.value())
   }
 }
 
-impl ::core::fmt::Debug for Field<'_> {
+impl ::core::fmt::Debug for Attribute<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-    let mut ds = f.debug_struct("Field");
+    let mut ds = f.debug_struct("Attribute");
       ds.field("key", &self.key());
       ds.field("int", &self.int());
       ds.field("string", &self.string());
@@ -1249,24 +1249,24 @@ impl ::core::fmt::Debug for Field<'_> {
       ds.finish()
   }
 }
-pub enum IdFieldOffset {}
+pub enum IdAttributeOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
-/// A `Field` named by its id in the space's schema rather than by name:
-/// see `Match.id_fields`.
-pub struct IdField<'a> {
+/// An `Attribute` whose key is its field's id in the space's schema rather
+/// than its name: see `Match.id_attributes`.
+pub struct IdAttribute<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
 
-impl<'a> ::flatbuffers::Follow<'a> for IdField<'a> {
-  type Inner = IdField<'a>;
+impl<'a> ::flatbuffers::Follow<'a> for IdAttribute<'a> {
+  type Inner = IdAttribute<'a>;
   #[inline]
   unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
     Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
   }
 }
 
-impl<'a> IdField<'a> {
+impl<'a> IdAttribute<'a> {
   pub const VT_ID: ::flatbuffers::VOffsetT = 4;
   pub const VT_INT: ::flatbuffers::VOffsetT = 6;
   pub const VT_STRING: ::flatbuffers::VOffsetT = 8;
@@ -1274,14 +1274,14 @@ impl<'a> IdField<'a> {
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
-    IdField { _tab: table }
+    IdAttribute { _tab: table }
   }
   #[allow(unused_mut)]
   pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
     _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
-    args: &'args IdFieldArgs<'args>
-  ) -> ::flatbuffers::WIPOffset<IdField<'bldr>> {
-    let mut builder = IdFieldBuilder::new(_fbb);
+    args: &'args IdAttributeArgs<'args>
+  ) -> ::flatbuffers::WIPOffset<IdAttribute<'bldr>> {
+    let mut builder = IdAttributeBuilder::new(_fbb);
     if let Some(x) = args.int { builder.add_int(x); }
     if let Some(x) = args.string { builder.add_string(x); }
     builder.add_id(args.id);
@@ -1295,32 +1295,32 @@ impl<'a> IdField<'a> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<u32>(IdField::VT_ID, Some(0)).unwrap()}
+    unsafe { self._tab.get::<u32>(IdAttribute::VT_ID, Some(0)).unwrap()}
   }
   #[inline]
   pub fn int(&self) -> Option<i64> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<i64>(IdField::VT_INT, None)}
+    unsafe { self._tab.get::<i64>(IdAttribute::VT_INT, None)}
   }
   #[inline]
   pub fn string(&self) -> Option<&'a str> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(IdField::VT_STRING, None)}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(IdAttribute::VT_STRING, None)}
   }
   #[inline]
   pub fn bool(&self) -> Option<bool> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<bool>(IdField::VT_BOOL, None)}
+    unsafe { self._tab.get::<bool>(IdAttribute::VT_BOOL, None)}
   }
 }
 
-impl ::flatbuffers::Verifiable for IdField<'_> {
+impl ::flatbuffers::Verifiable for IdAttribute<'_> {
   #[inline]
   fn run_verifier(
     v: &mut ::flatbuffers::Verifier, pos: usize
@@ -1334,16 +1334,16 @@ impl ::flatbuffers::Verifiable for IdField<'_> {
     Ok(())
   }
 }
-pub struct IdFieldArgs<'a> {
+pub struct IdAttributeArgs<'a> {
     pub id: u32,
     pub int: Option<i64>,
     pub string: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub bool: Option<bool>,
 }
-impl<'a> Default for IdFieldArgs<'a> {
+impl<'a> Default for IdAttributeArgs<'a> {
   #[inline]
   fn default() -> Self {
-    IdFieldArgs {
+    IdAttributeArgs {
       id: 0,
       int: None,
       string: None,
@@ -1352,45 +1352,45 @@ impl<'a> Default for IdFieldArgs<'a> {
   }
 }
 
-pub struct IdFieldBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+pub struct IdAttributeBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
   fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
   start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
 }
-impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> IdFieldBuilder<'a, 'b, A> {
+impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> IdAttributeBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_id(&mut self, id: u32) {
-    self.fbb_.push_slot::<u32>(IdField::VT_ID, id, 0);
+    self.fbb_.push_slot::<u32>(IdAttribute::VT_ID, id, 0);
   }
   #[inline]
   pub fn add_int(&mut self, int: i64) {
-    self.fbb_.push_slot_always::<i64>(IdField::VT_INT, int);
+    self.fbb_.push_slot_always::<i64>(IdAttribute::VT_INT, int);
   }
   #[inline]
   pub fn add_string(&mut self, string: ::flatbuffers::WIPOffset<&'b  str>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(IdField::VT_STRING, string);
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(IdAttribute::VT_STRING, string);
   }
   #[inline]
   pub fn add_bool(&mut self, bool: bool) {
-    self.fbb_.push_slot_always::<bool>(IdField::VT_BOOL, bool);
+    self.fbb_.push_slot_always::<bool>(IdAttribute::VT_BOOL, bool);
   }
   #[inline]
-  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> IdFieldBuilder<'a, 'b, A> {
+  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> IdAttributeBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
-    IdFieldBuilder {
+    IdAttributeBuilder {
       fbb_: _fbb,
       start_: start,
     }
   }
   #[inline]
-  pub fn finish(self) -> ::flatbuffers::WIPOffset<IdField<'a>> {
+  pub fn finish(self) -> ::flatbuffers::WIPOffset<IdAttribute<'a>> {
     let o = self.fbb_.end_table(self.start_);
     ::flatbuffers::WIPOffset::new(o.value())
   }
 }
 
-impl ::core::fmt::Debug for IdField<'_> {
+impl ::core::fmt::Debug for IdAttribute<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-    let mut ds = f.debug_struct("IdField");
+    let mut ds = f.debug_struct("IdAttribute");
       ds.field("id", &self.id());
       ds.field("int", &self.int());
       ds.field("string", &self.string());
@@ -1401,7 +1401,7 @@ impl ::core::fmt::Debug for IdField<'_> {
 pub enum DocumentOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
-/// What an `INSERT` stores and a `MATCH` returns, fields in written order.
+/// What an `INSERT` stores and a `MATCH` returns, attributes in written order.
 pub struct Document<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
@@ -1415,7 +1415,7 @@ impl<'a> ::flatbuffers::Follow<'a> for Document<'a> {
 }
 
 impl<'a> Document<'a> {
-  pub const VT_FIELDS: ::flatbuffers::VOffsetT = 4;
+  pub const VT_ATTRIBUTES: ::flatbuffers::VOffsetT = 4;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -1427,17 +1427,17 @@ impl<'a> Document<'a> {
     args: &'args DocumentArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Document<'bldr>> {
     let mut builder = DocumentBuilder::new(_fbb);
-    if let Some(x) = args.fields { builder.add_fields(x); }
+    if let Some(x) = args.attributes { builder.add_attributes(x); }
     builder.finish()
   }
 
 
   #[inline]
-  pub fn fields(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>> {
+  pub fn attributes(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field>>>>(Document::VT_FIELDS, None)}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute>>>>(Document::VT_ATTRIBUTES, None)}
   }
 }
 
@@ -1447,19 +1447,19 @@ impl ::flatbuffers::Verifiable for Document<'_> {
     v: &mut ::flatbuffers::Verifier, pos: usize
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Field>>>>("fields", Self::VT_FIELDS, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Attribute>>>>("attributes", Self::VT_ATTRIBUTES, false)?
      .finish();
     Ok(())
   }
 }
 pub struct DocumentArgs<'a> {
-    pub fields: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>>>,
+    pub attributes: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>>>>,
 }
 impl<'a> Default for DocumentArgs<'a> {
   #[inline]
   fn default() -> Self {
     DocumentArgs {
-      fields: None,
+      attributes: None,
     }
   }
 }
@@ -1470,8 +1470,8 @@ pub struct DocumentBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
 }
 impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> DocumentBuilder<'a, 'b, A> {
   #[inline]
-  pub fn add_fields(&mut self, fields: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Field<'b >>>>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Document::VT_FIELDS, fields);
+  pub fn add_attributes(&mut self, attributes: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Attribute<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Document::VT_ATTRIBUTES, attributes);
   }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> DocumentBuilder<'a, 'b, A> {
@@ -1491,7 +1491,7 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> DocumentBuilder<'a, 'b, A> {
 impl ::core::fmt::Debug for Document<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Document");
-      ds.field("fields", &self.fields());
+      ds.field("attributes", &self.attributes());
       ds.finish()
   }
 }
@@ -1615,11 +1615,11 @@ pub enum MatchOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
 /// `MATCH <assignment>`: every document whose expression the assignment
-/// satisfies. The assignment is `fields` and `id_fields` together: a
-/// client sends a field by id if it knows the id, from `Described` or
+/// satisfies. The assignment is `attributes` and `id_attributes` together: a
+/// client sends an attribute by id if it knows the id, from `Described` or
 /// `Inserted`, so the server needn't look its name up, and by name
-/// otherwise. A key may repeat, giving the attribute several values:
-/// `MATCH tag='a', tag='b'` is two fields with the key `tag`.
+/// otherwise. A key may repeat, giving the field several values:
+/// `MATCH tag='a', tag='b'` is two attributes with the key `tag`.
 pub struct Match<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
@@ -1633,8 +1633,8 @@ impl<'a> ::flatbuffers::Follow<'a> for Match<'a> {
 }
 
 impl<'a> Match<'a> {
-  pub const VT_FIELDS: ::flatbuffers::VOffsetT = 4;
-  pub const VT_ID_FIELDS: ::flatbuffers::VOffsetT = 6;
+  pub const VT_ATTRIBUTES: ::flatbuffers::VOffsetT = 4;
+  pub const VT_ID_ATTRIBUTES: ::flatbuffers::VOffsetT = 6;
   pub const VT_EPOCH: ::flatbuffers::VOffsetT = 8;
 
   #[inline]
@@ -1648,29 +1648,29 @@ impl<'a> Match<'a> {
   ) -> ::flatbuffers::WIPOffset<Match<'bldr>> {
     let mut builder = MatchBuilder::new(_fbb);
     if let Some(x) = args.epoch { builder.add_epoch(x); }
-    if let Some(x) = args.id_fields { builder.add_id_fields(x); }
-    if let Some(x) = args.fields { builder.add_fields(x); }
+    if let Some(x) = args.id_attributes { builder.add_id_attributes(x); }
+    if let Some(x) = args.attributes { builder.add_attributes(x); }
     builder.finish()
   }
 
 
-  /// The fields by name.
+  /// The attributes by name.
   #[inline]
-  pub fn fields(&self) -> ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>> {
+  pub fn attributes(&self) -> ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field>>>>(Match::VT_FIELDS, None).unwrap()}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute>>>>(Match::VT_ATTRIBUTES, None).unwrap()}
   }
-  /// The fields by id.
+  /// The attributes by id.
   #[inline]
-  pub fn id_fields(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField<'a>>>> {
+  pub fn id_attributes(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdAttribute<'a>>>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField>>>>(Match::VT_ID_FIELDS, None)}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdAttribute>>>>(Match::VT_ID_ATTRIBUTES, None)}
   }
-  /// The epoch of the space the ids are from, required with `id_fields`.
+  /// The epoch of the space the ids are from, required with `id_attributes`.
   /// A space with another epoch fails the request with `StaleSchema`.
   #[inline]
   pub fn epoch(&self) -> Option<u64> {
@@ -1687,24 +1687,24 @@ impl ::flatbuffers::Verifiable for Match<'_> {
     v: &mut ::flatbuffers::Verifier, pos: usize
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Field>>>>("fields", Self::VT_FIELDS, true)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<IdField>>>>("id_fields", Self::VT_ID_FIELDS, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Attribute>>>>("attributes", Self::VT_ATTRIBUTES, true)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<IdAttribute>>>>("id_attributes", Self::VT_ID_ATTRIBUTES, false)?
      .visit_field::<u64>("epoch", Self::VT_EPOCH, false)?
      .finish();
     Ok(())
   }
 }
 pub struct MatchArgs<'a> {
-    pub fields: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>>>,
-    pub id_fields: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdField<'a>>>>>,
+    pub attributes: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>>>>,
+    pub id_attributes: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<IdAttribute<'a>>>>>,
     pub epoch: Option<u64>,
 }
 impl<'a> Default for MatchArgs<'a> {
   #[inline]
   fn default() -> Self {
     MatchArgs {
-      fields: None, // required field
-      id_fields: None,
+      attributes: None, // required field
+      id_attributes: None,
       epoch: None,
     }
   }
@@ -1716,12 +1716,12 @@ pub struct MatchBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
 }
 impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> MatchBuilder<'a, 'b, A> {
   #[inline]
-  pub fn add_fields(&mut self, fields: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Field<'b >>>>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_FIELDS, fields);
+  pub fn add_attributes(&mut self, attributes: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Attribute<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_ATTRIBUTES, attributes);
   }
   #[inline]
-  pub fn add_id_fields(&mut self, id_fields: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<IdField<'b >>>>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_ID_FIELDS, id_fields);
+  pub fn add_id_attributes(&mut self, id_attributes: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<IdAttribute<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Match::VT_ID_ATTRIBUTES, id_attributes);
   }
   #[inline]
   pub fn add_epoch(&mut self, epoch: u64) {
@@ -1738,7 +1738,7 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> MatchBuilder<'a, 'b, A> {
   #[inline]
   pub fn finish(self) -> ::flatbuffers::WIPOffset<Match<'a>> {
     let o = self.fbb_.end_table(self.start_);
-    self.fbb_.required(o, Match::VT_FIELDS,"fields");
+    self.fbb_.required(o, Match::VT_ATTRIBUTES,"attributes");
     ::flatbuffers::WIPOffset::new(o.value())
   }
 }
@@ -1746,8 +1746,8 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> MatchBuilder<'a, 'b, A> {
 impl ::core::fmt::Debug for Match<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Match");
-      ds.field("fields", &self.fields());
-      ds.field("id_fields", &self.id_fields());
+      ds.field("attributes", &self.attributes());
+      ds.field("id_attributes", &self.id_attributes());
       ds.field("epoch", &self.epoch());
       ds.finish()
   }
@@ -1796,7 +1796,7 @@ impl<'a> Describe<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Describe::VT_SPACE, None)}
   }
-  /// Only the attributes with this id or a later one: a client that knows
+  /// Only the fields with this id or a later one: a client that knows
   /// ids up to `from - 1` asks for the rest. 0, all of them, from text and
   /// from clients older than the field.
   #[inline]
@@ -2236,15 +2236,15 @@ impl<'a> Inserted<'a> {
   }
 
 
-  /// The attributes the `INSERT` added to the space's schema, with their
+  /// The fields the `INSERT` added to the space's schema, with their
   /// ids, so a client learns them without a `DESCRIBE`. Empty or absent if
   /// it added none.
   #[inline]
-  pub fn added(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>>> {
+  pub fn added(&self) -> Option<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute>>>>(Inserted::VT_ADDED, None)}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field>>>>(Inserted::VT_ADDED, None)}
   }
 }
 
@@ -2254,13 +2254,13 @@ impl ::flatbuffers::Verifiable for Inserted<'_> {
     v: &mut ::flatbuffers::Verifier, pos: usize
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Attribute>>>>("added", Self::VT_ADDED, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Field>>>>("added", Self::VT_ADDED, false)?
      .finish();
     Ok(())
   }
 }
 pub struct InsertedArgs<'a> {
-    pub added: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>>>>,
+    pub added: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>>>,
 }
 impl<'a> Default for InsertedArgs<'a> {
   #[inline]
@@ -2277,7 +2277,7 @@ pub struct InsertedBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
 }
 impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> InsertedBuilder<'a, 'b, A> {
   #[inline]
-  pub fn add_added(&mut self, added: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Attribute<'b >>>>) {
+  pub fn add_added(&mut self, added: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Field<'b >>>>) {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Inserted::VT_ADDED, added);
   }
   #[inline]
@@ -2401,37 +2401,37 @@ impl ::core::fmt::Debug for Documents<'_> {
       ds.finish()
   }
 }
-pub enum AttributeOffset {}
+pub enum FieldOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
-/// One attribute of a space's schema.
-pub struct Attribute<'a> {
+/// One field of a space's schema.
+pub struct Field<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
 
-impl<'a> ::flatbuffers::Follow<'a> for Attribute<'a> {
-  type Inner = Attribute<'a>;
+impl<'a> ::flatbuffers::Follow<'a> for Field<'a> {
+  type Inner = Field<'a>;
   #[inline]
   unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
     Self { _tab: unsafe { ::flatbuffers::Table::new(buf, loc) } }
   }
 }
 
-impl<'a> Attribute<'a> {
+impl<'a> Field<'a> {
   pub const VT_NAME: ::flatbuffers::VOffsetT = 4;
   pub const VT_KIND: ::flatbuffers::VOffsetT = 6;
   pub const VT_ID: ::flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
-    Attribute { _tab: table }
+    Field { _tab: table }
   }
   #[allow(unused_mut)]
   pub fn create<'bldr: 'args, 'args: 'mut_bldr, 'mut_bldr, A: ::flatbuffers::Allocator + 'bldr>(
     _fbb: &'mut_bldr mut ::flatbuffers::FlatBufferBuilder<'bldr, A>,
-    args: &'args AttributeArgs<'args>
-  ) -> ::flatbuffers::WIPOffset<Attribute<'bldr>> {
-    let mut builder = AttributeBuilder::new(_fbb);
+    args: &'args FieldArgs<'args>
+  ) -> ::flatbuffers::WIPOffset<Field<'bldr>> {
+    let mut builder = FieldBuilder::new(_fbb);
     builder.add_id(args.id);
     if let Some(x) = args.name { builder.add_name(x); }
     builder.add_kind(args.kind);
@@ -2444,14 +2444,14 @@ impl<'a> Attribute<'a> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Attribute::VT_NAME, None).unwrap()}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Field::VT_NAME, None).unwrap()}
   }
   #[inline]
-  pub fn kind(&self) -> AttributeType {
+  pub fn kind(&self) -> FieldType {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<AttributeType>(Attribute::VT_KIND, Some(AttributeType::String)).unwrap()}
+    unsafe { self._tab.get::<FieldType>(Field::VT_KIND, Some(FieldType::String)).unwrap()}
   }
   /// Its number in the space's schema. The schema only grows, so an id
   /// keeps its meaning for as long as the space's `epoch` stays the same.
@@ -2460,75 +2460,75 @@ impl<'a> Attribute<'a> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<u32>(Attribute::VT_ID, Some(0)).unwrap()}
+    unsafe { self._tab.get::<u32>(Field::VT_ID, Some(0)).unwrap()}
   }
 }
 
-impl ::flatbuffers::Verifiable for Attribute<'_> {
+impl ::flatbuffers::Verifiable for Field<'_> {
   #[inline]
   fn run_verifier(
     v: &mut ::flatbuffers::Verifier, pos: usize
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("name", Self::VT_NAME, true)?
-     .visit_field::<AttributeType>("kind", Self::VT_KIND, false)?
+     .visit_field::<FieldType>("kind", Self::VT_KIND, false)?
      .visit_field::<u32>("id", Self::VT_ID, false)?
      .finish();
     Ok(())
   }
 }
-pub struct AttributeArgs<'a> {
+pub struct FieldArgs<'a> {
     pub name: Option<::flatbuffers::WIPOffset<&'a str>>,
-    pub kind: AttributeType,
+    pub kind: FieldType,
     pub id: u32,
 }
-impl<'a> Default for AttributeArgs<'a> {
+impl<'a> Default for FieldArgs<'a> {
   #[inline]
   fn default() -> Self {
-    AttributeArgs {
+    FieldArgs {
       name: None, // required field
-      kind: AttributeType::String,
+      kind: FieldType::String,
       id: 0,
     }
   }
 }
 
-pub struct AttributeBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
+pub struct FieldBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
   fbb_: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>,
   start_: ::flatbuffers::WIPOffset<::flatbuffers::TableUnfinishedWIPOffset>,
 }
-impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> AttributeBuilder<'a, 'b, A> {
+impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> FieldBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_name(&mut self, name: ::flatbuffers::WIPOffset<&'b  str>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Attribute::VT_NAME, name);
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Field::VT_NAME, name);
   }
   #[inline]
-  pub fn add_kind(&mut self, kind: AttributeType) {
-    self.fbb_.push_slot::<AttributeType>(Attribute::VT_KIND, kind, AttributeType::String);
+  pub fn add_kind(&mut self, kind: FieldType) {
+    self.fbb_.push_slot::<FieldType>(Field::VT_KIND, kind, FieldType::String);
   }
   #[inline]
   pub fn add_id(&mut self, id: u32) {
-    self.fbb_.push_slot::<u32>(Attribute::VT_ID, id, 0);
+    self.fbb_.push_slot::<u32>(Field::VT_ID, id, 0);
   }
   #[inline]
-  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> AttributeBuilder<'a, 'b, A> {
+  pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> FieldBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
-    AttributeBuilder {
+    FieldBuilder {
       fbb_: _fbb,
       start_: start,
     }
   }
   #[inline]
-  pub fn finish(self) -> ::flatbuffers::WIPOffset<Attribute<'a>> {
+  pub fn finish(self) -> ::flatbuffers::WIPOffset<Field<'a>> {
     let o = self.fbb_.end_table(self.start_);
-    self.fbb_.required(o, Attribute::VT_NAME,"name");
+    self.fbb_.required(o, Field::VT_NAME,"name");
     ::flatbuffers::WIPOffset::new(o.value())
   }
 }
 
-impl ::core::fmt::Debug for Attribute<'_> {
+impl ::core::fmt::Debug for Field<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-    let mut ds = f.debug_struct("Attribute");
+    let mut ds = f.debug_struct("Field");
       ds.field("name", &self.name());
       ds.field("kind", &self.kind());
       ds.field("id", &self.id());
@@ -2538,7 +2538,7 @@ impl ::core::fmt::Debug for Attribute<'_> {
 pub enum DescribedOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
-/// A `DESCRIBE`: the space's attributes from `Describe.from` on, in id
+/// A `DESCRIBE`: the space's fields from `Describe.from` on, in id
 /// order. Servers older than `Describe.from` send all of them, by name.
 pub struct Described<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
@@ -2553,7 +2553,7 @@ impl<'a> ::flatbuffers::Follow<'a> for Described<'a> {
 }
 
 impl<'a> Described<'a> {
-  pub const VT_ATTRIBUTES: ::flatbuffers::VOffsetT = 4;
+  pub const VT_FIELDS: ::flatbuffers::VOffsetT = 4;
   pub const VT_EPOCH: ::flatbuffers::VOffsetT = 6;
 
   #[inline]
@@ -2567,17 +2567,17 @@ impl<'a> Described<'a> {
   ) -> ::flatbuffers::WIPOffset<Described<'bldr>> {
     let mut builder = DescribedBuilder::new(_fbb);
     builder.add_epoch(args.epoch);
-    if let Some(x) = args.attributes { builder.add_attributes(x); }
+    if let Some(x) = args.fields { builder.add_fields(x); }
     builder.finish()
   }
 
 
   #[inline]
-  pub fn attributes(&self) -> ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>> {
+  pub fn fields(&self) -> ::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute>>>>(Described::VT_ATTRIBUTES, None).unwrap()}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field>>>>(Described::VT_FIELDS, None).unwrap()}
   }
   /// Picked at random when the space is created, so a client can tell a
   /// recreated space, whose ids mean something else, from the one it knew.
@@ -2597,21 +2597,21 @@ impl ::flatbuffers::Verifiable for Described<'_> {
     v: &mut ::flatbuffers::Verifier, pos: usize
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Attribute>>>>("attributes", Self::VT_ATTRIBUTES, true)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<Field>>>>("fields", Self::VT_FIELDS, true)?
      .visit_field::<u64>("epoch", Self::VT_EPOCH, false)?
      .finish();
     Ok(())
   }
 }
 pub struct DescribedArgs<'a> {
-    pub attributes: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Attribute<'a>>>>>,
+    pub fields: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<Field<'a>>>>>,
     pub epoch: u64,
 }
 impl<'a> Default for DescribedArgs<'a> {
   #[inline]
   fn default() -> Self {
     DescribedArgs {
-      attributes: None, // required field
+      fields: None, // required field
       epoch: 0,
     }
   }
@@ -2623,8 +2623,8 @@ pub struct DescribedBuilder<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> {
 }
 impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> DescribedBuilder<'a, 'b, A> {
   #[inline]
-  pub fn add_attributes(&mut self, attributes: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Attribute<'b >>>>) {
-    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Described::VT_ATTRIBUTES, attributes);
+  pub fn add_fields(&mut self, fields: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , ::flatbuffers::ForwardsUOffset<Field<'b >>>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Described::VT_FIELDS, fields);
   }
   #[inline]
   pub fn add_epoch(&mut self, epoch: u64) {
@@ -2641,7 +2641,7 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> DescribedBuilder<'a, 'b, A> {
   #[inline]
   pub fn finish(self) -> ::flatbuffers::WIPOffset<Described<'a>> {
     let o = self.fbb_.end_table(self.start_);
-    self.fbb_.required(o, Described::VT_ATTRIBUTES,"attributes");
+    self.fbb_.required(o, Described::VT_FIELDS,"fields");
     ::flatbuffers::WIPOffset::new(o.value())
   }
 }
@@ -2649,7 +2649,7 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> DescribedBuilder<'a, 'b, A> {
 impl ::core::fmt::Debug for Described<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Described");
-      ds.field("attributes", &self.attributes());
+      ds.field("fields", &self.fields());
       ds.field("epoch", &self.epoch());
       ds.finish()
   }

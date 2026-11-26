@@ -19,7 +19,7 @@ with this grammar's tokens, then parsed with the
 There are three commands. `INSERT` stores a **document** under a boolean
 expression. `MATCH` takes an **assignment** and returns every stored document
 whose expression it satisfies. `DESCRIBE` prints a space's **schema**: the
-type of each attribute its expressions have used.
+type of each field its expressions have used.
 
 ```text
 INSERT city IN {'NYC', 'ATL'} AND age = 25 MATCHING {id=8}
@@ -33,7 +33,7 @@ A command may end with `;`. Each parse reads exactly one command.
 ## EBNF
 
 ISO/W3C-style EBNF. Terminals are quoted; regular expressions give the lexical
-form of `field`, `int`, and `str`. LALRPOP's default lexer skips whitespace
+form of `name`, `int`, and `str`. LALRPOP's default lexer skips whitespace
 between tokens.
 
 ```ebnf
@@ -45,26 +45,26 @@ match       ::= "MATCH" assignment ;
 
 describe    ::= "DESCRIBE" [ space ] ;
 
-space       ::= field ;
+space       ::= name ;
 
 expr_source ::= expr_token { expr_token } ;
 
-expr_token  ::= field | int | str
+expr_token  ::= name | int | str
               | "AND" | "OR" | "NOT" | "IN" | "TRUE" | "FALSE"
               | "(" | ")" | "{" | "}" | ","
               | "=" | "!=" | "<" | "<=" | ">" | ">=" | "-" ;
 
-document    ::= "{" fields "}" ;
+document    ::= "{" attributes "}" ;
 
-assignment  ::= "{" fields "}" ;
+assignment  ::= "{" attributes "}" ;
 
-fields      ::= { field_value [ "," ] } ;
+attributes  ::= { attribute [ "," ] } ;
 
-field_value ::= field "=" value ;
+attribute   ::= name "=" value ;
 
 value       ::= int | str | "TRUE" | "FALSE" ;
 
-field       ::= /[a-zA-Z_][a-zA-Z0-9_]*/ ;
+name        ::= /[a-zA-Z_][a-zA-Z0-9_]*/ ;
 int         ::= [ "-" ] /[0-9]+/ ;
 str         ::= /'[^']*'/ ;
 ```
@@ -107,7 +107,7 @@ flowchart LR
 
 ### describe
 
-A space is named like a field.
+A space is a `name`, as a field is.
 
 ```mermaid
 flowchart LR
@@ -130,7 +130,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    s(( )) --> f[field] --> e(( ))
+    s(( )) --> n[name] --> e(( ))
     s --> i[int] --> e
     s --> st[str] --> e
     s --> kw(["AND · OR · NOT · IN"]) --> e
@@ -142,40 +142,43 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    s(( )) --> o(["{"]) --> f[fields] --> c(["}"]) --> e(( ))
+    s(( )) --> o(["{"]) --> f[attributes] --> c(["}"]) --> e(( ))
 ```
 
 ### assignment
 
-Same shape as `document`; only the meaning of a repeated field differs (see
+Same shape as `document`; only the meaning of a repeated attribute differs (see
 [Semantics](#semantics)).
 
 ```mermaid
 flowchart LR
-    s(( )) --> o(["{"]) --> f[fields] --> c(["}"]) --> e(( ))
+    s(( )) --> o(["{"]) --> f[attributes] --> c(["}"]) --> e(( ))
 ```
 
-### fields
+### attributes
 
-Zero or more `field_value`s, each optionally followed by a comma. Both
+Zero or more `attribute`s, each optionally followed by a comma. Both
 `{id=3, age=4}` and `{city='NYC' age=25}` are accepted, as is a trailing comma.
 
 ```mermaid
 flowchart LR
     s(( )) --> e(( ))
-    s --> fv[field_value]
-    fv --> e
-    fv --> comma([","])
+    s --> f[attribute]
+    f --> e
+    f --> comma([","])
     comma --> e
-    comma --> fv
-    fv --> fv
+    comma --> f
+    f --> f
 ```
 
-### field_value
+### attribute
+
+One `key=value`. The key is a `name`: in an assignment, the field it
+gives a value.
 
 ```mermaid
 flowchart LR
-    s(( )) --> f[field] --> eq(["="]) --> v[value] --> e(( ))
+    s(( )) --> n[name] --> eq(["="]) --> v[value] --> e(( ))
 ```
 
 ### value
@@ -193,7 +196,7 @@ flowchart LR
 These mirror the boolean expression grammar's, for documents and
 assignments.
 
-`field`:
+`name`:
 
 ```mermaid
 flowchart LR
@@ -235,26 +238,26 @@ The parts map as follows:
 | Syntax        | Result                                                            |
 |---------------|-------------------------------------------------------------------|
 | `expr_source` | its exact source text, from the first token to the last           |
-| `document`    | `Document`, fields in the order written                           |
-| `assignment`  | `Vec<KeyValue<&str>>`, fields in the order written                |
+| `document`    | `Document`, attributes in the order written                           |
+| `assignment`  | `Vec<KeyValue<&str>>`, attributes in the order written                |
 | `int`         | `Value::Integer`                                                  |
 | `str`         | `Value::String`, without the quotes                               |
 
-A repeated key means different things in the two field lists:
+A repeated key means different things in the two attribute lists:
 
 | Where        | `{tag='a' tag='b'}`                                        |
 |--------------|------------------------------------------------------------|
-| `document`   | error: `CommandError::DuplicateField`, naming `tag`        |
-| `assignment` | a multi-valued attribute: `tag` has both `'a'` and `'b'`   |
+| `document`   | error: `CommandError::DuplicateAttribute`, naming `tag`        |
+| `assignment` | a multi-valued field: `tag` has both `'a'` and `'b'`   |
 
 ### What `DESCRIBE` prints
 
-A space's schema gives each attribute one type, `integer`, `string` or
+A space's schema gives each field one type, `integer`, `string` or
 `boolean`. It
-starts empty and grows as `INSERT`s name new attributes; an `INSERT` that
-compares an attribute with values of another type is rejected. `DESCRIBE`
+starts empty and grows as `INSERT`s name new fields; an `INSERT` that
+compares a field with values of another type is rejected. `DESCRIBE`
 prints the schema of the session's space, or of the space it names, with
-attributes in name order:
+fields in name order:
 
 ```text
 default> INSERT city='NYC' AND age=25 MATCHING {id=3}
@@ -275,7 +278,7 @@ space nothing has opened is an error, `no space named name`.
 
 - **Keywords are uppercase and reserved.** `INSERT`, `MATCH`, `MATCHING`,
   `DESCRIBE`, `AND`, `OR`, `NOT`, `IN`, `TRUE`, and `FALSE` are all tokens of this grammar, so
-  none of them can be a field name in a document or assignment, or a space
+  none of them can be a key in a document or assignment, or a space
   name. `INSERT`, `MATCH`, `MATCHING`, and `DESCRIBE` also can't appear inside
   an `INSERT` expression.
 - **The expression is lexed, then parsed.** Any run of `expr_token`s ends the
@@ -287,7 +290,7 @@ space nothing has opened is an error, `no space named name`.
   (`CommandError::Expr` for the expression grammar's own errors), with
   positions in the command.
 - **Values** are integers, strings and booleans (`TRUE`, `FALSE`). Sets such as `{1, 2}` can't be a
-  document or assignment value; repeat the attribute in an assignment instead.
+  document or assignment value; repeat the field in an assignment instead.
 - **Integers** are non-negative decimal `i64` values. A literal that overflows
   `i64` is a parse error (`CommandError::IntegerOverflow`). `-` is only a
   token inside an expression.

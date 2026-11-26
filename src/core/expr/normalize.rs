@@ -599,7 +599,7 @@ mod tests {
 
     const KEYS: [&str; 3] = ["a", "b", "c"];
 
-    /// Multi-valued: each attribute maps to zero or more values.
+    /// Multi-valued: each field maps to zero or more values.
     type Assignment = HashMap<&'static str, Vec<i64>>;
 
     /// Values from `1..=3`; one term in three also holds a range over

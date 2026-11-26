@@ -124,8 +124,8 @@ flowchart LR
 
 ### clause
 
-A clause always pairs exactly one field with values; the field may be written
-on either side of `=`, `!=` or an ordering comparison. A field alone is
+A clause always pairs exactly one field with values; the field may be
+written on either side of `=`, `!=` or an ordering comparison. A field alone is
 shorthand for `field = TRUE`.
 
 ```mermaid
@@ -262,10 +262,10 @@ membership in a range of integers:
 ## Lexical notes and limitations
 
 - **Keywords are uppercase and reserved.** `AND`, `OR`, `NOT`, `IN`, `TRUE`
-  and `FALSE` must be written in uppercase. Lowercase `and` lexes as a field
-  name and is a syntax error, and `True` is a field. Because LALRPOP gives
-  literal tokens priority over regex tokens, these words can't be used as
-  field names.
+  and `FALSE` must be written in uppercase. Lowercase `and` lexes as an
+  field name and is a syntax error, and `True` is a field. Because
+  LALRPOP gives literal tokens priority over regex tokens, these words can't
+  be used as field names.
 - **Booleans** are `TRUE` and `FALSE`, a type of their own: `TRUE` is
   neither `1` nor `'TRUE'`. A field alone, as in `done AND NOT late`, is
   `done = TRUE AND NOT late = TRUE`. `NOT late` excludes `late = TRUE`, so
@@ -290,7 +290,7 @@ membership in a range of integers:
   nothing satisfies, such as `age > 9223372036854775807`, is `age IN {}`.
 - **Comparisons on one field aren't intersected.** `age > 20 AND age < 30`
   is two ranges, `[21, MAX]` and `[MIN, 29]`, each needing some value of
-  `age`, so a document with `age=10` and `age=40` satisfies it, just as
+  `age`, so an assignment with `age=10` and `age=40` satisfies it, just as
   `tag = 'a' AND tag = 'b'` needs two values. `NOT age > 20` is
   `age NotIn [21, MAX]`, so it also holds when `age` is missing.
 

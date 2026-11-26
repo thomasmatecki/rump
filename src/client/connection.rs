@@ -95,7 +95,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     /// Sends `command` and returns the server's reply, read in place from
     /// the connection's buffer until the next request.
     ///
-    /// A `MATCH` sends the fields whose ids the connection knows by id. If
+    /// A `MATCH` sends each attribute whose field's id the connection knows
+    /// by id. If
     /// the server says they're stale, as after a restart, the connection
     /// learns the space's ids again and resends the command with those.
     pub async fn request(

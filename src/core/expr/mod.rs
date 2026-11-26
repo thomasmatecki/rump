@@ -33,8 +33,8 @@ lalrpop_mod!(
 pub type Error<'i> = ParseError<usize, Tok<'i>, ExprError>;
 
 /// `field op value` as a term, for the grammar, or an error if `value` is a
-/// string or a boolean: only integers are ordered. `clause` is the comparison as
-/// written.
+/// string or a boolean: only integers are ordered. `clause` is the comparison
+/// as written.
 fn comparison_term<'i>(
     field: String,
     op: Comparison,

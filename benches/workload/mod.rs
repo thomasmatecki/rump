@@ -86,7 +86,7 @@ impl Rng {
 }
 
 /// Key number `k` as the index sees it.
-pub fn field(k: usize) -> FieldId {
+pub fn id(k: usize) -> FieldId {
     FieldId::new(k as u32)
 }
 
@@ -132,7 +132,7 @@ pub fn conjunctions<K: Key>(
 /// fewer than a quarter repeat.
 pub fn repeated_conjunctions(n: usize) -> Vec<Conjunction<FieldId>> {
     let mut rng = Rng(0x5eed_0003);
-    conjunctions(n, field)
+    conjunctions(n, id)
         .into_iter()
         .map(|c| {
             let first = c.terms().iter().find(|t| !t.negated).cloned();
@@ -177,7 +177,7 @@ pub fn assignments<K: Clone>(
 /// Every key at its most common values, so every line is a long list.
 pub fn hot_assignment() -> Vec<KeyValue<'static, FieldId>> {
     (0..8)
-        .flat_map(|k| [0, 1].map(|v| KeyValue::new(field(k), v)))
+        .flat_map(|k| [0, 1].map(|v| KeyValue::new(id(k), v)))
         .collect()
 }
 
@@ -186,8 +186,8 @@ pub fn hot_assignment() -> Vec<KeyValue<'static, FieldId>> {
 /// beats stepping.
 pub fn skewed_assignment() -> Vec<KeyValue<'static, FieldId>> {
     vec![
-        KeyValue::new(field(0), 0),
-        KeyValue::new(field(1), VALUES as i64 - 1),
+        KeyValue::new(id(0), 0),
+        KeyValue::new(id(1), VALUES as i64 - 1),
     ]
 }
 
@@ -260,15 +260,15 @@ pub fn insert_text(i: usize, c: &Conjunction<String>) -> String {
 
 /// `MATCH {k3=1 k3=5 k7=2}`.
 pub fn match_text(a: &[KeyValue<'_, String>]) -> String {
-    let fields: Vec<String> = a
+    let attributes: Vec<String> = a
         .iter()
         .map(|kv| format!("{}={}", kv.key, kv.value))
         .collect();
-    format!("MATCH {{{}}}", fields.join(" "))
+    format!("MATCH {{{}}}", attributes.join(" "))
 }
 
 /// The client's half of a request: parses a command line and encodes it
-/// for the wire, as `rump`'s shell does before sending it. Every field goes
+/// for the wire, as `rump`'s shell does before sending it. Every attribute goes
 /// by name, as from a client that hasn't cached ids.
 pub fn request(parser: &CommandParser, text: &str) -> Vec<u8> {
     let command = parser.parse_str(text).expect("valid command");

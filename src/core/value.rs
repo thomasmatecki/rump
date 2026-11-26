@@ -1,4 +1,4 @@
-//! Attribute values, shared by assignments, documents and expressions.
+//! Field values, shared by assignments, documents and expressions.
 
 use std::fmt;
 use std::hash::{Hash, Hasher};

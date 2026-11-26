@@ -1,4 +1,4 @@
-//! One query: the assignment's posting lists, grouped by attribute, and the
+//! One query: the assignment's posting lists, grouped by field, and the
 //! iterator that scans them one bucket at a time.
 
 use super::match_list::{CursorPool, MatchLine, MatchList};
@@ -16,13 +16,13 @@ pub(super) struct KeyPostings<'a, K> {
 }
 
 /// The key-value pairs of an assignment that an index contains, in groups
-/// by attribute.
+/// by field.
 ///
 /// Each pair has its posting lists, one list for each conjunction size. The
 /// index has no postings for the other pairs of the assignment, so they are
 /// not in a group.
 ///
-/// The pairs are in key order. Thus, the values of one attribute are next to
+/// The pairs are in key order. Thus, the values of one field are next to
 /// each other, and [`iter`](Self::iter) finds each group with one scan.
 ///
 /// [`new`](Self::new) makes the groups one time for each query. It does all
@@ -42,19 +42,19 @@ impl<'a, K: Key> KeyGroups<'a, K> {
         for kv in assignment {
             index.push_postings(kv, &mut kvs);
         }
-        // Stable, so an attribute's values keep their order.
+        // Stable, so a field's values keep their order.
         kvs.sort_by_key(|p| (p.key, p.ordinal));
         Self(kvs)
     }
 
-    /// One slice per (attribute, ordinal): each `∈` term on a key gets its
+    /// One slice per (field, ordinal): each `∈` term on a key gets its
     /// own line.
     fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a, K>]> {
         self.0
             .chunk_by(|a, b| (a.key, a.ordinal) == (b.key, b.ordinal))
     }
 
-    /// Number of groups: distinct attributes, counting each `∈` term on a
+    /// Number of groups: distinct fields, counting each `∈` term on a
     /// repeated key.
     pub(super) fn len(&self) -> usize {
         self.iter().count()
@@ -68,25 +68,25 @@ pub struct MatchIter<'a, K> {
     /// The index being queried. Borrowed for the whole query, so it can't
     /// change until the iterator is dropped. Read for its `zero` list.
     index: &'a ConjunctionIndex<K>,
-    /// The assignment's attributes that the index knows, each with its
+    /// The assignment's fields that the index knows, each with its
     /// posting lists by size. Built once in `new`, by the query's only hash
     /// lookups; every bucket reads it again.
     groups: KeyGroups<'a, K>,
     /// The `k` of the bucket `next` starts once `current` runs out.
     next_size: usize,
-    /// The last `k` to scan: the smaller of the number of attributes and
-    /// the largest `k` in the index. A conjunction needing more attributes
+    /// The last `k` to scan: the smaller of the number of fields and
+    /// the largest `k` in the index. A conjunction needing more fields
     /// than the assignment has can't match.
     max_size: usize,
-    /// At most one line per attribute, plus `zero`. Each bucket reserves
+    /// At most one line per field, plus `zero`. Each bucket reserves
     /// this much for its lines and order, so only the first bucket
     /// allocates them.
     lines_capacity: usize,
-    /// Scratch for `push_lines`: one attribute's non-empty lists in the
-    /// bucket being built. Reused for every attribute and bucket.
+    /// Scratch for `push_lines`: one field's non-empty lists in the
+    /// bucket being built. Reused for every field and bucket.
     lists: Vec<&'a [PostingEntry]>,
     /// Spare cursor buffers for `Merged` lines, handed back between
-    /// buckets so each attribute with several values allocates its buffer
+    /// buckets so each field with several values allocates its buffer
     /// once per query.
     pool: CursorPool<'a>,
     /// The bucket being scanned. Starts as an empty bucket that yields
@@ -156,7 +156,7 @@ impl<'a, K: Key> MatchIter<'a, K> {
         self.current = MatchList::with_buffers(size, lines, order);
     }
 
-    /// Pushes the lines for bucket `size` (`k`): one per attribute with a posting
+    /// Pushes the lines for bucket `size` (`k`): one per field with a posting
     /// list there, plus `zero` in bucket 0. Every assignment satisfies
     /// `zero`: it counts as the one line a size-0 conjunction needs, and the
     /// assignment's lines can only knock conjunctions out of it with negated
@@ -165,8 +165,8 @@ impl<'a, K: Key> MatchIter<'a, K> {
     /// `lists` is scratch, reused across buckets, and merged lines take
     /// their cursor buffers from `pool`.
     fn push_lines(&mut self, size: usize, lines: &mut Vec<MatchLine<'a>>) {
-        // One match line per attribute, not per (key, value): `k` counts
-        // attributes, so several values of one attribute must not satisfy it
+        // One match line per field, not per (key, value): `k` counts
+        // fields, so several values of one field must not satisfy it
         // alone.
         for group in self.groups.iter() {
             self.lists.clear();

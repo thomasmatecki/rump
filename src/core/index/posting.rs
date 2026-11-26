@@ -89,14 +89,15 @@ pub type PostingList = Vec<PostingEntry>;
 /// A query matching `tag=b` gets a line from each, as the conjunction's
 /// size, 2, requires.
 ///
-/// A range posts each of its blocks (see [`blocks`](super::range::blocks)) as a value: at
-/// shift 0 the integer itself, the same key as `field = v`, and above it the
-/// block's prefix, so `age ∈ [16, 31]` is `(age, 0, 4, prefix of 16)`.
+/// A range posts each of its blocks (see [`blocks`](super::range::blocks)) as a
+/// value: at shift 0 the integer itself, the same key as `field = v`, and
+/// above it the block's prefix, so `age ∈ [16, 31]` is `(age, 0, 4, prefix of
+/// 16)`.
 ///
 /// The ordinal is part of the key, not an index into the entry, so an entry
-/// stays small (56 B with a [`FieldId`](crate::core::schema::FieldId) key)
-/// and the common case, a key no conjunction repeats, takes one lookup. The
-/// ordinal is a `u16` so the shift fits beside a `FieldId` key without
+/// stays small (56 B with a [`FieldId`](crate::core::schema::FieldId)
+/// key) and the common case, a key no conjunction repeats, takes one lookup.
+/// The ordinal is a `u16` so the shift fits beside a `FieldId` key without
 /// growing the key past 32 bytes.
 ///
 /// Hashes as its [`PostingKeyRef`]: the fields hash in the same order, and
@@ -133,8 +134,8 @@ const _: () = assert!(size_of::<PostingKeyRef<'_, u32>>() == 32);
 /// with it in the hot path, building an index took 40% longer.
 ///
 /// A boolean can't meet an integer it equals, because posting keys are per
-/// field and a field has one type: a space rejects an `INSERT` or `MATCH`
-/// value of another type before it reaches the index. Code that indexes
+/// field and a field has one type: a space rejects an `INSERT` or
+/// `MATCH` value of another type before it reaches the index. Code that indexes
 /// without a space's schema must keep each key's values to one type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum IndexValueRef<'a> {

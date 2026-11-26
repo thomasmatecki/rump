@@ -32,7 +32,7 @@ pub enum Command<'a> {
         document: Document,
     },
     /// `MATCH <assignment>`: every document whose expression `assignment`
-    /// satisfies. An attribute may repeat, giving it several values.
+    /// satisfies. A key may repeat, giving its field several values.
     Match {
         assignment: Vec<KeyValue<'a, &'a str>>,
     },

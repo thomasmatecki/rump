@@ -10,15 +10,15 @@ use crate::core::expr::ast::BooleanExpr;
 use crate::core::lexer::Tok;
 use crate::core::schema::FieldId;
 
-/// A field of a `MATCH`, by its name or, from a client that caches them,
-/// by the id the space gave it.
+/// How an attribute of a `MATCH` names its field: by name or, from a client
+/// that caches them, by the id the space gave it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FieldRef<'a> {
     Name(&'a str),
     Id(FieldId),
 }
 
-/// A command, with the fields the text leaves out. A `MATCH` borrows its
+/// A command, with what the text leaves out. A `MATCH` borrows its
 /// names and values; an `INSERT` owns its expression and document, which
 /// the server stores.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,7 +28,7 @@ pub enum Request<'a> {
         expr: BooleanExpr<String>,
         document: Document,
     },
-    /// See [`Command::Match`]. A field by id needs `epoch`, the epoch of
+    /// See [`Command::Match`]. An attribute by id needs `epoch`, the epoch of
     /// the space its id is from.
     Match {
         assignment: Vec<KeyValue<'a, FieldRef<'a>>>,
@@ -54,7 +54,7 @@ impl Request<'_> {
     }
 }
 
-/// `command` as text sends it: every field by name, all of a schema.
+/// `command` as text sends it: every attribute by name, all of a schema.
 impl<'a> From<Command<'a>> for Request<'a> {
     fn from(command: Command<'a>) -> Self {
         match command {

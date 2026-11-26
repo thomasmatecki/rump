@@ -103,25 +103,25 @@ table Expr {
 /// The value is `int`, `string` or `bool`: exactly one is set. They're
 /// fields of their own rather than a union, whose members must be tables,
 /// so an integer is 8 bytes in place instead of a table of its own.
-table Field {
+table Attribute {
   key: string (required);
   int: long = null;
   string: string;
   bool: bool = null;
 }
 
-/// A `Field` named by its id in the space's schema rather than by name:
-/// see `Match.id_fields`.
-table IdField {
+/// An `Attribute` whose key is its field's id in the space's schema rather
+/// than its name: see `Match.id_attributes`.
+table IdAttribute {
   id: uint;
   int: long = null;
   string: string;
   bool: bool = null;
 }
 
-/// What an `INSERT` stores and a `MATCH` returns, fields in written order.
+/// What an `INSERT` stores and a `MATCH` returns, attributes in written order.
 table Document {
-  fields: [Field];
+  attributes: [Attribute];
 }
 
 // ---- Commands --------------------------------------------------------
@@ -133,17 +133,17 @@ table Insert {
 }
 
 /// `MATCH <assignment>`: every document whose expression the assignment
-/// satisfies. The assignment is `fields` and `id_fields` together: a
-/// client sends a field by id if it knows the id, from `Described` or
+/// satisfies. The assignment is `attributes` and `id_attributes` together: a
+/// client sends an attribute by id if it knows the id, from `Described` or
 /// `Inserted`, so the server needn't look its name up, and by name
-/// otherwise. A key may repeat, giving the attribute several values:
-/// `MATCH tag='a', tag='b'` is two fields with the key `tag`.
+/// otherwise. A key may repeat, giving the field several values:
+/// `MATCH tag='a', tag='b'` is two attributes with the key `tag`.
 table Match {
-  /// The fields by name.
-  fields: [Field] (required);
-  /// The fields by id.
-  id_fields: [IdField];
-  /// The epoch of the space the ids are from, required with `id_fields`.
+  /// The attributes by name.
+  attributes: [Attribute] (required);
+  /// The attributes by id.
+  id_attributes: [IdAttribute];
+  /// The epoch of the space the ids are from, required with `id_attributes`.
   /// A space with another epoch fails the request with `StaleSchema`.
   epoch: ulong = null;
 }
@@ -152,7 +152,7 @@ table Match {
 /// when it's absent.
 table Describe {
   space: string;
-  /// Only the attributes with this id or a later one: a client that knows
+  /// Only the fields with this id or a later one: a client that knows
   /// ids up to `from - 1` asks for the rest. 0, all of them, from text and
   /// from clients older than the field.
   from: uint;
@@ -181,10 +181,10 @@ table Request {
 
 /// An `INSERT` stored its document.
 table Inserted {
-  /// The attributes the `INSERT` added to the space's schema, with their
+  /// The fields the `INSERT` added to the space's schema, with their
   /// ids, so a client learns them without a `DESCRIBE`. Empty or absent if
   /// it added none.
-  added: [Attribute];
+  added: [Field];
 }
 
 /// What a `MATCH` found: each matching document at most once, in the order
@@ -193,25 +193,25 @@ table Documents {
   documents: [Document] (required);
 }
 
-enum AttributeType : ubyte {
+enum FieldType : ubyte {
   String,
   Integer,
   Boolean,
 }
 
-/// One attribute of a space's schema.
-table Attribute {
+/// One field of a space's schema.
+table Field {
   name: string (required);
-  kind: AttributeType;
+  kind: FieldType;
   /// Its number in the space's schema. The schema only grows, so an id
   /// keeps its meaning for as long as the space's `epoch` stays the same.
   id: uint;
 }
 
-/// A `DESCRIBE`: the space's attributes from `Describe.from` on, in id
+/// A `DESCRIBE`: the space's fields from `Describe.from` on, in id
 /// order. Servers older than `Describe.from` send all of them, by name.
 table Described {
-  attributes: [Attribute] (required);
+  fields: [Field] (required);
   /// Picked at random when the space is created, so a client can tell a
   /// recreated space, whose ids mean something else, from the one it knew.
   /// 0 from servers older than the field.
@@ -224,7 +224,7 @@ enum Reason : ubyte {
   /// The request isn't a valid message, or isn't a well-formed command:
   /// a client bug, not the user's.
   BadRequest,
-  /// An `INSERT` gave an attribute a type other than the space's.
+  /// An `INSERT` gave a field a type other than the space's.
   TypeMismatch,
   /// The space can't index the `INSERT`'s expression, e.g. it has too many
   /// conjunctions.
@@ -233,7 +233,7 @@ enum Reason : ubyte {
   NoSuchSpace,
   /// `Hello` offered only protocol versions the server no longer speaks.
   UnsupportedVersion,
-  /// A `MATCH` named an attribute the space's schema doesn't have.
+  /// A `MATCH` named a field the space's schema doesn't have.
   NoSuchField,
   /// A `MATCH` used ids from another epoch of the space: the client's ids
   /// are stale. It should `DESCRIBE` again and retry.

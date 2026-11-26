@@ -60,16 +60,16 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// One attribute of the assignment, read as a single sorted stream of
+/// One field of the assignment, read as a single sorted stream of
 /// entries: the merge of the posting lists of every value the assignment
-/// gives that attribute. [`MatchList`] needs exactly one line per attribute,
-/// because `k` counts attributes, not values.
+/// gives that field. [`MatchList`] needs exactly one line per field,
+/// because `k` counts fields, not values.
 ///
 /// A line doesn't remember its current entry. Each move returns the new
 /// one, and [`MatchList`] keeps it in the line's `SortKey`, so the entry is
 /// cached in one place.
 ///
-/// An attribute with one value, e.g. `{city='NYC'}`, is one cursor and
+/// A field with one value, e.g. `{city='NYC'}`, is one cursor and
 /// nothing else:
 ///
 /// ```text
@@ -77,7 +77,7 @@ impl<'a> Cursor<'a> {
 ///                       ↑
 /// ```
 ///
-/// An attribute with several values, e.g. `{tag='a' tag='b'}`, gets a
+/// A field with several values, e.g. `{tag='a' tag='b'}`, gets a
 /// cursor per value, and its current entry is the smallest under any of
 /// them:
 ///
@@ -100,16 +100,16 @@ impl<'a> Cursor<'a> {
 /// advance_past(9)     (end)    (end)    None  exhausted
 /// ```
 ///
-/// Why two variants: a one-value attribute needs no merging, so `Single` holds
+/// Why two variants: a one-value field needs no merging, so `Single` holds
 /// its cursor inline: it allocates nothing, and each move is one cursor
 /// operation with no minimum to take. `Merged` allocates a vec only when
-/// assignment attribute has several values, and its buffer comes from a
+/// assignment field has several values, and its buffer comes from a
 /// `CursorPool`.
 #[derive(Debug)]
 pub(super) enum MatchLine<'a> {
-    /// One value for the attribute: its list's cursor.
+    /// One value for the field: its list's cursor.
     Single(Cursor<'a>),
-    /// Several values for the attribute: one cursor per value's list. Taken
+    /// Several values for the field: one cursor per value's list. Taken
     /// from, and given back to, a [`CursorPool`].
     Merged(Vec<Cursor<'a>>),
 }
@@ -119,8 +119,8 @@ impl<'a> MatchLine<'a> {
         Self::Single(Cursor::new(postings))
     }
 
-    /// Merges the posting lists of several values of the *same* attribute
-    /// into one line, so the attribute counts once toward `k` however many
+    /// Merges the posting lists of several values of the *same* field
+    /// into one line, so the field counts once toward `k` however many
     /// values the assignment has for it. The lists are merged as the line
     /// advances, not copied. Entries are deduplicated by `conj_id`; a negated
     /// entry wins, since `key ∉ {..}` fails if any assigned value is
@@ -176,12 +176,12 @@ impl<'a> MatchLine<'a> {
 
 /// Spare cursor buffers for merged lines. A query builds its lines again for
 /// every size bucket; recycling the last bucket's buffers means each
-/// multi-valued attribute's cursors are allocated once per query, not per
+/// multi-valued field's cursors are allocated once per query, not per
 /// bucket.
 #[derive(Debug, Default)]
 pub(super) struct CursorPool<'a> {
     spare: Vec<Vec<Cursor<'a>>>,
-    /// The most buffers a bucket can hand back: one per attribute.
+    /// The most buffers a bucket can hand back: one per field.
     keys: usize,
 }
 
@@ -414,7 +414,7 @@ impl Iterator for MatchList<'_> {
     /// ascending id order, or `None` once no more can.
     ///
     /// A `conj_id` matches when it sits on at least `k` lines (one line per
-    /// assignment attribute, so `k` distinct attributes hit it) and on no
+    /// assignment field, so `k` distinct fields hit it) and on no
     /// negated entry.
     ///
     /// # How it works
@@ -458,13 +458,13 @@ impl Iterator for MatchList<'_> {
         while let Some(conj_j) = self.line(self.j).map(|e| e.conj_id()) {
             let first = self.line(0)?;
             if first.conj_id() == conj_j {
-                // Lines `0..=j` are all on `conj_j`: `k` attributes hit it.
+                // Lines `0..=j` are all on `conj_j`: `k` fields hit it.
                 // Either way, advance every line parked on `conj_j`, not
                 // just the first `k`, or the surplus would yield it again.
                 let m = self.step_off(conj_j);
                 self.resettle(m);
                 // Case 2: a negated entry sorts first, so one of the
-                // attributes excludes `conj_j`. Case 3: a match.
+                // fields excludes `conj_j`. Case 3: a match.
                 if !first.is_negated() {
                     return Some(conj_j);
                 }

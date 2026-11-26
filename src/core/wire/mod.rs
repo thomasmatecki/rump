@@ -105,9 +105,9 @@ mod tests {
         );
 
         let id = b.create_string("id");
-        let id_field = Field::create(
+        let id_attribute = Attribute::create(
             b,
-            &FieldArgs {
+            &AttributeArgs {
                 key: Some(id),
                 int: Some(8),
                 string: None,
@@ -116,20 +116,20 @@ mod tests {
         );
         let name = b.create_string("name");
         let x = b.create_string("x");
-        let name_field = Field::create(
+        let name_attribute = Attribute::create(
             b,
-            &FieldArgs {
+            &AttributeArgs {
                 key: Some(name),
                 int: None,
                 string: Some(x),
                 bool: None,
             },
         );
-        let fields = b.create_vector(&[id_field, name_field]);
+        let attributes = b.create_vector(&[id_attribute, name_attribute]);
         let document = Document::create(
             b,
             &DocumentArgs {
-                fields: Some(fields),
+                attributes: Some(attributes),
             },
         );
 
@@ -183,10 +183,10 @@ mod tests {
         let ints: Vec<_> = terms.get(2).ints().unwrap().iter().collect();
         assert_eq!(ints, [3]);
 
-        let fields = insert.document().fields().unwrap();
-        assert_eq!(fields.get(0).key(), "id");
-        assert_eq!(fields.get(0).int(), Some(8));
-        assert_eq!(fields.get(1).string(), Some("x"));
+        let attributes = insert.document().attributes().unwrap();
+        assert_eq!(attributes.get(0).key(), "id");
+        assert_eq!(attributes.get(0).int(), Some(8));
+        assert_eq!(attributes.get(1).string(), Some("x"));
     }
 
     #[test]

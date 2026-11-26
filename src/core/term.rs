@@ -207,7 +207,7 @@ impl<K: Ord + Clone> Conjunction<K> {
     /// - `k ∈ A ∧ k ∈ B` with `A ⊆ B` → `k ∈ A`
     ///
     /// Other `∈` terms on one key are deliberately *not* intersected: with
-    /// multi-valued attributes, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by
+    /// multi-valued fields, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by
     /// `{a, b}`, and `age > 20 ∧ age < 30` by `{10, 40}`.
     pub fn simplify<'a>(
         terms: impl IntoIterator<Item = &'a Term<K>>,

@@ -7,7 +7,7 @@
 //!
 //! It follows the rules of the lexer it replaces: whitespace separates
 //! tokens, the longest match wins (`MATCHING` over `MATCH`, `!=` over `!`),
-//! and a word is a keyword only if it is exactly one; `MATCHES` is a field.
+//! and a word is a keyword only if it is exactly one; `MATCHES` is a name.
 
 use std::fmt;
 
@@ -45,8 +45,8 @@ pub enum Tok<'i> {
     Minus,
 }
 
-/// The keywords of the expression grammar. A field may use any other word.
-/// `TRUE` and `FALSE` are boolean values, so neither can name a field.
+/// The keywords of the expression grammar. A name may be any other word.
+/// `TRUE` and `FALSE` are boolean values, so neither can be a name.
 pub const EXPR_KEYWORDS: &[(&str, Tok<'static>)] = &[
     ("AND", Tok::And),
     ("OR", Tok::Or),
@@ -250,7 +250,7 @@ mod tests {
         );
     }
 
-    /// Only the exact uppercase words are booleans; `True` is a field.
+    /// Only the exact uppercase words are booleans; `True` is a name.
     #[test]
     fn booleans_are_keywords() {
         for keywords in [EXPR_KEYWORDS, COMMAND_KEYWORDS] {
