@@ -6,7 +6,14 @@ name: Bench compare
 # Each benchmark group runs as its own matrix job, in parallel. A job never
 # splits base and head across runners: every comparison, and its noise
 # column, comes from one machine. The `summary` job merges the groups' rows.
+#
+# Runs on every pull request, base against head, and by hand for any two
+# commits. It only reports: a job's noise is a few percent, so a threshold
+# would fail pull requests at random. The Instructions workflow's
+# callgrind limit is the gate.
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       base:
@@ -25,16 +32,23 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run for the push before it.
+concurrency:
+  group: bench-compare-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# On a pull request `inputs` is empty, so each `inputs.x || …` falls back to
+# the pull request's base and head, and to the dispatch's default groups.
 jobs:
   compare:
     strategy:
       fail-fast: false
       matrix:
-        filter: ${{ fromJSON(inputs.groups) }}
+        filter: ${{ fromJSON(inputs.groups || '["match_iter/hot/", "match_iter/mixed/", "match_iter/skewed/"]') }}
     runs-on: self-hosted
     env:
-      BASE: ${{ inputs.base }}
-      HEAD: ${{ inputs.head }}
+      BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+      HEAD: ${{ inputs.head || github.sha }}
       FILTER: ${{ matrix.filter }}
       # One target dir, so all three runs write baselines to one criterion/.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target-shared
@@ -122,8 +136,8 @@ jobs:
     if: always()
     runs-on: self-hosted
     env:
-      BASE: ${{ inputs.base }}
-      HEAD: ${{ inputs.head }}
+      BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+      HEAD: ${{ inputs.head || github.sha }}
     steps:
       - uses: actions/download-artifact@v4
         with:
