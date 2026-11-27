@@ -10,9 +10,11 @@ name: Bench compare
 # groups' rows.
 #
 # Runs on every pull request, base against head, and by hand for any two
-# commits. It only reports: a job's noise is a few percent, so a threshold
-# would fail pull requests at random. The Instructions workflow's
-# callgrind limit is the gate.
+# commits. It only reports, and a single run is a rough guide: #99 and
+# #100 changed only workflows, so base and head ran the same code, yet
+# rows showed -11% to +40% and base-vs-base noise of 1% to 62%. Read a
+# row against its noise column. A threshold would fail pull requests at
+# random; the Instructions workflow's callgrind limit is the gate.
 on:
   pull_request:
     branches: [main]
