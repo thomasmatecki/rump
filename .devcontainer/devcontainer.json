@@ -3,10 +3,17 @@
   "dockerComposeFile": "compose.yaml",
   "service": "dev",
   "workspaceFolder": "/workspaces/rump",
-  "forwardPorts": ["grafana:3000", "pyroscope:4040"],
+  "forwardPorts": [
+    "grafana:3000",
+    "pyroscope:4040"
+  ],
   "portsAttributes": {
-    "grafana:3000": { "label": "Grafana" },
-    "pyroscope:4040": { "label": "Pyroscope" }
+    "grafana:3000": {
+      "label": "Grafana"
+    },
+    "pyroscope:4040": {
+      "label": "Pyroscope"
+    }
   },
   "features": {
     "ghcr.io/devcontainers/features/rust:1": {},
@@ -35,7 +42,8 @@
         "guyutongxue.lalrpop-syntax-highlight",
         "anthropic.claude-code",
         "Gruntfuggly.todo-tree",
-        "github.vscode-github-actions"
+        "github.vscode-github-actions",
+        "gaborv.flatbuffers"
       ],
       "settings": {
         "editor.formatOnSave": true,
@@ -43,7 +51,12 @@
         "terminal.integrated.profiles.linux": {
           "tmux": {
             "path": "tmux",
-            "args": ["new-session", "-A", "-s", "main"],
+            "args": [
+              "new-session",
+              "-A",
+              "-s",
+              "main"
+            ],
             "icon": "terminal-tmux"
           },
           "zsh": {
