@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795713642305,
+  "lastUpdate": 1795805968933,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -5976,6 +5976,102 @@ window.BENCHMARK_DATA = {
             "value": 68.47,
             "unit": "% of baseline",
             "extra": "head 35.1 µs, baseline 51.3 µs, noise 3.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c3e104cd03dfa7cc5859fd17059f1fe9f8c3f8eb",
+          "message": "[readability] Use field for a schema's dimensions, attribute for a key=value (#97)\n\n\"Field\" meant both a space's typed dimension (FieldId, the errors,\nDESCRIBE) and one key=value of a document or assignment (the wire's\nField table, Document.fields); \"attribute\" meant the dimension too\n(schema::Attribute, wire::Attribute). Now:\n\n- field: a typed dimension of a space's schema, what a term tests and\n  an assignment gives values, as in Elasticsearch or SQL. FieldId,\n  FieldRef, NoSuchField and UnknownField keep their names.\n  schema::Attribute is schema::Field, and the old schema::Field, a\n  second type for a field's id and type, is gone: Schema::by_name\n  gives the pair, beside by_id. wire::Attribute is wire::Field, its\n  AttributeType is FieldType, and Described.attributes is fields.\n- attribute: one key=value of a document or assignment, as in HTML or\n  OpenTelemetry. wire::Field and IdField are Attribute and IdAttribute;\n  Document.fields and Match.fields / id_fields are attributes /\n  id_attributes. DuplicateField is DuplicateAttribute (\"document\n  repeats attribute\"). The command grammar's identifier rule is Name,\n  and its key=value rules are Attribute and OwnedAttribute.\n\nUser-visible: type errors say \"field age is integer, not string\";\nDecodeError says \"attribute id has no value\". DESCRIBE still prints\n`fields={…}`.\n\nAlso fixes docs/boolean_expr.md, which said a document satisfies an\nexpression (only an assignment does), and KeyValue's docs, which called\none key=value a dimension.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs",
+          "timestamp": "2026-11-27T13:50:34-05:00",
+          "tree_id": "798cf075edcd30ecf52d7b29edea675492de2e61",
+          "url": "https://github.com/thomasmatecki/rump/commit/c3e104cd03dfa7cc5859fd17059f1fe9f8c3f8eb"
+        },
+        "date": 1795805968147,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 33.95,
+            "unit": "% of baseline",
+            "extra": "head 767.0 µs, baseline 2,259.2 µs, noise 49.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 30.19,
+            "unit": "% of baseline",
+            "extra": "head 5,981.1 µs, baseline 19,812.1 µs, noise 22.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 36.66,
+            "unit": "% of baseline",
+            "extra": "head 72,049.9 µs, baseline 196,526.3 µs, noise 19.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 91.42,
+            "unit": "% of baseline",
+            "extra": "head 15.8 µs, baseline 17.3 µs, noise 27.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 128.95,
+            "unit": "% of baseline",
+            "extra": "head 337.2 µs, baseline 261.5 µs, noise 41.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 88.63,
+            "unit": "% of baseline",
+            "extra": "head 2,034.9 µs, baseline 2,296.0 µs, noise 39.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 71.1,
+            "unit": "% of baseline",
+            "extra": "head 534.0 µs, baseline 751.1 µs, noise 12.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 127.37,
+            "unit": "% of baseline",
+            "extra": "head 6,865.5 µs, baseline 5,390.3 µs, noise 17.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 83.63,
+            "unit": "% of baseline",
+            "extra": "head 42,609.9 µs, baseline 50,953.5 µs, noise 26.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 119.62,
+            "unit": "% of baseline",
+            "extra": "head 1.2 µs, baseline 1.0 µs, noise 26.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 78.16,
+            "unit": "% of baseline",
+            "extra": "head 4.6 µs, baseline 5.9 µs, noise 24.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 72.17,
+            "unit": "% of baseline",
+            "extra": "head 42.9 µs, baseline 59.4 µs, noise 26.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
