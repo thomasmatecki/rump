@@ -12,7 +12,7 @@ use crate::core::assignment::KeyValue;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::request::{FieldRef, Request};
 use crate::core::schema::{
-    Attribute, Described, FieldId, Schema, Type, TypeMismatch,
+    Described, Field, FieldId, Schema, Type, TypeMismatch,
 };
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
@@ -27,10 +27,10 @@ use super::{read, write};
 /// [`insert`](Engine::insert); a `MATCH` maps its names to ids and checks
 /// the ids it was sent, then calls [`match_`](Engine::match_).
 ///
-/// The schema gives each attribute one type. It starts empty and grows with
-/// each `INSERT` whose expression names new attributes, which it may not
+/// The schema gives each field one type. It starts empty and grows with
+/// each `INSERT` whose expression names new fields, which it may not
 /// compare with values of two types, or of a type other than the schema's.
-/// An attribute stays in the schema even if the engine then rejects the
+/// A field stays in the schema even if the engine then rejects the
 /// expression that added it.
 pub struct Space<E: Engine = DnfEngine> {
     pub name: String,
@@ -43,10 +43,10 @@ pub struct Space<E: Engine = DnfEngine> {
 /// Why a command didn't run.
 #[derive(Debug, thiserror::Error)]
 pub enum ExecuteError {
-    /// An `INSERT` or `MATCH` named an attribute with a type other than the space's.
+    /// An `INSERT` or `MATCH` named a field with a type other than the space's.
     #[error(transparent)]
     Schema(#[from] TypeMismatch),
-    /// A`MATCH` with a field that doesn't exist in the schema.
+    /// A `MATCH` with a field the schema doesn't have.
     #[error("no field named {0}")]
     NoSuchField(String),
     /// The engine can't index the expression.
@@ -78,8 +78,8 @@ impl<E: Engine> Space<E> {
     }
 
     /// Tells this space from an earlier or later one of the same name. The
-    /// schema only grows, so a field's id keeps its meaning while the space
-    /// lives; a client that caches ids checks they're from this epoch.
+    /// schema only grows, so a field's id keeps its meaning while the
+    /// space lives; a client that caches ids checks they're from this epoch.
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -119,7 +119,7 @@ impl<E: Engine> Space<E> {
     pub fn describe(&self, from: FieldId) -> Described {
         Described {
             epoch: self.epoch,
-            attributes: read(&self.schema).since(from),
+            fields: read(&self.schema).since(from),
         }
     }
 
@@ -130,24 +130,24 @@ impl<E: Engine> Space<E> {
         write(&self.schema)
     }
 
-    /// `expr` with each attribute name replaced by its id, after checking it
-    /// against the schema and adding the attributes the schema doesn't have
+    /// `expr` with each field name replaced by its id, after checking it
+    /// against the schema and adding the fields the schema doesn't have
     /// yet, which it returns with their ids.
     ///
-    /// Takes the schema's write lock only if there are new attributes. The
+    /// Takes the schema's write lock only if there are new fields. The
     /// `INSERT` counterpart of [`bind`](Self::bind).
     #[tracing::instrument(level = "debug", skip_all)]
     fn reconcile(
         &self,
         expr: BooleanExpr<String>,
-    ) -> Result<(BooleanExpr<FieldId>, Vec<Attribute>), ExecuteError> {
-        let attributes = expr.attributes()?;
+    ) -> Result<(BooleanExpr<FieldId>, Vec<Field>), ExecuteError> {
+        let fields = expr.fields()?;
         let read_schema = read(&self.schema);
-        let new = read_schema.additions(&attributes)?;
+        let new = read_schema.additions(&fields)?;
         if new.is_empty() {
             return Ok((expr.to_ids(&read_schema), Vec::new()));
         }
-        debug!(attributes = ?new, "adding new attributes");
+        debug!(fields = ?new, "adding new fields");
         drop(read_schema);
         let mut write_schema = write(&self.schema);
         // Checks '&new' again; in case concurrent insert added more between the
@@ -157,7 +157,7 @@ impl<E: Engine> Space<E> {
         // new to whoever sent this one.
         let added = new
             .iter()
-            .filter_map(|&(name, _)| write_schema.attribute(name))
+            .filter_map(|&(name, _)| write_schema.field(name))
             .collect();
         Ok((expr.to_ids(&write_schema), added))
     }
@@ -180,10 +180,10 @@ impl<E: Engine> Space<E> {
                 FieldRef::Name(name) => {
                     // TODO(#54): strict mode: fail with
                     // `ExecuteError::NoSuchField` rather than leave it out.
-                    let Some(field) = schema.field(name) else {
+                    let Some((id, ty)) = schema.by_name(name) else {
                         continue;
                     };
-                    (name, field.id(), *field.ty())
+                    (name, id, ty)
                 }
                 FieldRef::Id(id) => {
                     if epoch != Some(self.epoch) {
@@ -201,7 +201,7 @@ impl<E: Engine> Space<E> {
     }
 }
 
-/// `kv` keyed by `id`, the id of the attribute `name` of type `expected`,
+/// `kv` keyed by `id`, the id of the field `name` of type `expected`,
 /// or a mismatch if its value has another type.
 fn typed<'a, K>(
     name: &str,
@@ -212,13 +212,13 @@ fn typed<'a, K>(
     let actual = kv.value.ty();
     if expected != actual {
         debug!(
-            attribute = %name,
+            field = %name,
             expected = ?expected,
             actual = ?actual,
             "type mismatch"
         );
         return Err(TypeMismatch {
-            attribute: name.to_string(),
+            field: name.to_string(),
             expected,
             actual,
         }
@@ -309,7 +309,7 @@ mod tests {
         let wrong = vec![KeyValue::new(FieldId::new(0), "x")];
         assert_eq!(
             match_by_id(&space, wrong, space.epoch()),
-            "error: attribute a is integer, not string"
+            "error: field a is integer, not string"
         );
     }
 
@@ -335,16 +335,16 @@ mod tests {
         );
     }
 
-    /// From `from` on, in id order: the attributes a client is missing.
+    /// From `from` on, in id order: the fields a client is missing.
     #[test]
-    fn describe_from_an_id_gives_the_later_attributes() {
+    fn describe_from_an_id_gives_the_later_fields() {
         let space = Space::new("s", DnfEngine::new());
         run(&space, "INSERT zone = 1 MATCHING {}");
         run(&space, "INSERT area = 'x' AND code = 2 MATCHING {}");
         let names = |from| -> Vec<_> {
             space
                 .describe(FieldId::new(from))
-                .attributes
+                .fields
                 .into_iter()
                 .map(|a| a.name)
                 .collect()
@@ -355,7 +355,7 @@ mod tests {
     }
 
     /// Each space has its own index and schema: an `INSERT` in one neither
-    /// matches in the other nor types its attributes there.
+    /// matches in the other nor types its fields there.
     #[test]
     fn spaces_are_separate() {
         let a = Space::new("a", DnfEngine::new());
@@ -384,7 +384,7 @@ mod tests {
         );
         assert_eq!(
             run(&space, "MATCH {b='x'}"),
-            "error: attribute b is integer, not string",
+            "error: field b is integer, not string",
         );
     }
 
@@ -405,8 +405,8 @@ mod tests {
 
     /// The index keys `TRUE` as `1`. That's safe only because a field has
     /// one type, so a boolean never meets an integer: matching a boolean
-    /// field with `1`, or an integer field with `TRUE`, is a type error,
-    /// not a match.
+    /// field with `1`, or an integer field with `TRUE`, is a type
+    /// error, not a match.
     #[test]
     fn booleans_never_meet_integers() {
         let space = Space::new("s", DnfEngine::new());
@@ -416,15 +416,15 @@ mod tests {
         assert_eq!(run(&space, "MATCH {n=1}"), "<<[\n    {id=2}\n]");
         assert_eq!(
             run(&space, "MATCH {done=1}"),
-            "error: attribute done is boolean, not integer",
+            "error: field done is boolean, not integer",
         );
         assert_eq!(
             run(&space, "MATCH {n=TRUE}"),
-            "error: attribute n is integer, not boolean",
+            "error: field n is integer, not boolean",
         );
         assert_eq!(
             run(&space, "INSERT done = 1 MATCHING {id=3}"),
-            "error: attribute done is boolean, not integer",
+            "error: field done is boolean, not integer",
         );
     }
 }

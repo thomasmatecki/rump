@@ -1,6 +1,6 @@
 //! User-facing errors from parsing a command.
 
-use crate::core::document::DuplicateField;
+use crate::core::document::DuplicateAttribute;
 use crate::core::expr::error::ExprError;
 use crate::core::lexer::LexError;
 
@@ -13,7 +13,7 @@ pub enum CommandError {
     IntegerOverflow(String),
     /// A document literal such as `{id=3, id=4}` repeats a key.
     #[error(transparent)]
-    DuplicateField(#[from] DuplicateField),
+    DuplicateAttribute(#[from] DuplicateAttribute),
     /// From the lexer: input no token starts with.
     #[error(transparent)]
     Lex(#[from] LexError),

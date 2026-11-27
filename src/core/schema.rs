@@ -1,4 +1,4 @@
-//! Attribute types, and the schema a space checks expressions against.
+//! Field types, and the schema a space checks expressions against.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -6,17 +6,17 @@ use std::sync::Arc;
 
 use crate::core::value::{Value, ValueRef};
 
-/// An attribute compared with values of a type other than the one it has:
-/// `expected` is the type the attribute already has, `actual` the one given.
+/// A field compared with values of a type other than the one it has:
+/// `expected` is the type the field already has, `actual` the one given.
 #[derive(Debug, PartialEq, thiserror::Error)]
-#[error("attribute {attribute} is {expected}, not {actual}")]
+#[error("field {field} is {expected}, not {actual}")]
 pub struct TypeMismatch {
-    pub attribute: String,
+    pub field: String,
     pub expected: Type,
     pub actual: Type,
 }
 
-/// The type of an attribute's values. A space's schema gives each attribute
+/// The type of a field's values. A space's schema gives each field
 /// exactly one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Type {
@@ -61,7 +61,7 @@ impl Type {
 }
 
 /// Values of two types where one was expected, e.g. `{1, 'x'}`. Names no
-/// attribute: the caller knows which one the values belong to.
+/// field: the caller knows which one the values belong to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("values of types {first} and {other}")]
 pub struct DifferingTypes {
@@ -95,40 +95,24 @@ impl FieldId {
     pub const UNTYPED: FieldId = FieldId(u32::MAX);
 
     /// The first id a schema gives. A `DESCRIBE` from it asks for every
-    /// attribute, as text and clients that don't cache ids do.
+    /// field, as text and clients that don't cache ids do.
     pub const FIRST: FieldId = FieldId(0);
 }
 
-/// What a [`Schema`] holds for one attribute.
-#[derive(Debug, Clone, Copy)]
-pub struct Field {
-    id: FieldId,
-    ty: Type,
-}
-
-impl Field {
-    pub fn id(&self) -> FieldId {
-        self.id
-    }
-    pub fn ty(&self) -> &Type {
-        &self.ty
-    }
-}
-
-/// The type and id of each attribute a space has accepted. It only grows,
+/// The type and id of each field a space has accepted. It only grows,
 /// so an id keeps its meaning for as long as the schema lives.
 #[derive(Debug, Default)]
 pub struct Schema {
-    /// Each attribute's id and type, by name.
-    fields: BTreeMap<Arc<str>, Field>,
-    /// Each attribute's name and type, at its id's index. The name is the
-    /// same allocation as its key in `fields`, so each is stored once.
+    /// Each field's id and type, by name.
+    by_name: BTreeMap<Arc<str>, (FieldId, Type)>,
+    /// Each field's name and type, at its id's index. The name is the
+    /// same allocation as its key in `by_name`, so each is stored once.
     by_id: Vec<(Arc<str>, Type)>,
 }
 
-/// One attribute of a [`Described`] schema: its name, id and type.
+/// One field of a [`Described`] schema: its name, id and type.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Attribute {
+pub struct Field {
     pub id: FieldId,
     pub name: String,
     pub ty: Type,
@@ -141,22 +125,22 @@ pub struct Described {
     /// The space's epoch: see [`Space::epoch`](crate::server::space::Space::epoch).
     pub epoch: u64,
     /// In id order, from the first id the `DESCRIBE` asked for.
-    pub attributes: Vec<Attribute>,
+    pub fields: Vec<Field>,
 }
 
 impl Schema {
-    /// Each attribute and its type, by name.
+    /// Each field and its type, by name.
     pub fn iter(&self) -> impl Iterator<Item = (&str, Type)> {
-        self.fields.iter().map(|(name, f)| (&**name, f.ty))
+        self.by_name.iter().map(|(name, &(_, ty))| (&**name, ty))
     }
 
-    /// A copy of each attribute from id `from` on, in id order: what a
+    /// A copy of each field from id `from` on, in id order: what a
     /// client that knows the ones before `from` is missing.
-    pub fn since(&self, from: FieldId) -> Vec<Attribute> {
+    pub fn since(&self, from: FieldId) -> Vec<Field> {
         let from = (from.0 as usize).min(self.by_id.len());
         (from..)
             .zip(&self.by_id[from..])
-            .map(|(id, (name, ty))| Attribute {
+            .map(|(id, (name, ty))| Field {
                 id: FieldId(id as u32),
                 name: name.to_string(),
                 ty: *ty,
@@ -164,16 +148,16 @@ impl Schema {
             .collect()
     }
 
-    /// A copy of `name`'s attribute, if the schema has it.
-    pub fn attribute(&self, name: &str) -> Option<Attribute> {
-        self.field(name).map(|f| Attribute {
-            id: f.id,
+    /// A copy of `name`'s field, if the schema has it.
+    pub fn field(&self, name: &str) -> Option<Field> {
+        self.by_name(name).map(|(id, ty)| Field {
+            id,
             name: name.to_string(),
-            ty: f.ty,
+            ty,
         })
     }
 
-    /// The name and type of the attribute with id `id`, if there is one:
+    /// The name and type of the field with id `id`, if there is one:
     /// an index, no hashing.
     pub fn by_id(&self, id: FieldId) -> Option<(&str, Type)> {
         self.by_id
@@ -181,30 +165,30 @@ impl Schema {
             .map(|(name, ty)| (&**name, *ty))
     }
 
-    /// The id and type of `name`, if the schema has it.
-    pub fn field(&self, name: &str) -> Option<&Field> {
-        self.fields.get(name)
+    /// The id and type of the field `name`, if the schema has it.
+    pub fn by_name(&self, name: &str) -> Option<(FieldId, Type)> {
+        self.by_name.get(name).copied()
     }
 
     /// The type of `name`, if the schema has it.
     pub fn get(&self, name: &str) -> Option<Type> {
-        self.field(name).map(|f| f.ty)
+        self.by_name(name).map(|(_, ty)| ty)
     }
 
     /// The id of `name`, if the schema has it.
     pub fn id(&self, name: &str) -> Option<FieldId> {
-        self.fields.get(name).map(|f| f.id)
+        self.by_name(name).map(|(id, _)| id)
     }
 
-    /// Those of `attributes` the schema doesn't have yet, to
+    /// Those of `fields` the schema doesn't have yet, to
     /// [`add`](Self::add). Fails on the first one the schema has with
     /// another type. Reads only, so a space runs it under a read lock.
     pub fn additions<'a>(
         &self,
-        attributes: &BTreeMap<&'a str, Type>,
+        fields: &BTreeMap<&'a str, Type>,
     ) -> Result<Vec<(&'a str, Type)>, TypeMismatch> {
         let mut new = Vec::new();
-        for (&name, &ty) in attributes {
+        for (&name, &ty) in fields {
             if !self.knows(name, ty)? {
                 new.push((name, ty));
             }
@@ -221,15 +205,11 @@ impl Schema {
             self.knows(name, ty)?;
         }
         for &(name, ty) in new {
-            if !self.fields.contains_key(name) {
-                let id = self.fields.len() as u32;
+            if !self.by_name.contains_key(name) {
+                let id = self.by_name.len() as u32;
                 assert!(id < FieldId::UNTYPED.0, "too many fields");
-                let field = Field {
-                    id: FieldId(id),
-                    ty,
-                };
                 let name: Arc<str> = Arc::from(name);
-                self.fields.insert(Arc::clone(&name), field);
+                self.by_name.insert(Arc::clone(&name), (FieldId(id), ty));
                 self.by_id.push((name, ty));
             }
         }
@@ -243,7 +223,7 @@ impl Schema {
             None => Ok(false),
             Some(expected) if expected == ty => Ok(true),
             Some(expected) => Err(TypeMismatch {
-                attribute: name.to_string(),
+                field: name.to_string(),
                 expected,
                 actual: ty,
             }),
@@ -251,7 +231,7 @@ impl Schema {
     }
 }
 
-/// As `DESCRIBE` prints it, one attribute per line, by name:
+/// As `DESCRIBE` prints it, one field per line, by name:
 ///
 /// ```text
 /// {
@@ -263,7 +243,7 @@ impl Schema {
 /// ```
 impl fmt::Display for Described {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut by_name: Vec<_> = self.attributes.iter().collect();
+        let mut by_name: Vec<_> = self.fields.iter().collect();
         by_name.sort_by(|a, b| a.name.cmp(&b.name));
         writeln!(f, "{{")?;
         writeln!(f, "    fields={{")?;
@@ -279,9 +259,9 @@ impl fmt::Display for Described {
 mod tests {
     use super::*;
 
-    fn mismatch(attribute: &str, expected: Type, actual: Type) -> TypeMismatch {
+    fn mismatch(field: &str, expected: Type, actual: Type) -> TypeMismatch {
         TypeMismatch {
-            attribute: attribute.to_string(),
+            field: field.to_string(),
             expected,
             actual,
         }
@@ -327,12 +307,12 @@ mod tests {
     }
 
     #[test]
-    fn additions_are_the_attributes_not_yet_known() {
+    fn additions_are_the_fields_not_yet_known() {
         let mut schema = Schema::default();
         schema.add(&[("age", Type::Integer)]).unwrap();
-        let attributes =
+        let fields =
             BTreeMap::from([("age", Type::Integer), ("state", Type::String)]);
-        let new = schema.additions(&attributes).unwrap();
+        let new = schema.additions(&fields).unwrap();
         assert_eq!(new, [("state", Type::String)]);
         schema.add(&new).unwrap();
         assert_eq!(schema.get("state"), Some(Type::String));
@@ -352,7 +332,7 @@ mod tests {
 
     /// What a client that knows the ids before `from` is missing.
     #[test]
-    fn since_is_the_attributes_from_an_id_on_in_id_order() {
+    fn since_is_the_fields_from_an_id_on_in_id_order() {
         let mut schema = Schema::default();
         schema.add(&[("state", Type::String)]).unwrap();
         schema.add(&[("age", Type::Integer)]).unwrap();
@@ -376,15 +356,15 @@ mod tests {
     }
 
     #[test]
-    fn an_attribute_of_the_schemas_other_type_conflicts() {
+    fn an_field_of_the_schemas_other_type_conflicts() {
         let mut schema = Schema::default();
         schema.add(&[("age", Type::Integer)]).unwrap();
-        let attributes = BTreeMap::from([("age", Type::String)]);
-        let conflict = schema.additions(&attributes);
+        let fields = BTreeMap::from([("age", Type::String)]);
+        let conflict = schema.additions(&fields);
         assert_eq!(conflict, Err(mismatch("age", Type::Integer, Type::String)));
         assert_eq!(
             conflict.unwrap_err().to_string(),
-            "attribute age is integer, not string"
+            "field age is integer, not string"
         );
     }
 
@@ -393,9 +373,9 @@ mod tests {
     #[test]
     fn add_rechecks_what_was_added_meanwhile() {
         let mut schema = Schema::default();
-        let attributes =
+        let fields =
             BTreeMap::from([("age", Type::Integer), ("city", Type::String)]);
-        let new = schema.additions(&attributes).unwrap();
+        let new = schema.additions(&fields).unwrap();
         schema.add(&[("age", Type::String)]).unwrap();
         assert_eq!(
             schema.add(&new),

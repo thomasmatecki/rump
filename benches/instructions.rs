@@ -38,7 +38,7 @@ use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
 use workload::{
     assignments, boolean_assignments, boolean_conjunctions, conjunctions,
-    field, hot_assignment, index_of, insert_text, match_text, name,
+    hot_assignment, id, index_of, insert_text, match_text, name,
     repeated_conjunctions, request, serve, skewed_assignment,
 };
 
@@ -75,11 +75,11 @@ fn warmed<T: Copy, R>(input: T, work: impl FnOnce(T) -> R) -> T {
 }
 
 fn index(n: usize) -> &'static Index {
-    leak(index_of(&conjunctions(n, field)))
+    leak(index_of(&conjunctions(n, id)))
 }
 
 fn with_mixed(n: usize) -> (&'static Index, &'static Assignments) {
-    warmed((index(n), leak(assignments(field))), count_all)
+    warmed((index(n), leak(assignments(id))), count_all)
 }
 
 fn with_hot(n: usize) -> (&'static Index, &'static Assignment) {
@@ -92,7 +92,7 @@ fn with_skewed(n: usize) -> (&'static Index, &'static Assignment) {
 
 fn with_repeated(n: usize) -> (&'static Index, &'static Assignments) {
     let index = leak(index_of(&repeated_conjunctions(n)));
-    warmed((index, leak(assignments(field))), count_all)
+    warmed((index, leak(assignments(id))), count_all)
 }
 
 fn with_booleans(n: usize) -> (&'static Index, &'static Assignments) {
@@ -147,8 +147,8 @@ fn repeated(input: (&Index, &Assignments)) -> usize {
     count_all(input)
 }
 
-// A batch of sets of true boolean fields, on an index of boolean fields:
-// #82's `atoms` workload as values.
+// A batch of sets of true boolean fields, on an index of boolean
+// fields: #82's `atoms` workload as values.
 #[library_benchmark(setup = with_booleans)]
 #[bench::n1000(1_000)]
 #[bench::n10000(10_000)]
@@ -158,7 +158,7 @@ fn booleans(input: (&Index, &Assignments)) -> usize {
 }
 
 fn conjunctions_of(n: usize) -> Vec<Conjunction<FieldId>> {
-    conjunctions(n, field)
+    conjunctions(n, id)
 }
 
 // The index is returned so that its drop isn't counted.

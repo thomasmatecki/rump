@@ -1,12 +1,12 @@
-//! The input side of a match: attributes describing one event or document.
+//! The input side of a match: attributes giving values to fields, describing
+//! one event or item.
 
 use crate::core::value::ValueRef;
 
-/// One attribute of a `MATCH`: a key and a value borrowed from the query
-/// text. The parser's keys are field names, `&str` pointing into the same
-/// text. A space swaps each name for its
-/// [`FieldId`](crate::core::schema::FieldId), which has nothing to borrow
-/// from, so the key is held by value.
+/// One attribute of a `MATCH`: a key and a value borrowed from the query text.
+/// The parser's keys are field names, `&str` pointing into the same text. A
+/// space swaps each name for its [`FieldId`](crate::core::schema::FieldId),
+/// which has nothing to borrow from, so the key is held by value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyValue<'a, K> {
     pub key: K,

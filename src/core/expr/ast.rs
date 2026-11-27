@@ -268,22 +268,22 @@ impl<K> BooleanExpr<K> {
 }
 
 impl BooleanExpr<String> {
-    /// The type of each attribute the terms compare with values, by name,
-    /// borrowed from the terms. An attribute compared only with `{}` gets no
+    /// The type of each field the terms compare with values, by name,
+    /// borrowed from the terms. A field compared only with `{}` gets no
     /// type and isn't included. Fails on the first value whose type differs
-    /// from an earlier value's for the same attribute, in one term or across
+    /// from an earlier value's for the same field, in one term or across
     /// terms.
-    pub fn attributes(&self) -> Result<BTreeMap<&str, Type>, TypeMismatch> {
-        let mut attributes = BTreeMap::new();
+    pub fn fields(&self) -> Result<BTreeMap<&str, Type>, TypeMismatch> {
+        let mut fields = BTreeMap::new();
         for term in self.terms() {
             let mismatch = |expected, actual| TypeMismatch {
-                attribute: term.key.clone(),
+                field: term.key.clone(),
                 expected,
                 actual,
             };
             let ty = term.ty().map_err(|d| mismatch(d.first, d.other))?;
             let Some(ty) = ty else { continue };
-            match attributes.entry(term.key.as_str()) {
+            match fields.entry(term.key.as_str()) {
                 Entry::Vacant(e) => {
                     e.insert(ty);
                 }
@@ -293,12 +293,12 @@ impl BooleanExpr<String> {
                 Entry::Occupied(_) => {}
             }
         }
-        Ok(attributes)
+        Ok(fields)
     }
 
-    /// The same expression with each field name replaced by its id in `schema`,
-    /// which has every name that a value types. A name compared only with `{}`
-    /// has none and gets [`FieldId::UNTYPED`].
+    /// The same expression with each field name replaced by its id in
+    /// `schema`, which has every name that a value types. A name compared only
+    /// with `{}` has none and gets [`FieldId::UNTYPED`].
     pub fn to_ids(self, schema: &Schema) -> BooleanExpr<FieldId> {
         self.map_keys(|name| schema.id(&name).unwrap_or(FieldId::UNTYPED))
     }
@@ -395,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn attributes_are_typed_once_each_by_name() {
+    fn fields_are_typed_once_each_by_name() {
         let expr = BooleanExpr::from(Tree::Or(vec![
             Tree::Not(Box::new(Tree::And(vec![
                 leaf("state", vec![Value::from("NY")]),
@@ -405,7 +405,7 @@ mod tests {
             leaf("tag", vec![]),
         ]));
         assert_eq!(
-            expr.attributes(),
+            expr.fields(),
             Ok(BTreeMap::from([
                 ("age", Type::Integer),
                 ("state", Type::String),
@@ -414,10 +414,10 @@ mod tests {
     }
 
     #[test]
-    fn an_attribute_of_two_types_is_an_error() {
+    fn an_field_of_two_types_is_an_error() {
         let mismatch = |expected, actual| {
             Err(TypeMismatch {
-                attribute: "a".to_string(),
+                field: "a".to_string(),
                 expected,
                 actual,
             })
@@ -425,12 +425,12 @@ mod tests {
         let across =
             Tree::Or(vec![term("a"), leaf("a", vec![Value::from("x")])]);
         assert_eq!(
-            BooleanExpr::from(across).attributes(),
+            BooleanExpr::from(across).fields(),
             mismatch(Type::Integer, Type::String)
         );
         let within = leaf("a", vec![Value::from("x"), Value::Integer(1)]);
         assert_eq!(
-            BooleanExpr::from(within).attributes(),
+            BooleanExpr::from(within).fields(),
             mismatch(Type::String, Type::Integer)
         );
     }

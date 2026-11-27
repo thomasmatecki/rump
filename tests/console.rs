@@ -110,7 +110,7 @@ fn an_insert_conflicting_with_the_schema_is_rejected() {
     assert_eq!(
         output,
         "default> <<inserted\n\
-         default> error: attribute age is integer, not string\n\
+         default> error: field age is integer, not string\n\
          default> <<[\n    {id=1}\n]\n\
          default> \n"
     );

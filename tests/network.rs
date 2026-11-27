@@ -63,12 +63,12 @@ async fn commands_run_over_tcp() {
     );
     assert_eq!(
         send(&mut c, "INSERT age = 'x' MATCHING {}").await,
-        "error: attribute age is integer, not string"
+        "error: field age is integer, not string"
     );
 }
 
-/// Boolean fields over the wire: a bare field is `= TRUE`, `NOT` excludes
-/// `TRUE`, and a schema reports booleans as such.
+/// Boolean fields over the wire: a bare field is `= TRUE`, `NOT`
+/// excludes `TRUE`, and a schema reports booleans as such.
 #[tokio::test(flavor = "multi_thread")]
 async fn booleans_run_over_tcp() {
     let mut c = Connection::connect(server().await).await.unwrap();
@@ -100,12 +100,12 @@ async fn booleans_run_over_tcp() {
     );
     assert_eq!(
         send(&mut c, "INSERT done = 1 MATCHING {}").await,
-        "error: attribute done is boolean, not integer"
+        "error: field done is boolean, not integer"
     );
 }
 
 /// The client prints `DESCRIBE` by name, as the console does, though the
-/// server sends attributes in the order their ids were given.
+/// server sends fields in the order their ids were given.
 #[tokio::test(flavor = "multi_thread")]
 async fn describe_prints_by_name() {
     let mut c = Connection::connect(server().await).await.unwrap();

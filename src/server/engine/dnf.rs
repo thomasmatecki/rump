@@ -11,7 +11,7 @@ use crate::core::index::ConjunctionIndex;
 use crate::core::schema::FieldId;
 use crate::server::{read, write};
 
-use super::{Engine, FieldAssignment, InvalidExpression};
+use super::{Engine, IdAssignment, InvalidExpression};
 
 /// One `INSERT` stores one document but may add several conjunctions, all
 /// pointing back at it.
@@ -82,7 +82,7 @@ impl Engine for DnfEngine {
         Ok(())
     }
 
-    fn match_(&self, assignment: &FieldAssignment<'_>) -> Vec<&Document> {
+    fn match_(&self, assignment: &IdAssignment<'_>) -> Vec<&Document> {
         let mut doc_ids: Vec<_> = {
             let state = read(&self.state);
             state

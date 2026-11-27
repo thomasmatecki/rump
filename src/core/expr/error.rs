@@ -13,8 +13,8 @@ pub enum ExprError {
     /// written.
     #[error("clause {0} does not reference a field")]
     NoField(String),
-    /// e.g. `age = state`: the index only compares a field to values. Holds
-    /// the clause as written.
+    /// e.g. `age = state`: the index only compares a field with values.
+    /// Holds the clause as written.
     #[error("clause {0} compares two fields")]
     TwoFields(String),
     /// e.g. `name > 'm'`: only integers can be ordered. Holds the clause as

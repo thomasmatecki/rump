@@ -23,15 +23,14 @@ impl fmt::Display for Printed<'_> {
         } else if let Some(described) = response.reply_as_described() {
             // By name, as the server's console prints them; they come in id
             // order.
-            let mut attributes: Vec<_> =
-                described.attributes().iter().collect();
-            attributes.sort_by_key(|a| a.name());
+            let mut fields: Vec<_> = described.fields().iter().collect();
+            fields.sort_by_key(|a| a.name());
             writeln!(f, "<<{{")?;
             writeln!(f, "    fields={{")?;
-            for a in attributes {
+            for a in fields {
                 let ty = match a.kind() {
-                    wire::AttributeType::Integer => "integer",
-                    wire::AttributeType::Boolean => "boolean",
+                    wire::FieldType::Integer => "integer",
+                    wire::FieldType::Boolean => "boolean",
                     _ => "string",
                 };
                 writeln!(f, "        {}=({ty})", a.name())?;
@@ -52,17 +51,20 @@ struct PrintedDocument<'a>(wire::Document<'a>);
 impl fmt::Display for PrintedDocument<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{{")?;
-        for (i, field) in self.0.fields().into_iter().flatten().enumerate() {
+        for (i, attribute) in
+            self.0.attributes().into_iter().flatten().enumerate()
+        {
             if i > 0 {
                 write!(f, ", ")?;
             }
-            let value = match (field.int(), field.string(), field.bool()) {
-                (Some(i), _, _) => ValueRef::Integer(i),
-                (_, Some(s), _) => ValueRef::String(s),
-                (_, _, Some(b)) => ValueRef::Boolean(b),
-                _ => return write!(f, "{}=?", field.key()),
-            };
-            write!(f, "{}={value}", field.key())?;
+            let value =
+                match (attribute.int(), attribute.string(), attribute.bool()) {
+                    (Some(i), _, _) => ValueRef::Integer(i),
+                    (_, Some(s), _) => ValueRef::String(s),
+                    (_, _, Some(b)) => ValueRef::Boolean(b),
+                    _ => return write!(f, "{}=?", attribute.key()),
+                };
+            write!(f, "{}={value}", attribute.key())?;
         }
         write!(f, "}}")
     }

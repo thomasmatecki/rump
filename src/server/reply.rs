@@ -9,7 +9,7 @@
 use flatbuffers::{FlatBufferBuilder, UnionWIPOffset, WIPOffset};
 
 use crate::core::expr::error::ExprError;
-use crate::core::schema::{Attribute, Described, Type};
+use crate::core::schema::{Described, Field, Type};
 use crate::core::wire::{self, DecodeError, Reason};
 
 use super::engine::Response;
@@ -72,8 +72,7 @@ fn encode_response<'b>(
     let (reply_type, reply) = match response {
         Response::Inserted { added } => {
             // Most `INSERT`s add nothing: leave the vector out.
-            let added =
-                (!added.is_empty()).then(|| encode_attributes(fbb, added));
+            let added = (!added.is_empty()).then(|| encode_fields(fbb, added));
             let inserted =
                 wire::Inserted::create(fbb, &wire::InsertedArgs { added });
             (wire::Reply::Inserted, inserted.as_union_value())
@@ -102,39 +101,36 @@ fn encode_schema<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
     schema: &Described,
 ) -> WIPOffset<wire::Described<'fbb>> {
-    let attributes = Some(encode_attributes(fbb, &schema.attributes));
+    let fields = Some(encode_fields(fbb, &schema.fields));
     wire::Described::create(
         fbb,
         &wire::DescribedArgs {
-            attributes,
+            fields,
             epoch: schema.epoch,
         },
     )
 }
 
-type Attributes<'fbb> = WIPOffset<
-    flatbuffers::Vector<
-        'fbb,
-        flatbuffers::ForwardsUOffset<wire::Attribute<'fbb>>,
-    >,
+type Fields<'fbb> = WIPOffset<
+    flatbuffers::Vector<'fbb, flatbuffers::ForwardsUOffset<wire::Field<'fbb>>>,
 >;
 
-fn encode_attributes<'fbb>(
+fn encode_fields<'fbb>(
     fbb: &mut FlatBufferBuilder<'fbb>,
-    attributes: &[Attribute],
-) -> Attributes<'fbb> {
-    let attributes: Vec<_> = attributes
+    fields: &[Field],
+) -> Fields<'fbb> {
+    let fields: Vec<_> = fields
         .iter()
         .map(|a| {
             let name = Some(fbb.create_string(&a.name));
             let kind = match a.ty {
-                Type::String => wire::AttributeType::String,
-                Type::Integer => wire::AttributeType::Integer,
-                Type::Boolean => wire::AttributeType::Boolean,
+                Type::String => wire::FieldType::String,
+                Type::Integer => wire::FieldType::Integer,
+                Type::Boolean => wire::FieldType::Boolean,
             };
-            wire::Attribute::create(
+            wire::Field::create(
                 fbb,
-                &wire::AttributeArgs {
+                &wire::FieldArgs {
                     name,
                     kind,
                     id: a.id.get(),
@@ -142,7 +138,7 @@ fn encode_attributes<'fbb>(
             )
         })
         .collect();
-    fbb.create_vector(&attributes)
+    fbb.create_vector(&fields)
 }
 
 fn finish<'b>(
@@ -203,44 +199,44 @@ mod tests {
         encode_reply(fbb, &space.execute(command.into()));
     }
 
-    /// Each attribute's name, type and id.
-    fn attributes<'a>(
-        attributes: flatbuffers::Vector<
+    /// Each field's name, type and id.
+    fn fields<'a>(
+        fields: flatbuffers::Vector<
             'a,
-            flatbuffers::ForwardsUOffset<wire::Attribute<'a>>,
+            flatbuffers::ForwardsUOffset<wire::Field<'a>>,
         >,
-    ) -> Vec<(&'a str, wire::AttributeType, u32)> {
-        attributes
+    ) -> Vec<(&'a str, wire::FieldType, u32)> {
+        fields
             .iter()
             .map(|a| (a.name(), a.kind(), a.id()))
             .collect()
     }
 
-    /// With the attributes it added and their ids, and only those: none
+    /// With the fields it added and their ids, and only those: none
     /// once the schema has them.
     #[test]
-    fn an_insert_replies_with_the_attributes_it_added() {
+    fn an_insert_replies_with_the_fields_it_added() {
         let space = Space::new("s", DnfEngine::new());
         let mut fbb = FlatBufferBuilder::new();
-        let int = wire::AttributeType::Integer;
-        let string = wire::AttributeType::String;
+        let int = wire::FieldType::Integer;
+        let string = wire::FieldType::String;
 
         reply(&mut fbb, &space, "INSERT a = 1 MATCHING {id=1}");
         let response = root_as_response(fbb.finished_data()).unwrap();
         let added = response.reply_as_inserted().unwrap().added().unwrap();
-        assert_eq!(attributes(added), [("a", int, 0)]);
+        assert_eq!(fields(added), [("a", int, 0)]);
 
         reply(&mut fbb, &space, "INSERT a = 2 AND b = 'x' MATCHING {id=2}");
         let response = root_as_response(fbb.finished_data()).unwrap();
         let added = response.reply_as_inserted().unwrap().added().unwrap();
-        assert_eq!(attributes(added), [("b", string, 1)]);
+        assert_eq!(fields(added), [("b", string, 1)]);
 
         reply(&mut fbb, &space, "INSERT b = 'y' MATCHING {id=3}");
         let response = root_as_response(fbb.finished_data()).unwrap();
         assert!(response.reply_as_inserted().unwrap().added().is_none());
     }
 
-    /// The matching documents, fields in written order.
+    /// The matching documents, attributes in written order.
     #[test]
     fn a_match_replies_with_its_documents() {
         let space = Space::new("s", DnfEngine::new());
@@ -252,18 +248,21 @@ mod tests {
         let response = root_as_response(fbb.finished_data()).unwrap();
         let documents = response.reply_as_documents().unwrap().documents();
         assert_eq!(documents.len(), 1);
-        let fields: Vec<_> = documents
+        let attributes: Vec<_> = documents
             .get(0)
-            .fields()
+            .attributes()
             .unwrap()
             .iter()
             .map(|f| (f.key(), f.int(), f.string()))
             .collect();
-        assert_eq!(fields, [("id", Some(1), None), ("name", None, Some("x"))]);
+        assert_eq!(
+            attributes,
+            [("id", Some(1), None), ("name", None, Some("x"))]
+        );
     }
 
     #[test]
-    fn a_describe_replies_with_the_attributes() {
+    fn a_describe_replies_with_the_fields() {
         let space = Space::new("s", DnfEngine::new());
         let mut fbb = FlatBufferBuilder::new();
         reply(
@@ -278,10 +277,10 @@ mod tests {
         // By name, each with the id it got: `age` and `city` were added in
         // that order.
         assert_eq!(
-            attributes(described.attributes()),
+            fields(described.fields()),
             [
-                ("age", wire::AttributeType::Integer, 0),
-                ("city", wire::AttributeType::String, 1)
+                ("age", wire::FieldType::Integer, 0),
+                ("city", wire::FieldType::String, 1)
             ]
         );
         assert_eq!(described.epoch(), space.epoch());
@@ -309,7 +308,7 @@ mod tests {
         let response = root_as_response(fbb.finished_data()).unwrap();
         let failed = response.reply_as_failed().unwrap();
         assert_eq!(failed.reason(), Reason::TypeMismatch);
-        assert_eq!(failed.message(), "attribute a is integer, not string");
+        assert_eq!(failed.message(), "field a is integer, not string");
     }
 
     /// The builder is reused: a small reply after a big one is only itself.
