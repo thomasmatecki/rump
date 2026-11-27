@@ -1,8 +1,8 @@
 //! One query: the assignment's posting lists, grouped by field, and the
 //! iterator that scans them one bucket at a time.
 
-use super::match_list::{CursorPool, MatchLine, MatchList};
-use super::posting::{ConjunctionId, PostingEntry, PostingList};
+use super::match_list::{Lines, MatchList};
+use super::posting::{ConjunctionId, PostingList};
 use super::{ConjunctionIndex, Key, Ordinal};
 use crate::core::assignment::KeyValue;
 
@@ -59,6 +59,11 @@ impl<'a, K: Key> KeyGroups<'a, K> {
     pub(super) fn len(&self) -> usize {
         self.iter().count()
     }
+
+    /// Number of key-values: at most one posting list each per bucket.
+    fn pairs(&self) -> usize {
+        self.0.len()
+    }
 }
 
 /// An interator over matching Conjections' Ids. Returned by
@@ -79,16 +84,11 @@ pub struct MatchIter<'a, K> {
     /// than the assignment has can't match.
     max_size: usize,
     /// At most one line per field, plus `zero`. Each bucket reserves
-    /// this much for its lines and order, so only the first bucket
-    /// allocates them.
+    /// this much for its order, so only the first bucket allocates it.
     lines_capacity: usize,
-    /// Scratch for `push_lines`: one field's non-empty lists in the
-    /// bucket being built. Reused for every field and bucket.
-    lists: Vec<&'a [PostingEntry]>,
-    /// Spare cursor buffers for `Merged` lines, handed back between
-    /// buckets so each field with several values allocates its buffer
-    /// once per query.
-    pool: CursorPool<'a>,
+    /// At most one cursor per key-value, plus `zero`. Each bucket reserves
+    /// this much for its cursors, so only the first bucket allocates them.
+    cursors_capacity: usize,
     /// The bucket being scanned. Starts as an empty bucket that yields
     /// nothing, so the first `next` starts bucket 0; each later bucket
     /// reuses its buffers.
@@ -109,51 +109,42 @@ impl<'a, K: Key> MatchIter<'a, K> {
             max_size: keys.min(index.max_size),
             next_size: 0,
             lines_capacity: keys + 1,
+            cursors_capacity: groups.pairs() + 1,
             groups,
-            lists: Vec::new(),
-            pool: CursorPool::for_keys(keys),
-            current: MatchList::new(0, Vec::new()),
+            current: MatchList::default(),
         }
     }
 
     /// Makes `current` scan bucket `size` (`k`), reusing the finished bucket's
-    /// buffers. The old `MatchList`'s `v` and `order` are taken out of it
+    /// buffers. The old `MatchList`'s cursors and order are taken out of it
     /// rather than dropped, then emptied and refilled, so a query allocates
     /// them once rather than once per bucket.
     ///
     /// ```text
-    /// current: MatchList { j, v: [bucket 2's lines], order: [its slots] }
+    /// current: MatchList { j, cursors: [bucket 2's], order: [its slots] }
     ///    │
-    ///    │ mem::replace: move it out, leave an empty placeholder
+    ///    │ mem::take: move it out, leave an empty MatchList
+    ///    │ into_lines: take it apart; j is dropped
     ///    ▼
-    /// done:    MatchList { j, v, order }
+    /// lines: Lines { cursors: [old], order: [old] }
     ///    │
-    ///    │ into_buffers: take it apart; j is dropped
+    ///    │ clear:      length 0, memory kept
+    ///    │ reserve:    allocates only on the first bucket
+    ///    │ push_lines: a run of cursors and a slot per field, for bucket 3
     ///    ▼
-    /// lines: [old lines]    order: [old slots]
+    /// lines: Lines { cursors: [new], order: [unsorted slots] }
     ///    │
-    ///    │ recycle, clear: length 0, memory kept;
-    ///    │                 Merged lines' cursor Vecs go to the pool
-    ///    │ reserve:        allocates only on the first bucket
-    ///    │ push_lines:     fill lines for bucket 3
+    ///    │ MatchList::new: key and sort the slots
     ///    ▼
-    /// lines: [new lines]    order: []
-    ///    │
-    ///    │ with_buffers: put it back together, fill and sort order
-    ///    ▼
-    /// current: MatchList { j, v: [bucket 3's lines], order: [its slots] }
+    /// current: MatchList { j, cursors: [bucket 3's], order: [its slots] }
     /// ```
     pub(super) fn start_bucket(&mut self, size: usize) {
-        let done =
-            std::mem::replace(&mut self.current, MatchList::new(0, Vec::new()));
-        let (mut lines, mut order) = done.into_buffers();
+        let mut lines = std::mem::take(&mut self.current).into_lines();
         // Empty first: `reserve` counts from the current length.
-        self.pool.recycle(&mut lines);
-        order.clear();
-        lines.reserve(self.lines_capacity);
-        order.reserve(self.lines_capacity);
+        lines.clear();
+        lines.reserve(self.lines_capacity, self.cursors_capacity);
         self.push_lines(size, &mut lines);
-        self.current = MatchList::with_buffers(size, lines, order);
+        self.current = MatchList::new(size, lines);
     }
 
     /// Pushes the lines for bucket `size` (`k`): one per field with a posting
@@ -161,32 +152,21 @@ impl<'a, K: Key> MatchIter<'a, K> {
     /// `zero`: it counts as the one line a size-0 conjunction needs, and the
     /// assignment's lines can only knock conjunctions out of it with negated
     /// entries.
-    ///
-    /// `lists` is scratch, reused across buckets, and merged lines take
-    /// their cursor buffers from `pool`.
-    fn push_lines(&mut self, size: usize, lines: &mut Vec<MatchLine<'a>>) {
+    fn push_lines(&self, size: usize, lines: &mut Lines<'a>) {
         // One match line per field, not per (key, value): `k` counts
         // fields, so several values of one field must not satisfy it
         // alone.
         for group in self.groups.iter() {
-            self.lists.clear();
-            self.lists.extend(
+            lines.push(
                 group
                     .iter()
                     .filter_map(|p| p.buckets.get(size))
                     .filter(|list| !list.is_empty())
                     .map(Vec::as_slice),
             );
-            match self.lists.as_slice() {
-                [] => {}
-                [entries] => lines.push(MatchLine::new(entries)),
-                lists => {
-                    lines.push(MatchLine::merged_from(lists, &mut self.pool))
-                }
-            }
         }
         if size == 0 && !self.index.zero.is_empty() {
-            lines.push(MatchLine::new(&self.index.zero));
+            lines.push([self.index.zero.as_slice()]);
         }
     }
 }
