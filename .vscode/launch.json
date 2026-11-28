@@ -49,7 +49,7 @@
                     "test",
                     "--no-run",
                     "--lib",
-                    "--package=rump"
+                    "--package=rump",
                 ],
                 "filter": {
                     "name": "rump",
@@ -96,7 +96,10 @@
                     "kind": "test"
                 }
             },
-            "args": [],
+            "args": [
+                "insert_then_match",
+                "--exact"
+            ],
             "cwd": "${workspaceFolder}"
         }
     ]

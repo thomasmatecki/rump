@@ -311,12 +311,16 @@ impl<K: Key> ConjunctionIndex<K> {
     ) {
         // The bit mask of shifts this key has range blocks at, if `kv`'s
         // value is an integer: one more lookup per set bit, per ordinal.
-        let blocks = match kv.value {
-            ValueRef::Integer(v) if !self.shifts.is_empty() => {
+        let blocks = if !self.shifts.is_empty() {
+            if let ValueRef::Integer(v) = kv.value {
                 self.shifts.get(&kv.key).map(|&mask| (v, mask))
+            } else {
+                None
             }
-            _ => None,
+        } else {
+            None
         };
+
         let value = IndexValueRef::from(kv.value);
         // An ordinal can be missing below one that isn't: `tag ∈ {a} ∧
         // tag ∈ {b}` posts `b` only at 1. So try each.
@@ -444,7 +448,7 @@ mod tests {
         ) -> MatchList<'_> {
             let mut iter = MatchIter::new(self, assignment);
             iter.start_bucket(size);
-            iter.current
+            iter.bucket
         }
 
         /// How many (key-value, size) posting lists the index holds, empty

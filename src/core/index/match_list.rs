@@ -65,30 +65,33 @@ impl<'a> Cursor<'a> {
 /// gives that field. [`MatchList`] needs exactly one line per field,
 /// because `k` counts fields, not values.
 ///
-/// A line doesn't remember its current entry. Each move returns the new
-/// one, and [`MatchList`] keeps it in the line's `SortKey`, so the entry is
-/// cached in one place.
+/// A line is a run of cursors, one per value, in [`Lines`]'s one cursor
+/// buffer; its [`Slot`] says which run. These functions move a line given
+/// that run. A line doesn't remember its current entry: each move returns
+/// the new one, and [`MatchList`] keeps it in the line's `SortKey`, so the
+/// entry is cached in one place.
 ///
-/// A field with one value, e.g. `{city='NYC'}`, is one cursor and
-/// nothing else:
-///
-/// ```text
-/// Single  (city,NYC)  [ 2 ][ 5 ][ 9 ]       current 2
-///                       ↑
-/// ```
-///
-/// A field with several values, e.g. `{tag='a' tag='b'}`, gets a
-/// cursor per value, and its current entry is the smallest under any of
-/// them:
+/// A field with one value, e.g. `{city='NYC'}`, is a run of one cursor,
+/// and each move is that cursor's:
 ///
 /// ```text
-/// Merged  (tag,a)  [ 1 ][ 4 ][ 7 ][ 9 ]
-///                    ↑
-///         (tag,b)  [ 2 ][¬4 ][ 8 ]          current min(1, 2) = 1
-///                    ↑
+/// (city,NYC)  [ 2 ][ 5 ][ 9 ]       current 2
+///               ↑
 /// ```
 ///
-/// As the line advances, it yields each id once, whichever lists have it:
+/// A field with several values, e.g. `{tag='a' tag='b'}`, has a cursor
+/// per value, and its current entry is the smallest under any of them:
+///
+/// ```text
+/// (tag,a)  [ 1 ][ 4 ][ 7 ][ 9 ]
+///            ↑
+/// (tag,b)  [ 2 ][¬4 ][ 8 ]          current min(1, 2) = 1
+///            ↑
+/// ```
+///
+/// As the line advances, it yields each id once, whichever lists have it.
+/// Entries are deduplicated by `conj_id`, and a negated entry wins, since
+/// `key ∉ {..}` fails if any assigned value is excluded:
 ///
 /// ```text
 ///                     (tag,a)  (tag,b)  returns
@@ -100,117 +103,103 @@ impl<'a> Cursor<'a> {
 /// advance_past(9)     (end)    (end)    None  exhausted
 /// ```
 ///
-/// Why two variants: a one-value field needs no merging, so `Single` holds
-/// its cursor inline: it allocates nothing, and each move is one cursor
-/// operation with no minimum to take. `Merged` allocates a vec only when
-/// assignment field has several values, and its buffer comes from a
-/// `CursorPool`.
-#[derive(Debug)]
-pub(super) enum MatchLine<'a> {
-    /// One value for the field: its list's cursor.
-    Single(Cursor<'a>),
-    /// Several values for the field: one cursor per value's list. Taken
-    /// from, and given back to, a [`CursorPool`].
-    Merged(Vec<Cursor<'a>>),
-}
-
-impl<'a> MatchLine<'a> {
-    pub(super) fn new(postings: &'a [PostingEntry]) -> Self {
-        Self::Single(Cursor::new(postings))
-    }
-
-    /// Merges the posting lists of several values of the *same* field
-    /// into one line, so the field counts once toward `k` however many
-    /// values the assignment has for it. The lists are merged as the line
-    /// advances, not copied. Entries are deduplicated by `conj_id`; a negated
-    /// entry wins, since `key ∉ {..}` fails if any assigned value is
-    /// excluded. The cursors' buffer comes from `pool`.
-    pub(super) fn merged_from(
-        lists: &[&'a [PostingEntry]],
-        pool: &mut CursorPool<'a>,
-    ) -> Self {
-        let mut cursors = pool.take();
-        cursors.extend(lists.iter().map(|l| Cursor::new(l)));
-        Self::Merged(cursors)
-    }
+/// A run of one skips the minimum: most fields have one value.
+mod line {
+    use super::{ConjunctionId, Cursor, PostingEntry};
 
     /// The smallest entry under any cursor, or `None` once every cursor is
-    /// exhausted. Negated entries sort first within a `conj_id`, so it is the
-    /// negation whenever any list has one.
+    /// exhausted. Negated entries sort first within a `conj_id`, so it is
+    /// the negation whenever any list has one.
     #[inline]
-    fn current(&self) -> Option<PostingEntry> {
-        match self {
-            Self::Single(cursor) => cursor.current().copied(),
-            Self::Merged(cursors) => {
-                cursors.iter().filter_map(Cursor::current).min().copied()
-            }
+    pub(super) fn current(cursors: &[Cursor<'_>]) -> Option<PostingEntry> {
+        match cursors {
+            [one] => one.current().copied(),
+            many => many.iter().filter_map(Cursor::current).min().copied(),
         }
     }
 
-    /// Moves every list to its first entry with an id of at least `conj_id`,
-    /// and returns the new current entry.
+    /// Moves every list to its first entry with an id of at least
+    /// `conj_id`, and returns the new current entry.
     #[inline]
-    fn skip_to(&mut self, conj_id: ConjunctionId) -> Option<PostingEntry> {
-        match self {
-            Self::Single(cursor) => cursor.seek(conj_id),
-            Self::Merged(cursors) => {
-                cursors.iter_mut().for_each(|c| c.seek(conj_id));
-            }
+    pub(super) fn skip_to(
+        cursors: &mut [Cursor<'_>],
+        conj_id: ConjunctionId,
+    ) -> Option<PostingEntry> {
+        if let [one] = cursors {
+            one.seek(conj_id);
+            return one.current().copied();
         }
-        self.current()
+        cursors.iter_mut().for_each(|c| c.seek(conj_id));
+        current(cursors)
     }
 
     /// Moves every list past `conj_id`, so it is seen once, and returns the
     /// new current entry.
     #[inline]
-    fn advance_past(&mut self, conj_id: ConjunctionId) -> Option<PostingEntry> {
-        match self {
-            Self::Single(cursor) => cursor.step_past(conj_id),
-            Self::Merged(cursors) => {
-                cursors.iter_mut().for_each(|c| c.step_past(conj_id));
-            }
+    pub(super) fn advance_past(
+        cursors: &mut [Cursor<'_>],
+        conj_id: ConjunctionId,
+    ) -> Option<PostingEntry> {
+        if let [one] = cursors {
+            one.step_past(conj_id);
+            return one.current().copied();
         }
-        self.current()
+        cursors.iter_mut().for_each(|c| c.step_past(conj_id));
+        current(cursors)
     }
 }
 
-/// Spare cursor buffers for merged lines. A query builds its lines again for
-/// every size bucket; recycling the last bucket's buffers means each
-/// multi-valued field's cursors are allocated once per query, not per
-/// bucket.
+/// The lines of one bucket, before [`MatchList`] sorts them: every line's
+/// cursors in one buffer, and a slot per line naming its run.
+///
+/// With `{city='NYC', tag='a', tag='b'}` in bucket 0:
+///
+/// ```text
+/// cursors: [ (city,NYC) | (tag,a)  (tag,b) | zero ]
+/// order:   [ 0..1         1..3               3..4 ]   one slot per line
+/// ```
+///
+/// A field with several values takes several cursors but one slot, so it
+/// counts once toward `k`. No line allocates on its own: the buffers are
+/// [`MatchIter`](super::MatchIter)'s, handed from bucket to bucket.
 #[derive(Debug, Default)]
-pub(super) struct CursorPool<'a> {
-    spare: Vec<Vec<Cursor<'a>>>,
-    /// The most buffers a bucket can hand back: one per field.
-    keys: usize,
+pub(super) struct Lines<'a> {
+    cursors: Vec<Cursor<'a>>,
+    order: Vec<Slot>,
 }
 
-impl<'a> CursorPool<'a> {
-    /// Allocates nothing until a merged line hands a buffer back, so
-    /// single-valued queries never pay for it.
-    pub(super) fn for_keys(keys: usize) -> Self {
-        Self {
-            spare: Vec::new(),
-            keys,
-        }
+impl<'a> Lines<'a> {
+    /// Empties both buffers, keeping their memory.
+    pub(super) fn clear(&mut self) {
+        self.cursors.clear();
+        self.order.clear();
     }
 
-    /// Empties `lines`, keeping their cursor buffers for reuse.
-    pub(super) fn recycle(&mut self, lines: &mut Vec<MatchLine<'a>>) {
-        for line in lines.drain(..) {
-            if let MatchLine::Merged(mut cursors) = line {
-                cursors.clear();
-                // Sized once, so recycling never grows it.
-                if self.spare.capacity() == 0 {
-                    self.spare.reserve(self.keys);
-                }
-                self.spare.push(cursors);
-            }
-        }
+    /// Room for `lines` lines over `cursors` posting lists in all.
+    pub(super) fn reserve(&mut self, lines: usize, cursors: usize) {
+        self.order.reserve(lines);
+        self.cursors.reserve(cursors);
     }
 
-    fn take(&mut self) -> Vec<Cursor<'a>> {
-        self.spare.pop().unwrap_or_default()
+    /// Adds a line over `lists`, one field's posting lists in this bucket.
+    /// Adds nothing if there are none.
+    pub(super) fn push(
+        &mut self,
+        lists: impl IntoIterator<Item = &'a [PostingEntry]>,
+    ) {
+        let start = self.cursors.len();
+        self.cursors.extend(lists.into_iter().map(Cursor::new));
+        let end = self.cursors.len();
+        if end > start {
+            // A query has a cursor per key-value it gives, far below 2³².
+            let narrow =
+                |n: usize| u32::try_from(n).expect("under 2³² cursors");
+            self.order.push(Slot {
+                key: SortKey::EXHAUSTED,
+                start: narrow(start),
+                end: narrow(end),
+            });
+        }
     }
 }
 
@@ -245,21 +234,22 @@ impl<'a> CursorPool<'a> {
 ///
 /// It borrows the index's posting lists, so the index can't change while a
 /// `MatchList` is alive.
-#[derive(Debug)]
+///
+/// [`Default`] is an empty bucket, which yields nothing.
+#[derive(Debug, Default)]
 pub struct MatchList<'a> {
     /// Index of the `k`-th line (`k - 1`). A candidate needs lines `0..=j`. k
     /// is the bucket's size: how many lines a conjunction must be on.
     j: usize,
-
-    /// The lines, in the order given. They stay put; `order` is what gets
-    /// sorted.
-    lines: Vec<MatchLine<'a>>,
+    /// Every line's cursors, a run per line, in the order given. They stay
+    /// put; `order` is what gets sorted.
+    cursors: Vec<Cursor<'a>>,
 
     /// One slot per live line, kept sorted by key. Ordering took most of a
-    /// query's time on `benches/index.rs` when it moved whole `MatchLine`s,
-    /// or compared them through their indices.
+    /// query's time on `benches/index.rs` when it moved whole lines, or
+    /// compared them through their indices.
     ///
-    /// Integer keys make each compare a single instruction and each move 16
+    /// Integer keys make each compare a single instruction and each move 12
     /// bytes. A key is refreshed only when its line moves, and exhausted
     /// lines are dropped from the end.
     order: Vec<Slot>,
@@ -301,40 +291,43 @@ impl SortKey {
     }
 }
 
-/// One entry of [`MatchList`]'s order: a line's key and its index in `v`.
-/// `pub(super)` because `MatchIter` hands the buffer between buckets.
+/// One entry of [`MatchList`]'s order: a line's key and its run of
+/// cursors, `cursors[start..end]`. A field with one value has a run of one.
+/// `u32` bounds keep a slot at 12 bytes. `pub(super)` because `MatchIter`
+/// hands the buffer between buckets.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Slot {
     key: SortKey,
-    line: usize,
+    start: u32,
+    end: u32,
+}
+
+impl Slot {
+    /// Where this line's cursors are in `cursors`.
+    #[inline(always)]
+    fn cursors(self) -> std::ops::Range<usize> {
+        self.start as usize..self.end as usize
+    }
 }
 
 impl<'a> MatchList<'a> {
-    /// `k` is the size of the bucket being scanned, not a result count.
-    pub(super) fn new(k: usize, lines: Vec<MatchLine<'a>>) -> Self {
-        Self::with_buffers(k, lines, Vec::new())
-    }
-
-    /// Like [`new`](Self::new), filling `order` after clearing it, so a caller
-    /// scanning several buckets can reuse one allocation; see
-    /// [`into_buffers`](Self::into_buffers).
-    pub(super) fn with_buffers(
-        k: usize,
-        lines: Vec<MatchLine<'a>>,
-        mut order: Vec<Slot>,
-    ) -> Self {
+    /// Scans `lines` for bucket `k`: `k` is the size of the bucket, not a
+    /// result count. Takes the buffers over, so a caller scanning several
+    /// buckets can reuse them; see [`into_lines`](Self::into_lines).
+    pub(super) fn new(k: usize, lines: Lines<'a>) -> Self {
+        let Lines { cursors, mut order } = lines;
         // A conjunction id is yielded if and only if it is on at least `k`
         // lines and none of them is negated on it. `k = 0` also needs one
         // line: bucket 0 comes with an always-satisfied line from
         // `MatchIter::push_lines`.
         let j = k.saturating_sub(1);
-        order.clear();
-        order.extend(lines.iter().enumerate().map(|(line, l)| Slot {
-            key: SortKey::of(l.current()),
-            line,
-        }));
+        for slot in &mut order {
+            slot.key = SortKey::of(line::current(&cursors[slot.cursors()]));
+        }
+
         order.sort_unstable_by_key(|s| s.key);
-        let mut m = Self { j, lines, order };
+
+        let mut m = Self { j, cursors, order };
         m.drop_exhausted();
         m
     }
@@ -401,7 +394,10 @@ impl<'a> MatchList<'a> {
         if slot.key.0.conj_id() >= conj_id {
             return;
         }
-        slot.key = SortKey::of(self.lines[slot.line].skip_to(conj_id));
+        slot.key = SortKey::of(line::skip_to(
+            &mut self.cursors[slot.cursors()],
+            conj_id,
+        ));
     }
 
     /// Advances every line parked on `conj_id`, so no line yields it again,
@@ -416,24 +412,28 @@ impl<'a> MatchList<'a> {
             if !slot.key.is_on(conj_id) {
                 break;
             }
-            slot.key = SortKey::of(self.lines[slot.line].advance_past(conj_id));
+            let run = &mut self.cursors[slot.cursors()];
+            slot.key = SortKey::of(line::advance_past(run, conj_id));
             m += 1;
         }
         m
     }
 
-    /// Gives back the lines' and the order's buffers so the next bucket can
-    /// reuse them.
-    pub(super) fn into_buffers(self) -> (Vec<MatchLine<'a>>, Vec<Slot>) {
-        (self.lines, self.order)
+    /// Gives back the cursor and order buffers so the next bucket can reuse
+    /// them.
+    pub(super) fn into_lines(self) -> Lines<'a> {
+        Lines {
+            cursors: self.cursors,
+            order: self.order,
+        }
     }
 
-    /// Number of match lines, not number of matches. Test-only, and here
-    /// rather than in a `tests` module because `index`'s tests use it and
-    /// only this module can read `lines`.
+    /// Number of live match lines, not number of matches. Test-only, and
+    /// here rather than in a `tests` module because `index`'s tests use it
+    /// and only this module can read `order`.
     #[cfg(test)]
     pub fn size(&self) -> usize {
-        self.lines.len()
+        self.order.len()
     }
 }
 
@@ -525,16 +525,32 @@ mod tests {
     use super::*;
     use crate::core::index::posting::PostingList;
 
-    impl<'a> MatchLine<'a> {
-        /// [`merged_from`](Self::merged_from) with a throwaway pool.
-        fn merged(lists: &[&'a [PostingEntry]]) -> Self {
-            Self::merged_from(lists, &mut CursorPool::default())
-        }
+    /// A one-value line over `entries`, leaked so it outlives the test's
+    /// `MatchList`.
+    fn line(entries: PostingList) -> Vec<&'static [PostingEntry]> {
+        vec![entries.leak()]
     }
 
-    /// A line over `entries`, leaked so it outlives the test's `MatchList`.
-    fn line(entries: PostingList) -> MatchLine<'static> {
-        MatchLine::new(entries.leak())
+    /// A line merging several values' lists.
+    fn merged<'a>(lists: &[&'a [PostingEntry]]) -> Vec<&'a [PostingEntry]> {
+        lists.to_vec()
+    }
+
+    /// The `MatchList` for bucket `k` over `lines`, each a field's lists.
+    fn list<'a>(
+        k: usize,
+        lines: Vec<Vec<&'a [PostingEntry]>>,
+    ) -> MatchList<'a> {
+        let mut buffers = Lines::default();
+        for l in lines {
+            buffers.push(l);
+        }
+        MatchList::new(k, buffers)
+    }
+
+    /// Cursors over `lists`, to move as one line.
+    fn cursors<'a>(lists: &[&'a [PostingEntry]]) -> Vec<Cursor<'a>> {
+        lists.iter().map(|l| Cursor::new(l)).collect()
     }
 
     /// Past the linear steps, `seek` gallops: check it lands where a linear
@@ -565,28 +581,36 @@ mod tests {
         }
     }
 
-    /// The worked example in the docs on `MatchLine`: `tag='a'` and
-    /// `tag='b'` merged into one line.
+    /// The worked example in the docs on `line`: `tag='a'` and `tag='b'`
+    /// merged into one line.
     #[test]
     fn match_line_doc_example() {
         let e = PostingEntry::new;
         let a = vec![e(1, false), e(4, false), e(7, false), e(9, false)];
         let b = vec![e(2, false), e(4, true), e(8, false)];
-        let mut m = MatchLine::merged(&[&a, &b]);
+        let m = &mut cursors(&[&a, &b])[..];
 
-        assert_eq!(m.current(), Some(e(1, false)));
-        assert_eq!(m.advance_past(1), Some(e(2, false)));
-        assert_eq!(m.advance_past(2), Some(e(4, true)), "the negation wins");
-        assert_eq!(m.advance_past(4), Some(e(7, false)), "4 is seen once");
-        assert_eq!(m.skip_to(9), Some(e(9, false)));
-        assert_eq!(m.advance_past(9), None);
+        assert_eq!(line::current(m), Some(e(1, false)));
+        assert_eq!(line::advance_past(m, 1), Some(e(2, false)));
+        assert_eq!(
+            line::advance_past(m, 2),
+            Some(e(4, true)),
+            "the negation wins"
+        );
+        assert_eq!(
+            line::advance_past(m, 4),
+            Some(e(7, false)),
+            "4 is seen once"
+        );
+        assert_eq!(line::skip_to(m, 9), Some(e(9, false)));
+        assert_eq!(line::advance_past(m, 9), None);
     }
 
     /// The worked example in the docs on `MatchList::next`.
     #[test]
     fn next_doc_example() {
         let e = PostingEntry::new;
-        let m = MatchList::new(
+        let m = list(
             2,
             vec![
                 line(vec![e(1, false), e(3, false), e(5, false)]),
@@ -599,15 +623,14 @@ mod tests {
 
     #[test]
     fn next_returns_none_for_empty_match_list() {
-        let mut m = MatchList::new(0, vec![]);
+        let mut m = list(0, vec![]);
         m.next();
         assert_eq!(m.next(), None);
     }
 
     #[test]
     fn next_returns_none_for_k_equal_two() {
-        let mut m =
-            MatchList::new(2, vec![line(vec![PostingEntry::new(0, false)])]);
+        let mut m = list(2, vec![line(vec![PostingEntry::new(0, false)])]);
         assert_eq!(m.next(), None);
     }
 
@@ -615,10 +638,8 @@ mod tests {
     fn next_returns_conj_id_for_single_element() {
         let conj_id = 42;
 
-        let mut m = MatchList::new(
-            1,
-            vec![line(vec![PostingEntry::new(conj_id, false)])],
-        );
+        let mut m =
+            list(1, vec![line(vec![PostingEntry::new(conj_id, false)])]);
         assert_eq!(m.next(), Some(conj_id));
     }
 
@@ -626,7 +647,7 @@ mod tests {
     fn next_returns_some_after_skip_matching_entries() {
         let conj_id = 42;
 
-        let mut m = MatchList::new(
+        let mut m = list(
             2,
             vec![
                 line(vec![
@@ -646,7 +667,7 @@ mod tests {
         let conj_id0 = 42;
         let conj_id1 = 43;
 
-        let mut m = MatchList::new(
+        let mut m = list(
             2,
             vec![
                 line(vec![
@@ -671,7 +692,7 @@ mod tests {
         let conj_id1 = 43;
         let conj_id2 = 44;
 
-        let mut m = MatchList::new(
+        let mut m = list(
             1,
             vec![
                 line(vec![
@@ -699,7 +720,7 @@ mod tests {
     fn next_returns_none_for_k_greater_than_len() {
         let conj_id = 42;
 
-        let mut m = MatchList::new(
+        let mut m = list(
             3,
             vec![
                 line(vec![
@@ -715,7 +736,7 @@ mod tests {
 
     #[test]
     fn next_skips_conj_id_with_negated_entry() {
-        let mut m = MatchList::new(
+        let mut m = list(
             1,
             vec![
                 line(vec![
@@ -739,7 +760,7 @@ mod tests {
             PostingEntry::new(4, false),
         ];
 
-        let m = MatchList::new(1, vec![MatchLine::merged(&[&a, &b])]);
+        let m = list(1, vec![merged(&[&a, &b])]);
 
         assert_eq!(m.collect::<Vec<_>>(), vec![1, 2, 3, 4]);
     }
@@ -752,7 +773,7 @@ mod tests {
             vec![PostingEntry::new(1, false), PostingEntry::new(2, false)];
         let b: PostingList = vec![PostingEntry::new(1, true)];
 
-        let m = MatchList::new(1, vec![MatchLine::merged(&[&a, &b])]);
+        let m = list(1, vec![merged(&[&a, &b])]);
 
         assert_eq!(m.collect::<Vec<_>>(), vec![2]);
     }
@@ -770,9 +791,10 @@ mod tests {
             };
             let (ea, eb) = (entry(a), entry(b));
             let (la, lb) = (line(ea.into_iter().collect()), line(eb.into_iter().collect()));
+            let (ca, cb) = (cursors(&la), cursors(&lb));
             let expected = |e: Option<PostingEntry>| (e.is_none(), e);
             prop_assert_eq!(
-                SortKey::of(la.current()).cmp(&SortKey::of(lb.current())),
+                SortKey::of(line::current(&ca)).cmp(&SortKey::of(line::current(&cb))),
                 expected(ea).cmp(&expected(eb))
             );
         }
@@ -796,13 +818,61 @@ mod tests {
                 }
             }
 
-            let m = MatchList::new(
+            let m = list(
                 k,
                 lines
                     .iter()
                     .map(|l| {
                         line(l.iter().map(|(&id, &n)| PostingEntry::new(id, n)).collect())
                     })
+                    .collect(),
+            );
+            prop_assert_eq!(m.collect::<Vec<_>>(), expected);
+        }
+
+        /// The same with fields of 1-3 values: a field is on an id if any
+        /// of its lists is, and excludes it if any of them excludes it. It
+        /// counts once toward `k` however many of its lists hold the id.
+        #[test]
+        fn next_with_merged_lines_matches_brute_force(
+            k in 0usize..5,
+            fields in prop::collection::vec(
+                prop::collection::vec(
+                    prop::collection::btree_map(0usize..30, prop::bool::weighted(0.2), 0..15),
+                    1..4,
+                ),
+                0..6,
+            ),
+        ) {
+            let mut expected = Vec::new();
+            for id in 0..30 {
+                let on: Vec<bool> = fields
+                    .iter()
+                    .filter_map(|lists| {
+                        let hits: Vec<bool> =
+                            lists.iter().filter_map(|l| l.get(&id).copied()).collect();
+                        (!hits.is_empty()).then(|| hits.contains(&true))
+                    })
+                    .collect();
+                if on.len() >= k.max(1) && !on.contains(&true) {
+                    expected.push(id);
+                }
+            }
+
+            let postings: Vec<Vec<PostingList>> = fields
+                .iter()
+                .map(|lists| {
+                    lists
+                        .iter()
+                        .map(|l| l.iter().map(|(&id, &n)| PostingEntry::new(id, n)).collect())
+                        .collect()
+                })
+                .collect();
+            let m = list(
+                k,
+                postings
+                    .iter()
+                    .map(|lists| lists.iter().map(Vec::as_slice).collect())
                     .collect(),
             );
             prop_assert_eq!(m.collect::<Vec<_>>(), expected);
@@ -815,7 +885,7 @@ mod tests {
     fn next_yields_each_conj_id_at_most_once() {
         let conj_id = 42;
 
-        let m = MatchList::new(
+        let m = list(
             1,
             vec![
                 line(vec![PostingEntry::new(conj_id, false)]),
