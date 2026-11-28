@@ -3,14 +3,18 @@ name: Bench compare
 # against the same machine and the repeat shows its noise. Shared CI runners
 # differ by 10-25% between jobs, which swamps most changes.
 #
-# Each benchmark group runs as its own matrix job, in parallel. A job never
-# splits base and head across runners: every comparison, and its noise
-# column, comes from one machine. The `summary` job merges the groups' rows.
+# The `build` job builds base's and head's bench executables once. Each
+# benchmark group then runs them as its own matrix job, in parallel. A job
+# never splits base and head across runners: every comparison, and its
+# noise column, comes from one machine. The `summary` job merges the
+# groups' rows.
 #
 # Runs on every pull request, base against head, and by hand for any two
-# commits. It only reports: a job's noise is a few percent, so a threshold
-# would fail pull requests at random. The Instructions workflow's
-# callgrind limit is the gate.
+# commits. It only reports, and a single run is a rough guide: #99 and
+# #100 changed only workflows, so base and head ran the same code, yet
+# rows showed -11% to +40% and base-vs-base noise of 1% to 62%. Read a
+# row against its noise column. A threshold would fail pull requests at
+# random; the Instructions workflow's callgrind limit is the gate.
 on:
   pull_request:
     branches: [main]
@@ -40,17 +44,16 @@ concurrency:
 # On a pull request `inputs` is empty, so each `inputs.x || …` falls back to
 # the pull request's base and head, and to the dispatch's default groups.
 jobs:
-  compare:
-    strategy:
-      fail-fast: false
-      matrix:
-        filter: ${{ fromJSON(inputs.groups || '["match_iter/hot/", "match_iter/mixed/", "match_iter/skewed/"]') }}
+  # Builds base's and head's bench executables once, for every group's job
+  # to run. Building in each job built the same two binaries once per group,
+  # and could share a node with another group's measurements. Nothing
+  # targets the build machine's CPU, so the binaries run on any runner.
+  build:
     runs-on: self-hosted
     env:
       BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
       HEAD: ${{ inputs.head || github.sha }}
-      FILTER: ${{ matrix.filter }}
-      # One target dir, so all three runs write baselines to one criterion/.
+      # One target dir, so base and head share compiled dependencies.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target-shared
       # One codegen unit for both builds (#91): with the default 16, which
       # functions share a unit, and so what LLVM inlines, changes with unrelated
@@ -75,9 +78,6 @@ jobs:
           # target dir.
           workspaces: ". -> target-shared"
 
-      - name: Runner CPU
-        run: lscpu | grep -E 'Model name|^CPU\(s\)'
-
       - name: Check out base and head
         run: |
           git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
@@ -87,14 +87,57 @@ jobs:
           git worktree add --detach ../head "$head"
           echo "base $base"; echo "head $head"
 
+      # `cargo bench` builds the bench executable and runs it with `--bench`
+      # and the filter. Build both, and keep each executable cargo reports.
       - name: Build both
+        shell: bash
         run: |
-          (cd ../base && cargo bench --bench index --no-run)
-          (cd ../head && cargo bench --bench index --no-run)
+          set -eo pipefail
+          for side in base head; do
+            exe=$(cd "../$side" && cargo bench --bench index --no-run --message-format=json \
+              | jq -r 'select(.reason == "compiler-artifact" and .target.name == "index" and .executable != null) | .executable')
+            mkdir -p "bench-bin/$side" && cp "$exe" "bench-bin/$side/index"
+            echo "$side $exe"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-bin
+          path: bench-bin/
+          retention-days: 1
+
+  compare:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        filter: ${{ fromJSON(inputs.groups || '["match_iter/hot/", "match_iter/mixed/", "match_iter/skewed/"]') }}
+    runs-on: self-hosted
+    env:
+      FILTER: ${{ matrix.filter }}
+      # Where criterion writes its results, so all three runs write
+      # baselines to one place. Set explicitly: the executables run outside
+      # any cargo target dir.
+      CRITERION_HOME: ${{ github.workspace }}/criterion
+    steps:
+      - name: Runner CPU
+        run: lscpu | grep -E 'Model name|^CPU\(s\)'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bench-bin
+          path: bench-bin
+
+      # Artifacts don't keep file modes. A self-hosted runner can keep its
+      # workspace, so clear any results an earlier run left behind.
+      - name: Prepare
+        run: |
+          chmod +x bench-bin/base/index bench-bin/head/index
+          rm -rf "$CRITERION_HOME"
 
       - name: Run base, head, base
         run: |
-          run() { (cd "../$1" && cargo bench -q --bench index -- "$FILTER" --save-baseline "$2" > /dev/null); }
+          run() { "bench-bin/$1/index" --bench "$FILTER" --save-baseline "$2" > /dev/null; }
           run base A1
           run head B
           run base A2
@@ -103,7 +146,7 @@ jobs:
         run: |
           python3 - <<'EOF'
           import json, os, pathlib
-          root = pathlib.Path(os.environ["CARGO_TARGET_DIR"], "criterion")
+          root = pathlib.Path(os.environ["CRITERION_HOME"])
           mean = lambda d, b: json.loads((d / b / "estimates.json").read_text())["mean"]["point_estimate"]
           rows = []
           for d in sorted(p.parent.parent for p in root.glob("**/A1/estimates.json")):
@@ -124,12 +167,6 @@ jobs:
         with:
           name: rows-${{ strategy.job-index }}
           path: rows.md
-
-      # Runs before rust-cache saves, so no run restores another's results as
-      # its own baselines.
-      - name: Keep benchmark results out of the cache
-        if: always()
-        run: rm -rf "$CARGO_TARGET_DIR/criterion" "$CARGO_TARGET_DIR/gungraun"
 
   summary:
     needs: compare
