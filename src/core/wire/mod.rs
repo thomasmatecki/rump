@@ -138,6 +138,7 @@ mod tests {
             &InsertArgs {
                 expr: Some(expr),
                 document: Some(document),
+                epoch: None,
             },
         );
         let request = Request::create(
@@ -175,7 +176,7 @@ mod tests {
         let terms = expr.terms().unwrap();
         assert_eq!(terms.len(), 3);
         let city = terms.get(0);
-        assert_eq!(city.key(), "city");
+        assert_eq!(city.key(), Some("city"));
         let strings: Vec<_> = city.strings().unwrap().iter().collect();
         assert_eq!(strings, ["NYC", "ATL"]);
         let range = terms.get(1).ranges().unwrap().get(0);

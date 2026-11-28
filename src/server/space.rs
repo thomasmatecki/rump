@@ -22,10 +22,10 @@ use super::{read, write};
 ///
 /// The schema has a read-write lock; the engine does its own locking (see
 /// [`Engine`]). A command never holds the schema's lock while it calls the
-/// engine. An `INSERT` checks its expression against the schema and maps
-/// its names to ids, then hands it to the engine's
-/// [`insert`](Engine::insert); a `MATCH` maps its names to ids and checks
-/// the ids it was sent, then calls [`match_`](Engine::match_).
+/// engine. An `INSERT` checks its expression against the schema, maps its
+/// names to ids and checks the ids it was sent, then hands it to the
+/// engine's [`insert`](Engine::insert); a `MATCH` does the same with its
+/// assignment, then calls [`match_`](Engine::match_).
 ///
 /// The schema gives each field one type. It starts empty and grows with
 /// each `INSERT` whose expression names new fields, which it may not
@@ -55,10 +55,10 @@ pub enum ExecuteError {
     /// A `DESCRIBE` named a space that isn't open.
     #[error("no space named {0}")]
     NoSuchSpace(String),
-    /// A `MATCH` used ids from another epoch of the space.
+    /// A `MATCH` or `INSERT` used ids from another epoch of the space.
     #[error("field ids are from another epoch of the space")]
     StaleSchema,
-    /// A `MATCH` used an id past the end of the schema.
+    /// A `MATCH` or `INSERT` used an id past the end of the schema.
     #[error("no field with id {}", .0.get())]
     UnknownField(FieldId),
 }
@@ -98,8 +98,12 @@ impl<E: Engine> Space<E> {
         request: Request,
     ) -> Result<Response<'_>, ExecuteError> {
         match request {
-            Request::Insert { expr, document } => {
-                let (expr, added) = self.reconcile(expr)?;
+            Request::Insert {
+                expr,
+                document,
+                epoch,
+            } => {
+                let (expr, added) = self.reconcile(expr, epoch)?;
                 self.engine.insert(expr, document)?;
                 Ok(Response::Inserted { added })
             }
@@ -130,19 +134,23 @@ impl<E: Engine> Space<E> {
         write(&self.schema)
     }
 
-    /// `expr` with each field name replaced by its id, after checking it
-    /// against the schema and adding the fields the schema doesn't have
-    /// yet, which it returns with their ids.
+    /// `expr` keyed by id: each field name replaced by its id, after
+    /// checking it against the schema and adding the fields the schema
+    /// doesn't have yet, which it returns with their ids. Each id is checked
+    /// as [`bind`](Self::bind) checks a `MATCH`'s, against `epoch` and the
+    /// schema's type for it.
     ///
     /// Takes the schema's write lock only if there are new fields. The
     /// `INSERT` counterpart of [`bind`](Self::bind).
     #[tracing::instrument(level = "debug", skip_all)]
     fn reconcile(
         &self,
-        expr: BooleanExpr<String>,
+        expr: BooleanExpr<FieldRef<String>>,
+        epoch: Option<u64>,
     ) -> Result<(BooleanExpr<FieldId>, Vec<Field>), ExecuteError> {
         let fields = expr.fields()?;
         let read_schema = read(&self.schema);
+        self.check_ids(&expr, epoch, &read_schema)?;
         let new = read_schema.additions(&fields)?;
         if new.is_empty() {
             return Ok((expr.to_ids(&read_schema), Vec::new()));
@@ -162,6 +170,40 @@ impl<E: Engine> Space<E> {
         Ok((expr.to_ids(&write_schema), added))
     }
 
+    /// Checks `expr`'s terms by id: that `epoch` is this space's, that
+    /// `schema` has each id, and that each term's values have its type. A
+    /// field by id is already in the schema, whose types never change, so
+    /// this needn't hold the lock once it returns.
+    fn check_ids(
+        &self,
+        expr: &BooleanExpr<FieldRef<String>>,
+        epoch: Option<u64>,
+        schema: &Schema,
+    ) -> Result<(), ExecuteError> {
+        for term in expr.terms() {
+            let FieldRef::Id(id) = term.key else {
+                continue;
+            };
+            if epoch != Some(self.epoch) {
+                return Err(ExecuteError::StaleSchema);
+            }
+            let (name, expected) =
+                schema.by_id(id).ok_or(ExecuteError::UnknownField(id))?;
+            let mismatch = |expected, actual| TypeMismatch {
+                field: name.to_string(),
+                expected,
+                actual,
+            };
+            match term.ty().map_err(|d| mismatch(d.first, d.other))? {
+                Some(actual) if actual != expected => {
+                    return Err(mismatch(expected, actual).into());
+                }
+                Some(_) | None => {}
+            }
+        }
+        Ok(())
+    }
+
     /// `assignment` keyed by id: each name replaced by its id, leaving out
     /// the names the schema doesn't have, since no stored expression tests
     /// them, and each id checked against the schema. Fails on the first
@@ -170,7 +212,7 @@ impl<E: Engine> Space<E> {
     #[tracing::instrument(level = "debug", skip_all)]
     fn bind<'a>(
         &self,
-        assignment: &[KeyValue<'a, FieldRef<'_>>],
+        assignment: &[KeyValue<'a, FieldRef<&str>>],
         epoch: Option<u64>,
     ) -> Result<Vec<KeyValue<'a, FieldId>>, ExecuteError> {
         let schema = read(&self.schema);
@@ -310,6 +352,81 @@ mod tests {
         assert_eq!(
             match_by_id(&space, wrong, space.epoch()),
             "error: field a is integer, not string"
+        );
+    }
+
+    /// `text`'s `INSERT` with the terms on `known` by id, their ids their
+    /// indexes there, from epoch `epoch`.
+    fn insert_by_id(
+        space: &Space,
+        text: &str,
+        known: &[&str],
+        epoch: u64,
+    ) -> String {
+        let command = CommandParser::new().parse_str(text).unwrap();
+        let Request::Insert { expr, document, .. } = command.into() else {
+            panic!("not an insert: {text}");
+        };
+        let expr = expr.map_keys(|key| match key {
+            FieldRef::Name(name) => match known.iter().position(|&k| k == name)
+            {
+                Some(id) => FieldRef::Id(FieldId::new(id as u32)),
+                None => FieldRef::Name(name),
+            },
+            key => key,
+        });
+        let request = Request::Insert {
+            expr,
+            document,
+            epoch: Some(epoch),
+        };
+        match space.execute(request) {
+            Ok(response) => response.to_string(),
+            Err(error) => format!("error: {error}"),
+        }
+    }
+
+    /// An `INSERT` by id stores what one by name does: a `MATCH` by name
+    /// finds it. Terms by name beside them still add their fields.
+    #[test]
+    fn an_insert_by_id_matches_by_name() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT a = 1 AND b = 'x' MATCHING {id=1}");
+        let text = "INSERT a = 2 AND (b = 'y' OR NOT c = TRUE) MATCHING {id=2}";
+        assert_eq!(
+            insert_by_id(&space, text, &["a", "b"], space.epoch()),
+            "<<inserted"
+        );
+        assert_eq!(run(&space, "MATCH {a=2, b='y'}"), "<<[\n    {id=2}\n]");
+        assert_eq!(run(&space, "MATCH {a=2, c=FALSE}"), "<<[\n    {id=2}\n]");
+        assert_eq!(run(&space, "MATCH {a=1, b='x'}"), "<<[\n    {id=1}\n]");
+    }
+
+    /// Ids from another epoch, an id past the schema, and a value of the
+    /// wrong type are refused, as for a `MATCH`, and nothing is stored.
+    #[test]
+    fn an_insert_by_id_checks_the_ids() {
+        let space = Space::new("s", DnfEngine::new());
+        run(&space, "INSERT a = 1 MATCHING {id=1}");
+        let insert =
+            |text, epoch| insert_by_id(&space, text, &["a", "b"], epoch);
+        let epoch = space.epoch();
+        assert_eq!(
+            insert("INSERT a = 2 MATCHING {id=2}", epoch.wrapping_add(1)),
+            "error: field ids are from another epoch of the space"
+        );
+        assert_eq!(
+            insert("INSERT b = 2 MATCHING {id=2}", epoch),
+            "error: no field with id 1"
+        );
+        assert_eq!(
+            insert("INSERT a = 'x' MATCHING {id=2}", epoch),
+            "error: field a is integer, not string"
+        );
+        assert_eq!(run(&space, "MATCH {a=2}"), "<<[\n]");
+        assert_eq!(
+            run(&space, "DESCRIBE"),
+            "<<{\n    fields={\n        a=(integer)\n    }\n}"
         );
     }
 

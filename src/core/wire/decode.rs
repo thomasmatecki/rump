@@ -6,9 +6,9 @@
 //!
 //! A message can come from any client, so decoding checks what the grammar
 //! guarantees for text: the expression's shape, one term per `Term` op,
-//! non-empty ranges, a value for every attribute, and unique keys in a
-//! document. Types aren't checked here; the space checks them against its
-//! schema, as it does for text.
+//! one name or id per term, non-empty ranges, a value for every attribute,
+//! and unique keys in a document. Types aren't checked here; the space
+//! checks them against its schema, as it does for text.
 
 use crate::core::assignment::KeyValue;
 use crate::core::document::{Document, DuplicateAttribute};
@@ -51,9 +51,13 @@ pub enum DecodeError {
     /// An attribute with more than one of an integer, a string and a boolean.
     #[error("attribute {0} has two values")]
     TwoValues(String),
-    /// A `MATCH` with attributes by id but no epoch to say which ids.
-    #[error("attributes by id need the epoch they're from")]
+    /// A `MATCH` attribute or an `INSERT` term by id, but no epoch to say
+    /// which ids.
+    #[error("fields by id need the epoch they're from")]
     NoEpoch,
+    /// An `INSERT` term with neither or both of a key and an id.
+    #[error("term {at} needs exactly one of a key and an id")]
+    TermKey { at: usize },
     #[error(transparent)]
     Expr(#[from] ExprError),
     #[error(transparent)]
@@ -69,9 +73,11 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>, DecodeError> {
 /// then those by id.
 fn request(message: wire::Request<'_>) -> Result<Request<'_>, DecodeError> {
     if let Some(insert) = message.command_as_insert() {
+        let epoch = insert.epoch();
         Ok(Request::Insert {
-            expr: expr(insert.expr())?,
+            expr: expr(insert.expr(), epoch.is_some())?,
             document: document(insert.document())?,
+            epoch,
         })
     } else if let Some(m) = message.command_as_match() {
         let (names, ids) = (m.attributes(), m.id_attributes());
@@ -110,8 +116,12 @@ fn request(message: wire::Request<'_>) -> Result<Request<'_>, DecodeError> {
 }
 
 /// The expression `expr` encodes, built through [`ExprBuilder`], which
-/// checks its shape.
-fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr<String>, DecodeError> {
+/// checks its shape. Its terms may be by id only if the `INSERT` has an
+/// epoch, `has_epoch`.
+fn expr(
+    expr: wire::Expr<'_>,
+    has_epoch: bool,
+) -> Result<BooleanExpr<FieldRef<String>>, DecodeError> {
     let ops = expr.ops();
     let terms = expr.terms();
     let term_ops = ops.iter().filter(|op| op.kind() == wire::OpKind::Term);
@@ -124,14 +134,22 @@ fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr<String>, DecodeError> {
         });
     }
 
-    let mut terms = terms.into_iter().flatten();
+    let mut terms = terms.into_iter().flatten().enumerate();
     let mut builder = ExprBuilder::new();
     for (at, op) in ops.iter().enumerate() {
         match op.kind() {
             wire::OpKind::Term => {
                 // The counts match, so there is a next term.
-                let t = terms.next().expect("one term per Term op");
-                builder.term(term(t)?);
+                let (i, t) = terms.next().expect("one term per Term op");
+                let key = match (t.key(), t.id()) {
+                    (Some(name), None) => FieldRef::Name(name.to_string()),
+                    (None, Some(_)) if !has_epoch => {
+                        return Err(DecodeError::NoEpoch);
+                    }
+                    (None, Some(id)) => FieldRef::Id(FieldId::new(id)),
+                    _ => return Err(DecodeError::TermKey { at: i }),
+                };
+                builder.term(term(key, t)?);
             }
             wire::OpKind::Not => builder.not()?,
             wire::OpKind::And => builder.and(op.arity())?,
@@ -142,7 +160,11 @@ fn expr(expr: wire::Expr<'_>) -> Result<BooleanExpr<String>, DecodeError> {
     Ok(builder.finish()?)
 }
 
-fn term(t: wire::Term<'_>) -> Result<Term, DecodeError> {
+/// `t`, on the field `key`.
+fn term(
+    key: FieldRef<String>,
+    t: wire::Term<'_>,
+) -> Result<Term<FieldRef<String>>, DecodeError> {
     // Sized once, then `extend`ed from the chain rather than `collect`ed:
     // `collect` pulls each value through the three-way chain's `next`, which
     // isn't inlined, and that call per value was half of #84's +3.3% on
@@ -175,7 +197,12 @@ fn term(t: wire::Term<'_>) -> Result<Term, DecodeError> {
         );
     }
 
-    Ok(Term::new(t.key(), t.negated(), values, ranges))
+    Ok(Term {
+        key,
+        negated: t.negated(),
+        values,
+        ranges,
+    })
 }
 
 fn document(doc: wire::Document<'_>) -> Result<Document, DecodeError> {
@@ -293,6 +320,7 @@ mod tests {
             &InsertArgs {
                 expr: Some(expr),
                 document: Some(document),
+                epoch: None,
             },
         );
         let request = wire::Request::create(
@@ -461,6 +489,71 @@ mod tests {
             epoch: None,
         });
         assert_eq!(decode(&bytes), Err(DecodeError::NoEpoch));
+    }
+
+    /// The same for an `INSERT`'s terms.
+    #[test]
+    fn terms_by_id_without_an_epoch_are_an_error() {
+        let mut builder = ExprBuilder::new();
+        builder.term(Term {
+            key: FieldRef::Id(FieldId::new(0)),
+            negated: false,
+            values: vec![Value::Integer(1)],
+            ranges: Vec::new(),
+        });
+        let bytes = crate::core::wire::encode(&Request::Insert {
+            expr: builder.finish().unwrap(),
+            document: Document::new(Vec::new()).unwrap(),
+            epoch: None,
+        });
+        assert_eq!(decode(&bytes), Err(DecodeError::NoEpoch));
+    }
+
+    /// An `INSERT` of one term `a = 1`, keyed by `key` and `id`.
+    fn insert_keyed(key: Option<&str>, id: Option<u32>) -> Vec<u8> {
+        let mut b = FlatBufferBuilder::new();
+        let key = key.map(|k| b.create_string(k));
+        let ints = Some(b.create_vector(&[1i64]));
+        let term = wire::Term::create(
+            &mut b,
+            &TermArgs {
+                key,
+                id,
+                ints,
+                ..Default::default()
+            },
+        );
+        let terms = Some(b.create_vector(&[term]));
+        let ops = Some(b.create_vector(&[Op::new(OpKind::Term, 0)]));
+        let expr = wire::Expr::create(&mut b, &ExprArgs { ops, terms });
+        let document = wire::Document::create(&mut b, &DocumentArgs::default());
+        let insert = wire::Insert::create(
+            &mut b,
+            &InsertArgs {
+                expr: Some(expr),
+                document: Some(document),
+                epoch: Some(1),
+            },
+        );
+        let request = wire::Request::create(
+            &mut b,
+            &RequestArgs {
+                command_type: wire::Command::Insert,
+                command: Some(insert.as_union_value()),
+            },
+        );
+        wire::finish_request_buffer(&mut b, request);
+        b.finished_data().to_vec()
+    }
+
+    /// A term's field is a name or an id, never neither or both.
+    #[test]
+    fn a_term_needs_a_key_or_an_id() {
+        assert!(decode(&insert_keyed(Some("a"), None)).is_ok());
+        assert!(decode(&insert_keyed(None, Some(0))).is_ok());
+        let bad = Err(DecodeError::TermKey { at: 0 });
+        assert_eq!(decode(&insert_keyed(None, None)), bad);
+        assert_eq!(decode(&insert_keyed(Some("a"), Some(0))), bad);
     }
 
     #[test]

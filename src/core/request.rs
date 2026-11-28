@@ -10,28 +10,32 @@ use crate::core::expr::ast::BooleanExpr;
 use crate::core::lexer::Tok;
 use crate::core::schema::FieldId;
 
-/// How an attribute of a `MATCH` names its field: by name or, from a client
-/// that caches them, by the id the space gave it.
+/// How a `MATCH` attribute or an `INSERT` term names its field: by name or,
+/// from a client that caches them, by the id the space gave it. A `MATCH`
+/// borrows its names (`N` is `&str`); an `INSERT` owns them (`String`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum FieldRef<'a> {
-    Name(&'a str),
+pub enum FieldRef<N> {
+    Name(N),
     Id(FieldId),
 }
 
 /// A command, with what the text leaves out. A `MATCH` borrows its
 /// names and values; an `INSERT` owns its expression and document, which
-/// the server stores.
+/// the server stores. A field by id needs `epoch`, the epoch of the space
+/// its id is from.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request<'a> {
-    /// See [`Command::Insert`].
+    /// See [`Command::Insert`]. Each term's field is by name or by id; the
+    /// document's attributes are by name, since a `MATCH` returns them as
+    /// written.
     Insert {
-        expr: BooleanExpr<String>,
+        expr: BooleanExpr<FieldRef<String>>,
         document: Document,
+        epoch: Option<u64>,
     },
-    /// See [`Command::Match`]. An attribute by id needs `epoch`, the epoch of
-    /// the space its id is from.
+    /// See [`Command::Match`].
     Match {
-        assignment: Vec<KeyValue<'a, FieldRef<'a>>>,
+        assignment: Vec<KeyValue<'a, FieldRef<&'a str>>>,
         epoch: Option<u64>,
     },
     /// See [`Command::Describe`]: only the fields from `from` on. Text asks
@@ -54,13 +58,15 @@ impl Request<'_> {
     }
 }
 
-/// `command` as text sends it: every attribute by name, all of a schema.
+/// `command` as text sends it: every field by name, all of a schema.
 impl<'a> From<Command<'a>> for Request<'a> {
     fn from(command: Command<'a>) -> Self {
         match command {
-            Command::Insert { expr, document } => {
-                Request::Insert { expr, document }
-            }
+            Command::Insert { expr, document } => Request::Insert {
+                expr: expr.map_keys(FieldRef::Name),
+                document,
+                epoch: None,
+            },
             Command::Match { assignment } => Request::Match {
                 assignment: assignment
                     .into_iter()
