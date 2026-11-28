@@ -156,7 +156,7 @@ mod line {
 ///
 /// ```text
 /// cursors: [ (city,NYC) | (tag,a)  (tag,b) | zero ]
-/// order:   [ 0..1         1..3               3..4 ]   one slot per line
+/// slots:   [ 0..1         1..3               3..4 ]   one per line
 /// ```
 ///
 /// A field with several values takes several cursors but one slot, so it
@@ -165,19 +165,21 @@ mod line {
 #[derive(Debug, Default)]
 pub(super) struct Lines<'a> {
     cursors: Vec<Cursor<'a>>,
-    order: Vec<Slot>,
+    /// In push order, keyed `EXHAUSTED` until [`MatchList::new`] keys and
+    /// sorts them into its `order`.
+    slots: Vec<Slot>,
 }
 
 impl<'a> Lines<'a> {
     /// Empties both buffers, keeping their memory.
     pub(super) fn clear(&mut self) {
         self.cursors.clear();
-        self.order.clear();
+        self.slots.clear();
     }
 
     /// Room for `lines` lines over `cursors` posting lists in all.
     pub(super) fn reserve(&mut self, lines: usize, cursors: usize) {
-        self.order.reserve(lines);
+        self.slots.reserve(lines);
         self.cursors.reserve(cursors);
     }
 
@@ -194,7 +196,7 @@ impl<'a> Lines<'a> {
             // A query has a cursor per key-value it gives, far below 2³².
             let narrow =
                 |n: usize| u32::try_from(n).expect("under 2³² cursors");
-            self.order.push(Slot {
+            self.slots.push(Slot {
                 key: SortKey::EXHAUSTED,
                 start: narrow(start),
                 end: narrow(end),
@@ -315,7 +317,10 @@ impl<'a> MatchList<'a> {
     /// result count. Takes the buffers over, so a caller scanning several
     /// buckets can reuse them; see [`into_lines`](Self::into_lines).
     pub(super) fn new(k: usize, lines: Lines<'a>) -> Self {
-        let Lines { cursors, mut order } = lines;
+        let Lines {
+            cursors,
+            slots: mut order,
+        } = lines;
         // A conjunction id is yielded if and only if it is on at least `k`
         // lines and none of them is negated on it. `k = 0` also needs one
         // line: bucket 0 comes with an always-satisfied line from
@@ -424,7 +429,7 @@ impl<'a> MatchList<'a> {
     pub(super) fn into_lines(self) -> Lines<'a> {
         Lines {
             cursors: self.cursors,
-            order: self.order,
+            slots: self.order,
         }
     }
 

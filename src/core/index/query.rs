@@ -131,13 +131,13 @@ impl<'a, K: Key> MatchIter<'a, K> {
     ///    │ mem::take: move it out, leave an empty MatchList
     ///    │ into_lines: take it apart; j is dropped
     ///    ▼
-    /// lines: Lines { cursors: [old], order: [old] }
+    /// lines: Lines { cursors: [old], slots: [old] }
     ///    │
     ///    │ clear:      length 0, memory kept
     ///    │ reserve:    allocates only on the first bucket
     ///    │ push_lines: a run of cursors and a slot per field, for bucket 3
     ///    ▼
-    /// lines: Lines { cursors: [new], order: [unsorted slots] }
+    /// lines: Lines { cursors: [new], slots: [unsorted] }
     ///    │
     ///    │ MatchList::new: key and sort the slots
     ///    ▼
