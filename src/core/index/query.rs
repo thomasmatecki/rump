@@ -42,8 +42,11 @@ impl<'a, K: Key> KeyGroups<'a, K> {
         for kv in assignment {
             index.push_postings(kv, &mut kvs);
         }
-        // Stable, so a field's values keep their order.
-        kvs.sort_by_key(|p| (p.key, p.ordinal));
+        // `iter` groups neighbours, so bring each (key, ordinal) together:
+        // the assignment's keys come in any order, and `push_postings`
+        // interleaves ordinals. Order within a group doesn't matter, since a
+        // line takes the smallest entry of its lists.
+        kvs.sort_unstable_by_key(|p| (p.key, p.ordinal));
         Self(kvs)
     }
 
@@ -73,11 +76,13 @@ pub struct MatchIter<'a, K> {
     /// The index being queried. Borrowed for the whole query, so it can't
     /// change until the iterator is dropped. Read for its `zero` list.
     index: &'a ConjunctionIndex<K>,
+
     /// The assignment's fields that the index knows, each with its
     /// posting lists by size. Built once in `new`, by the query's only hash
     /// lookups; every bucket reads it again.
     groups: KeyGroups<'a, K>,
-    /// The `k` of the bucket `next` starts once `current` runs out.
+
+    /// The `k` of the bucket `next` starts once `bucket` runs out.
     next_size: usize,
     /// The last `k` to scan: the smaller of the number of fields and
     /// the largest `k` in the index. A conjunction needing more fields
@@ -92,7 +97,7 @@ pub struct MatchIter<'a, K> {
     /// The bucket being scanned. Starts as an empty bucket that yields
     /// nothing, so the first `next` starts bucket 0; each later bucket
     /// reuses its buffers.
-    pub(super) current: MatchList<'a>,
+    pub(super) bucket: MatchList<'a>,
 }
 
 impl<'a, K: Key> MatchIter<'a, K> {
@@ -111,17 +116,17 @@ impl<'a, K: Key> MatchIter<'a, K> {
             lines_capacity: keys + 1,
             cursors_capacity: groups.pairs() + 1,
             groups,
-            current: MatchList::default(),
+            bucket: MatchList::default(),
         }
     }
 
-    /// Makes `current` scan bucket `size` (`k`), reusing the finished bucket's
-    /// buffers. The old `MatchList`'s cursors and order are taken out of it
-    /// rather than dropped, then emptied and refilled, so a query allocates
-    /// them once rather than once per bucket.
+    /// Makes bucket's `size` (`k`), reusing the finished bucket's buffers. The
+    /// old `MatchList`'s cursors and order are taken out of it rather than
+    /// dropped, then emptied and refilled, so a query allocates them once
+    /// rather than once per bucket.
     ///
     /// ```text
-    /// current: MatchList { j, cursors: [bucket 2's], order: [its slots] }
+    /// bucket: MatchList { j, cursors: [bucket 2's], order: [its slots] }
     ///    │
     ///    │ mem::take: move it out, leave an empty MatchList
     ///    │ into_lines: take it apart; j is dropped
@@ -136,15 +141,15 @@ impl<'a, K: Key> MatchIter<'a, K> {
     ///    │
     ///    │ MatchList::new: key and sort the slots
     ///    ▼
-    /// current: MatchList { j, cursors: [bucket 3's], order: [its slots] }
+    /// bucket: MatchList { j, cursors: [bucket 3's], order: [its slots] }
     /// ```
     pub(super) fn start_bucket(&mut self, size: usize) {
-        let mut lines = std::mem::take(&mut self.current).into_lines();
+        let mut lines = std::mem::take(&mut self.bucket).into_lines();
         // Empty first: `reserve` counts from the current length.
         lines.clear();
         lines.reserve(self.lines_capacity, self.cursors_capacity);
         self.push_lines(size, &mut lines);
-        self.current = MatchList::new(size, lines);
+        self.bucket = MatchList::new(size, lines);
     }
 
     /// Pushes the lines for bucket `size` (`k`): one per field with a posting
@@ -157,13 +162,13 @@ impl<'a, K: Key> MatchIter<'a, K> {
         // fields, so several values of one field must not satisfy it
         // alone.
         for group in self.groups.iter() {
-            lines.push(
-                group
-                    .iter()
-                    .filter_map(|p| p.buckets.get(size))
-                    .filter(|list| !list.is_empty())
-                    .map(Vec::as_slice),
-            );
+            let new_lines = group
+                .iter()
+                .filter_map(|p| p.buckets.get(size))
+                .filter(|list| !list.is_empty())
+                .map(Vec::as_slice);
+
+            lines.push(new_lines);
         }
         if size == 0 && !self.index.zero.is_empty() {
             lines.push([self.index.zero.as_slice()]);
@@ -177,7 +182,7 @@ impl<K: Key> Iterator for MatchIter<'_, K> {
     fn next(&mut self) -> Option<ConjunctionId> {
         loop {
             // Yield from `current` until it runs out.
-            if let Some(id) = self.current.next() {
+            if let Some(id) = self.bucket.next() {
                 return Some(id);
             }
             // Past the last bucket: done.

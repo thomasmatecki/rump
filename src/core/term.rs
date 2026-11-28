@@ -96,7 +96,7 @@ impl<K: fmt::Display> fmt::Display for Term<K> {
 }
 
 /// `<`, `<=`, `>` or `>=`, between a field and an integer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Comparison {
     Lt,
     Le,

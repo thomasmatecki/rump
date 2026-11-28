@@ -23,7 +23,7 @@ pub(super) const SHIFT_STEP: u8 = 4;
 /// One block of a range, as it's posted: under `shift`, with `value` the
 /// integer itself at shift 0 (the same key as `field = value`) and the
 /// prefix above it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Block {
     pub shift: u8,
     pub value: i64,

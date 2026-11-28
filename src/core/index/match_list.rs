@@ -324,7 +324,9 @@ impl<'a> MatchList<'a> {
         for slot in &mut order {
             slot.key = SortKey::of(line::current(&cursors[slot.cursors()]));
         }
+
         order.sort_unstable_by_key(|s| s.key);
+
         let mut m = Self { j, cursors, order };
         m.drop_exhausted();
         m

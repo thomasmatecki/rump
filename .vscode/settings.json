@@ -2,5 +2,12 @@
     "rust-analyzer.cargo.buildScripts.enable": true,
     "terminal.integrated.macOptionIsMeta": true,
     //    "explorer.sortOrder": "mixed",
-    "todo-tree.ripgrep.ripgrep": "/usr/bin/rg"
+    "todo-tree.ripgrep.ripgrep": "/usr/bin/rg",
+    // CodeLLDB: load rustc's formatters (Vec, slices, String, Option, …) for
+    // every launch config, then the index's own summaries (PostingEntry as
+    // `4` / `¬4`, Cursor, Slot, SortKey).
+    "lldb.launch.sourceLanguages": ["rust"],
+    "lldb.launch.initCommands": [
+        "command script import ${workspaceFolder}/.vscode/lldb/rump_formatters.py"
+    ]
 }
