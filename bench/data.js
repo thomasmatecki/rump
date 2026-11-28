@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795818759056,
+  "lastUpdate": 1795828641430,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -6264,6 +6264,102 @@ window.BENCHMARK_DATA = {
             "value": 59.87,
             "unit": "% of baseline",
             "extra": "head 40.3 µs, baseline 67.3 µs, noise 26.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "adb1e7a2f29efe8d64a625b9edffa48dd640370b",
+          "message": "[performance] [ergonomics] Build Bench compare's executables once (#100)\n\n* [performance] [ergonomics] Build Bench compare's executables once\n\nEach group's matrix job built base's and head's bench executables\nitself: 85 s of building and 40-60 s of toolchain install per group, the\nsame two binaries every time, and a build could share a node with\nanother group's measurements. Now a build job builds both once and\nuploads them, and each group's job downloads and runs them, with no\ncheckout, toolchain or cargo. CRITERION_HOME says where results go.\n\nNothing targets the build machine's CPU, so the executables run on any\nrunner from the image.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [readability] Say how noisy Bench compare's runners measured\n\nThe comment from #99 said a job's noise was a few percent, from local\nruns. On the CI runners, #99's and #100's runs compared identical code\nand showed -11% to +40%, with base-vs-base noise of 1% to 62%.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs",
+          "timestamp": "2026-11-27T20:07:00-05:00",
+          "tree_id": "95b35d7fba933dddc41d98ccd8a1626a949dbe2c",
+          "url": "https://github.com/thomasmatecki/rump/commit/adb1e7a2f29efe8d64a625b9edffa48dd640370b"
+        },
+        "date": 1795828640186,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 18.15,
+            "unit": "% of baseline",
+            "extra": "head 670.6 µs, baseline 3,695.8 µs, noise 7.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 18,
+            "unit": "% of baseline",
+            "extra": "head 5,846.0 µs, baseline 32,471.0 µs, noise 37.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 19.31,
+            "unit": "% of baseline",
+            "extra": "head 63,311.8 µs, baseline 327,929.3 µs, noise 37.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 75.02,
+            "unit": "% of baseline",
+            "extra": "head 15.3 µs, baseline 20.3 µs, noise 27.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 70.6,
+            "unit": "% of baseline",
+            "extra": "head 231.9 µs, baseline 328.5 µs, noise 25.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 87.51,
+            "unit": "% of baseline",
+            "extra": "head 2,517.6 µs, baseline 2,876.8 µs, noise 54.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 76.16,
+            "unit": "% of baseline",
+            "extra": "head 626.3 µs, baseline 822.3 µs, noise 10.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 73.8,
+            "unit": "% of baseline",
+            "extra": "head 5,094.6 µs, baseline 6,903.3 µs, noise 30.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 94.35,
+            "unit": "% of baseline",
+            "extra": "head 55,397.2 µs, baseline 58,713.3 µs, noise 41.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 78.9,
+            "unit": "% of baseline",
+            "extra": "head 1.0 µs, baseline 1.3 µs, noise 88.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 63.35,
+            "unit": "% of baseline",
+            "extra": "head 5.6 µs, baseline 8.8 µs, noise 88.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 80.88,
+            "unit": "% of baseline",
+            "extra": "head 73.6 µs, baseline 91.0 µs, noise 44.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
