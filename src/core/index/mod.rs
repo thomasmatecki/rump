@@ -117,33 +117,20 @@ pub const MAX_TERMS_PER_KEY: usize = Ordinal::MAX as usize + 1;
 ///   is one `∈` term, so it adds 1 to `k` however many blocks it posts.
 pub struct ConjunctionIndex<K> {
     /// Each posting key's lists, by conjunction size. A query looks each of
-    /// its key-values up at every ordinal to `max_ordinal`, by a borrowed
-    /// [`PostingKeyRef`], then reaches each size bucket by indexing. A
-    /// [`MatchList`](match_list::MatchList) borrows these lists, so queries copy nothing.
+    /// its key-values up at every ordinal and shift its key has (see
+    /// `spreads`), by a borrowed [`PostingKeyRef`], then reaches each size
+    /// bucket by indexing. A [`MatchList`](match_list::MatchList) borrows
+    /// these lists, so queries copy nothing.
     index: hashbrown::HashMap<
         PostingKey<K>,
         Vec<PostingList>,
         foldhash::fast::RandomState,
     >,
-    /// The largest ordinal posted: 0 unless a conjunction repeats a key.
-    /// A query looks each key-value up once per ordinal to this, so a
-    /// conjunction with many `∈` terms on one key slows every query.
-    max_ordinal: Ordinal,
-    /// For each key a range has posted blocks on, a bit mask of the shifts
-    /// a query must check for that key: bit `s - 1` is set if some block on
-    /// the key is at shift `s` (1 to 64). Shift 0, the exact value, has no
-    /// bit: a query always checks it. A query looks an integer value up at
-    /// each set bit's shift, as well as exactly.
-    ///
-    /// With blocks on `age` at shifts 4 and 8 (blocks of 16 and 256):
-    ///
-    /// ```text
-    /// shifts[age] = 1000_1000      bits 3 and 7: shifts 4 and 8
-    /// ```
-    ///
-    /// Bits are only ever set, never cleared. Empty unless some term has a
-    /// range, so an index without ranges never consults it.
-    shifts: hashbrown::HashMap<K, u64, foldhash::fast::RandomState>,
+    /// For each key a query must look up at more than `(ordinal 0, shift
+    /// 0)`, which: see [`KeySpread`]. Empty unless some conjunction has a
+    /// range or repeats a key, so an index without either never consults
+    /// it, and a key without an entry costs one lookup per value.
+    spreads: hashbrown::HashMap<K, KeySpread, foldhash::fast::RandomState>,
     /// The largest `k` posted, so queries know which buckets exist.
     max_size: usize,
     /// A positive entry for every size-0 conjunction. The paper's synthetic
@@ -156,12 +143,34 @@ pub struct ConjunctionIndex<K> {
     inserted: usize,
 }
 
+/// The posting keys a query looks one key's values up at, beyond `(ordinal
+/// 0, shift 0)`. Fields are only ever raised or set, never cleared: the
+/// index never removes a conjunction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct KeySpread {
+    /// A bit mask of the shifts a range has posted blocks at on the key:
+    /// bit `s - 1` is set if some block is at shift `s` (1 to 64). Shift 0,
+    /// the exact value, has no bit: a query always checks it. A query looks
+    /// an integer value up at each set bit's shift, as well as exactly.
+    ///
+    /// With blocks on `age` at shifts 4 and 8 (blocks of 16 and 256):
+    ///
+    /// ```text
+    /// shifts = 1000_1000      bits 3 and 7: shifts 4 and 8
+    /// ```
+    shifts: u64,
+    /// The largest ordinal posted on the key: 0 unless a conjunction has
+    /// several `∈` terms on it. A query looks each value up at every
+    /// ordinal from 0 to this, so a repeat on one key costs lookups on that
+    /// key alone.
+    top_ordinal: Ordinal,
+}
+
 impl<K: Key> ConjunctionIndex<K> {
     pub fn new() -> Self {
         Self {
             index: hashbrown::HashMap::default(),
-            max_ordinal: 0,
-            shifts: hashbrown::HashMap::default(),
+            spreads: hashbrown::HashMap::default(),
             max_size: 0,
             zero: PostingList::new(),
             inserted: 0,
@@ -219,7 +228,9 @@ impl<K: Key> ConjunctionIndex<K> {
             };
             let ordinal = Ordinal::try_from(ordinal)
                 .expect("more than MAX_TERMS_PER_KEY `∈` terms on one key");
-            self.max_ordinal = self.max_ordinal.max(ordinal);
+            if ordinal > 0 {
+                self.raise_ordinal(&term.key, ordinal);
+            }
             let entry = PostingEntry::new(id, term.negated);
             for value in &term.values {
                 self.post_at(
@@ -284,16 +295,26 @@ impl<K: Key> ConjunctionIndex<K> {
         push_at(buckets, size, entry);
     }
 
-    /// Sets `shift`'s bit (1 to 64) in `key`'s mask in `shifts`, so queries
-    /// look its values up at that shift.
+    /// Sets `shift`'s bit (1 to 64) in `key`'s shift mask, so queries look
+    /// its values up at that shift.
     fn add_shift(&mut self, key: &K, shift: u8) {
-        let bit = 1 << (shift - 1);
-        match self.shifts.get_mut(key) {
-            Some(mask) => *mask |= bit,
-            None => {
-                self.shifts.insert(key.clone(), bit);
-            }
+        self.spread_mut(key).shifts |= 1 << (shift - 1);
+    }
+
+    /// Raises `key`'s top ordinal to `ordinal`, so queries look its values
+    /// up at every ordinal to it.
+    fn raise_ordinal(&mut self, key: &K, ordinal: Ordinal) {
+        let spread = self.spread_mut(key);
+        spread.top_ordinal = spread.top_ordinal.max(ordinal);
+    }
+
+    /// `key`'s entry in `spreads`, added if missing. Looks up by reference
+    /// first, so only a new key is cloned.
+    fn spread_mut(&mut self, key: &K) -> &mut KeySpread {
+        if !self.spreads.contains_key(key) {
+            self.spreads.insert(key.clone(), KeySpread::default());
         }
+        self.spreads.get_mut(key).expect("just inserted")
     }
 
     /// Pushes `kv`'s posting lists to `out`, one [`KeyPostings`] per
@@ -309,22 +330,21 @@ impl<K: Key> ConjunctionIndex<K> {
         kv: &KeyValue<'_, K>,
         out: &mut Vec<KeyPostings<'a, K>>,
     ) {
+        let KeySpread {
+            shifts,
+            top_ordinal,
+        } = self.spread(&kv.key);
         // The bit mask of shifts this key has range blocks at, if `kv`'s
         // value is an integer: one more lookup per set bit, per ordinal.
-        let blocks = if !self.shifts.is_empty() {
-            if let ValueRef::Integer(v) = kv.value {
-                self.shifts.get(&kv.key).map(|&mask| (v, mask))
-            } else {
-                None
-            }
-        } else {
-            None
+        let blocks = match kv.value {
+            ValueRef::Integer(v) if shifts != 0 => Some((v, shifts)),
+            _ => None,
         };
 
         let value = IndexValueRef::from(kv.value);
         // An ordinal can be missing below one that isn't: `tag ∈ {a} ∧
         // tag ∈ {b}` posts `b` only at 1. So try each.
-        for ordinal in 0..=self.max_ordinal {
+        for ordinal in 0..=top_ordinal {
             self.push_posting(&kv.key, ordinal, 0, value, out);
             if let Some((v, mut mask)) = blocks {
                 // Each set bit, lowest first: its position is `shift - 1`,
@@ -337,6 +357,17 @@ impl<K: Key> ConjunctionIndex<K> {
                     self.push_posting(&kv.key, ordinal, shift, value, out);
                 }
             }
+        }
+    }
+
+    /// `key`'s [`KeySpread`]: no shifts and ordinal 0 if it has no entry.
+    /// Skips the hash while no key has one.
+    #[inline]
+    fn spread(&self, key: &K) -> KeySpread {
+        if self.spreads.is_empty() {
+            KeySpread::default()
+        } else {
+            self.spreads.get(key).copied().unwrap_or_default()
         }
     }
 
@@ -594,7 +625,47 @@ mod tests {
             ]
         );
         assert_eq!(index.zero, vec![PostingEntry::new(4, false)]);
-        assert_eq!((index.max_size, index.max_ordinal), (2, 1));
+        assert_eq!(index.max_size, 2);
+        // Only c5 repeats a key.
+        assert_eq!(
+            index.spreads,
+            [(
+                TAG,
+                KeySpread {
+                    shifts: 0,
+                    top_ordinal: 1
+                }
+            )]
+            .into_iter()
+            .collect()
+        );
+    }
+
+    /// c5's repeat on `tag` makes queries look `tag` up at ordinals 0 and
+    /// 1, but every other key only at 0 (#95).
+    #[test]
+    fn conjunction_index_repeat_on_one_key_leaves_others_at_ordinal_0() {
+        let index = doc_example();
+        assert_eq!(index.spread(&TAG).top_ordinal, 1);
+        for key in [AGE, GENDER, STATE, COLOR] {
+            assert_eq!(index.spread(&key).top_ordinal, 0, "{key:?}");
+        }
+
+        let ordinals = |kv: KeyValue<'_, FieldId>| {
+            let mut out = Vec::new();
+            index.push_postings(&kv, &mut out);
+            out.iter().map(|p| p.ordinal).collect::<Vec<_>>()
+        };
+        assert_eq!(ordinals(kv(AGE, 3)), [0]);
+        assert_eq!(ordinals(kv(STATE, "CA")), [0]);
+        assert_eq!(ordinals(kv(TAG, "b")), [0, 1]);
+        assert_eq!(ordinals(kv(TAG, "c")), [1]);
+
+        // Without a repeat, nothing is looked up past ordinal 0.
+        let mut flat = ConjunctionIndex::new();
+        flat.insert(conj(vec![is_in(AGE, vec![Value::Integer(3)])]));
+        assert!(flat.spreads.is_empty());
+        assert_eq!(flat.spread(&AGE), KeySpread::default());
     }
 
     /// The query the wiki's K-INDEX-WALKTHROUGH page traces step by step
@@ -1184,9 +1255,19 @@ mod tests {
         assert_eq!(r2c.terms()[0], range(AGE, i64::MIN, 29));
         let r2 = index.insert(r2c);
         let r3 = index.insert(conj(vec![r3]));
-        assert_eq!(index.max_ordinal, 1);
-        // Shifts 4 to 60.
-        assert_eq!(index.shifts[&AGE], 0x0888_8888_8888_8888);
+        // Shifts 4 to 60, and r2's two ranges on `age` at ordinals 0 and 1.
+        assert_eq!(
+            index.spreads,
+            [(
+                AGE,
+                KeySpread {
+                    shifts: 0x0888_8888_8888_8888,
+                    top_ordinal: 1
+                }
+            )]
+            .into_iter()
+            .collect()
+        );
 
         let matches = |assignment: &[KeyValue<'_, FieldId>]| {
             let mut ids: Vec<_> = index.match_iter(assignment).collect();
@@ -1221,8 +1302,8 @@ mod tests {
         let mut index = ConjunctionIndex::new();
         index.insert(conj(vec![range(AGE, 0, 1000)]));
         index.insert(conj(vec![is_in(ZIP, vec![5.into()])]));
-        assert_eq!(index.shifts.len(), 1);
-        assert_eq!(index.shifts[&AGE], (1 << 3) | (1 << 7));
+        assert_eq!(index.spreads.len(), 1);
+        assert_eq!(index.spreads[&AGE].shifts, (1 << 3) | (1 << 7));
     }
 
     mod brute_force {
