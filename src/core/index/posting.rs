@@ -12,15 +12,17 @@ use crate::core::value::ValueRef;
 /// sorted without re-sorting.
 pub type ConjunctionId = usize;
 
+/// A ConjuctionId and a negated flag, packed into a single `u32`.
+///
 /// A negated entry comes from a `∉` term. Landing on it disqualifies the
 /// conjunction instead of counting toward `k`.
 ///
-/// Packed into a `u32` (#11): the id in the high 31 bits, and the low bit 0
-/// for a negated entry, 1 for a positive one. Plain integer order is then the
-/// order the match algorithm relies on: by `conj_id`, negated entries
-/// *before* positive ones, so after sorting a negated entry for a
-/// conjunction is always at the front of the lines parked on it. Four bytes
-/// instead of sixteen fits four times as many entries in a cache line.
+/// Packed into a `u32` (#11): the id in the high 31 bits, and the low bit 0 for
+/// a negated entry, 1 for a positive one. Plain integer order is then the order
+/// the match algorithm relies on: by `conj_id`, negated entries *before*
+/// positive ones, so after sorting a negated entry for a conjunction is always
+/// at the front of the lines parked on it. Four bytes instead of sixteen fits
+/// four times as many entries in a cache line.
 ///
 /// The packing stays inside this type: read entries through
 /// [`conj_id`](Self::conj_id) and [`is_negated`](Self::is_negated).

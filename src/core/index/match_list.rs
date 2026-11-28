@@ -17,7 +17,7 @@ use super::posting::{ConjunctionId, PostingEntry};
 #[derive(Debug)]
 pub(super) struct Cursor<'a> {
     pos: usize,
-    postings: &'a [PostingEntry],
+    postings: &'a [PostingEntry], // borrowed from the index, never copied or modified
 }
 
 impl<'a> Cursor<'a> {
@@ -209,20 +209,46 @@ impl<'a> Lines<'a> {
 /// Scans one size bucket. It yields a `conj_id` that sits on at least `k`
 /// lines and on no negated entry. It is single-pass: cursors only advance.
 ///
+/// For example, with `k = 2` (so `j = 1`) and one line per field:
+///
+/// ```text
+/// age:    1  3  5  9
+/// state:  3  5 ¬7          (¬ = negated entry)
+/// tag:    3  7  9
+/// ```
+///
+/// `order` keeps the lines sorted by their current entry, and slot `j` holds
+/// the candidate. Each row is one pass of [`next`](Iterator::next)'s loop:
+///
+/// ```text
+/// order: slots 0..=j | rest    what the pass does
+/// age=1    state=3   | tag=3     case 1: slots 0..=j differ, so skip them to 3
+/// age=3    state=3   | tag=3     case 3: slots 0..=j are all on 3; step all
+///                                three lines off it and yield 3
+/// age=5    state=5   | tag=7     case 3: step age and state off 5, yield 5
+/// state=¬7 tag=7     | age=9     case 2: ¬7 excludes 7; step state and tag
+///                                off it, yield nothing
+/// age=9    tag=9     | state=END case 3: step age and tag off 9, yield 9
+/// END      END       | END       slot j is exhausted: the bucket is done
+/// ```
+///
 /// It borrows the index's posting lists, so the index can't change while a
 /// `MatchList` is alive.
 ///
 /// [`Default`] is an empty bucket, which yields nothing.
 #[derive(Debug, Default)]
 pub struct MatchList<'a> {
-    /// Index of the `k`-th line (`k - 1`). A candidate needs lines `0..=j`.
+    /// Index of the `k`-th line (`k - 1`). A candidate needs lines `0..=j`. k
+    /// is the bucket's size: how many lines a conjunction must be on.
     j: usize,
     /// Every line's cursors, a run per line, in the order given. They stay
     /// put; `order` is what gets sorted.
     cursors: Vec<Cursor<'a>>,
+
     /// One slot per live line, kept sorted by key. Ordering took most of a
     /// query's time on `benches/index.rs` when it moved whole lines, or
     /// compared them through their indices.
+    ///
     /// Integer keys make each compare a single instruction and each move 12
     /// bytes. A key is refreshed only when its line moves, and exhausted
     /// lines are dropped from the end.
@@ -310,35 +336,39 @@ impl<'a> MatchList<'a> {
         self.order.get(i).and_then(|s| s.key.entry())
     }
 
-    // TODO(#23): with 50+ lines, a heap or loser tree behind the first
-    // `j + 1` would bound this at O(m log n).
-    /// Restores `order` after its first `m` lines moved. Every step moves a
-    /// prefix (the lines skipped, or the lines parked on the smallest id) and
-    /// leaves the rest sorted, so each moved line is shifted right into the
-    /// sorted suffix: about one compare per line when lines advance together,
-    /// rather than a sort over all of them.
+    /// Restores `order` after the lines in its first `m` slots advanced.
+    ///
+    /// Each step advances only a prefix of `order` (the lines skipped
+    /// forward, or the lines stepped off the smallest id) and only forward,
+    /// so the slots from `m` on are still sorted. Each advanced line is then
+    /// shifted right into that sorted suffix: about one compare per line when
+    /// the lines advance together, rather than a sort over all of them.
     ///
     /// This and the other helpers `next` calls are `#[inline(always)]`:
     /// with `Slot` a struct, LLVM's own choice measured ~4% slower on
     /// `skewed`.
+    ///
+    // TODO(#23): with 50+ lines, a heap or loser tree behind the first
+    // `j + 1` would bound this at O(m log n).
     #[inline(always)]
     fn resettle(&mut self, m: usize) {
         let order = &mut self.order[..];
         for i in (0..m).rev() {
-            // Most moved lines stay put; writing them back anyway measured
-            // 30-60% slower on `skewed`.
+            // An advanced line usually still sorts before the next one, so it
+            // stays where it is; writing it back anyway measured 30-60% slower
+            // on `skewed`.
             if i + 1 >= order.len() || order[i].key <= order[i + 1].key {
                 continue;
             }
-            // Hold the moved line and shift smaller ones left past it, one
+            // Hold the advanced line and shift smaller ones left past it, one
             // write each, rather than swapping it along.
-            let moved = order[i];
+            let advanced = order[i];
             let mut p = i;
-            while p + 1 < order.len() && order[p + 1].key < moved.key {
+            while p + 1 < order.len() && order[p + 1].key < advanced.key {
                 order[p] = order[p + 1];
                 p += 1;
             }
-            order[p] = moved;
+            order[p] = advanced;
         }
         self.drop_exhausted();
         debug_assert!(self.order.is_sorted_by_key(|s| s.key));
@@ -441,8 +471,8 @@ impl Iterator for MatchList<'_> {
     ///
     /// ```text
     /// order          line(0)  line(j)  step
-    /// A1  B3  C5       1        3      1: skip A to 3
-    /// A3  B3  C5       3        3      3: match 3, step A and B off it
+    /// A1  B3  C5        1       3      1: skip A to 3
+    /// A3  B3  C5        3       3      3: match 3, step A and B off it
     /// B¬5 A5  C5       ¬5       5      2: step all off 5
     /// (all exhausted)                  line(j) is None: done
     /// ```
@@ -454,16 +484,21 @@ impl Iterator for MatchList<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         // Lines are kept in order, so the candidate is the `k`-th smallest
         // entry. Running out of lines before `j` ends the bucket.
-        while let Some(conj_j) = self.line(self.j).map(|e| e.conj_id()) {
+        while let Some(entry_j) = self.line(self.j) {
+            let conj_j: ConjunctionId = entry_j.conj_id();
             let first = self.line(0)?;
+
+            // Are lines `0..=j`, the first `k`, all on the same conjunction?
             if first.conj_id() == conj_j {
-                // Lines `0..=j` are all on `conj_j`: `k` fields hit it.
-                // Either way, advance every line parked on `conj_j`, not
-                // just the first `k`, or the surplus would yield it again.
+                // `k` fields hit `conj_j`. Whether or not it matches, step
+                // every line parked on it off it, not just the first `k`, or
+                // the surplus would yield it again.
                 let m = self.step_off(conj_j);
                 self.resettle(m);
-                // Case 2: a negated entry sorts first, so one of the
-                // fields excludes `conj_j`. Case 3: a match.
+                // Within an id, a negated entry sorts first, so `first` is
+                // negated if any line is. If none is, `conj_j` matches (case
+                // 3). If one is, a `NOT IN` excludes it (case 2), and the
+                // loop moves on to the next candidate.
                 if !first.is_negated() {
                     return Some(conj_j);
                 }
