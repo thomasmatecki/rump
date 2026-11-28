@@ -65,8 +65,8 @@ impl<'a> Cursor<'a> {
 /// gives that field. [`MatchList`] needs exactly one line per field,
 /// because `k` counts fields, not values.
 ///
-/// A line is a run of cursors, one per value, in [`Lines`]'s one cursor
-/// buffer; its [`Slot`] says which run. These functions move a line given
+/// A line is a run of cursors, one per value, in [`MatchList`]'s one
+/// cursor buffer; its [`Slot`] says which run. These functions move a line given
 /// that run. A line doesn't remember its current entry: each move returns
 /// the new one, and [`MatchList`] keeps it in the line's `SortKey`, so the
 /// entry is cached in one place.
@@ -149,60 +149,6 @@ mod line {
     }
 }
 
-/// The lines of one bucket, before [`MatchList`] sorts them: every line's
-/// cursors in one buffer, and a slot per line naming its run.
-///
-/// With `{city='NYC', tag='a', tag='b'}` in bucket 0:
-///
-/// ```text
-/// cursors: [ (city,NYC) | (tag,a)  (tag,b) | zero ]
-/// order:   [ 0..1         1..3               3..4 ]   one slot per line
-/// ```
-///
-/// A field with several values takes several cursors but one slot, so it
-/// counts once toward `k`. No line allocates on its own: the buffers are
-/// [`MatchIter`](super::MatchIter)'s, handed from bucket to bucket.
-#[derive(Debug, Default)]
-pub(super) struct Lines<'a> {
-    cursors: Vec<Cursor<'a>>,
-    order: Vec<Slot>,
-}
-
-impl<'a> Lines<'a> {
-    /// Empties both buffers, keeping their memory.
-    pub(super) fn clear(&mut self) {
-        self.cursors.clear();
-        self.order.clear();
-    }
-
-    /// Room for `lines` lines over `cursors` posting lists in all.
-    pub(super) fn reserve(&mut self, lines: usize, cursors: usize) {
-        self.order.reserve(lines);
-        self.cursors.reserve(cursors);
-    }
-
-    /// Adds a line over `lists`, one field's posting lists in this bucket.
-    /// Adds nothing if there are none.
-    pub(super) fn push(
-        &mut self,
-        lists: impl IntoIterator<Item = &'a [PostingEntry]>,
-    ) {
-        let start = self.cursors.len();
-        self.cursors.extend(lists.into_iter().map(Cursor::new));
-        let end = self.cursors.len();
-        if end > start {
-            // A query has a cursor per key-value it gives, far below 2³².
-            let narrow =
-                |n: usize| u32::try_from(n).expect("under 2³² cursors");
-            self.order.push(Slot {
-                key: SortKey::EXHAUSTED,
-                start: narrow(start),
-                end: narrow(end),
-            });
-        }
-    }
-}
-
 /// An iterator over the conjunction ids in one size bucket that match an
 /// assignment; the core of the matching algorithm.
 ///
@@ -235,8 +181,21 @@ impl<'a> Lines<'a> {
 /// It borrows the index's posting lists, so the index can't change while a
 /// `MatchList` is alive.
 ///
-/// [`Default`] is an empty bucket, which yields nothing.
-#[derive(Debug, Default)]
+/// One `MatchList` scans every bucket of a query in turn, refilled in place
+/// so its buffers are allocated once: `clear` it for the next bucket,
+/// `push_line` each field's lists, then `sort` it before reading. Between `clear` and `sort` its
+/// slots are unsorted and unkeyed, and it must not be read.
+///
+/// With `{city='NYC', tag='a', tag='b'}` in bucket 0, before `sort`:
+///
+/// ```text
+/// cursors: [ (city,NYC) | (tag,a)  (tag,b) | zero ]
+/// order:   [ 0..1         1..3               3..4 ]   one slot per line
+/// ```
+///
+/// A field with several values takes several cursors but one slot, so it
+/// counts once toward `k`.
+#[derive(Debug)]
 pub struct MatchList<'a> {
     /// Index of the `k`-th line (`k - 1`). A candidate needs lines `0..=j`. k
     /// is the bucket's size: how many lines a conjunction must be on.
@@ -311,25 +270,59 @@ impl Slot {
 }
 
 impl<'a> MatchList<'a> {
-    /// Scans `lines` for bucket `k`: `k` is the size of the bucket, not a
-    /// result count. Takes the buffers over, so a caller scanning several
-    /// buckets can reuse them; see [`into_lines`](Self::into_lines).
-    pub(super) fn new(k: usize, lines: Lines<'a>) -> Self {
-        let Lines { cursors, mut order } = lines;
+    /// An empty list with room for `lines` lines over `cursors` posting
+    /// lists in all, so refilling it for each bucket allocates nothing.
+    /// It yields nothing until it is filled and sorted.
+    pub(super) fn with_capacity(lines: usize, cursors: usize) -> Self {
+        Self {
+            j: 0,
+            cursors: Vec::with_capacity(cursors),
+            order: Vec::with_capacity(lines),
+        }
+    }
+
+    /// Empties the list, keeping its memory, to scan bucket `k`: `k` is the
+    /// size of the bucket, not a result count.
+    pub(super) fn clear(&mut self, k: usize) {
         // A conjunction id is yielded if and only if it is on at least `k`
         // lines and none of them is negated on it. `k = 0` also needs one
         // line: bucket 0 comes with an always-satisfied line from
-        // `MatchIter::push_lines`.
-        let j = k.saturating_sub(1);
-        for slot in &mut order {
-            slot.key = SortKey::of(line::current(&cursors[slot.cursors()]));
+        // `MatchIter::start_bucket`.
+        self.j = k.saturating_sub(1);
+        self.cursors.clear();
+        self.order.clear();
+    }
+
+    /// Adds a line over `lists`, one field's posting lists in this bucket.
+    /// Adds nothing if there are none.
+    pub(super) fn push_line(
+        &mut self,
+        lists: impl IntoIterator<Item = &'a [PostingEntry]>,
+    ) {
+        let start = self.cursors.len();
+        self.cursors.extend(lists.into_iter().map(Cursor::new));
+        let end = self.cursors.len();
+        if end > start {
+            // A query has a cursor per key-value it gives, far below 2³².
+            let narrow =
+                |n: usize| u32::try_from(n).expect("under 2³² cursors");
+            self.order.push(Slot {
+                key: SortKey::EXHAUSTED,
+                start: narrow(start),
+                end: narrow(end),
+            });
         }
+    }
 
-        order.sort_unstable_by_key(|s| s.key);
-
-        let mut m = Self { j, cursors, order };
-        m.drop_exhausted();
-        m
+    /// Keys each line by its first entry and sorts them, after the last
+    /// [`push_line`](Self::push_line). Lines with no entries are dropped.
+    pub(super) fn sort(&mut self) {
+        for slot in &mut self.order {
+            let run = &self.cursors[slot.cursors()];
+            slot.key = SortKey::of(line::current(run));
+        }
+        self.order.sort_unstable_by_key(|s| s.key);
+        self.drop_exhausted();
     }
 
     /// The `i`-th smallest line's current entry, read from its key.
@@ -419,15 +412,6 @@ impl<'a> MatchList<'a> {
         m
     }
 
-    /// Gives back the cursor and order buffers so the next bucket can reuse
-    /// them.
-    pub(super) fn into_lines(self) -> Lines<'a> {
-        Lines {
-            cursors: self.cursors,
-            order: self.order,
-        }
-    }
-
     /// Number of live match lines, not number of matches. Test-only, and
     /// here rather than in a `tests` module because `index`'s tests use it
     /// and only this module can read `order`.
@@ -484,6 +468,9 @@ impl Iterator for MatchList<'_> {
     /// Cursors only advance, so each posting entry is passed at most once
     /// over the whole iteration.
     fn next(&mut self) -> Option<Self::Item> {
+        // `sort` and `resettle` drop exhausted lines, so one left at the end
+        // means lines were pushed and not sorted.
+        debug_assert!(self.order.last().is_none_or(|s| !s.key.is_exhausted()));
         // Lines are kept in order, so the candidate is the `k`-th smallest
         // entry. Running out of lines before `j` ends the bucket.
         while let Some(entry_j) = self.line(self.j) {
@@ -541,11 +528,13 @@ mod tests {
         k: usize,
         lines: Vec<Vec<&'a [PostingEntry]>>,
     ) -> MatchList<'a> {
-        let mut buffers = Lines::default();
+        let mut m = MatchList::with_capacity(0, 0);
+        m.clear(k);
         for l in lines {
-            buffers.push(l);
+            m.push_line(l);
         }
-        MatchList::new(k, buffers)
+        m.sort();
+        m
     }
 
     /// Cursors over `lists`, to move as one line.
