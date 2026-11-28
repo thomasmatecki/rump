@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795835821559,
+  "lastUpdate": 1795836960368,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -6744,6 +6744,102 @@ window.BENCHMARK_DATA = {
             "value": 64.67,
             "unit": "% of baseline",
             "extra": "head 39.8 µs, baseline 61.6 µs, noise 12.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "aa41dcbd783fc821b84a61689f6f478145a9dbe3",
+          "message": "[readability] Refill MatchList in place, dropping Lines (#102)\n\nMatchIter now clears, refills and sorts its one MatchList for each\nbucket, instead of taking it apart into a Lines, refilling that and\nbuilding a new MatchList from it. Lines, into_lines, the mem::take and\nMatchIter's two capacity fields go: MatchIter::new sizes the MatchList\nonce, and clear keeps its memory.\n\nBetween clear and sort the list is unsorted; next debug-asserts that no\nexhausted line is left at the end, which only an unsorted list has.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs",
+          "timestamp": "2026-11-27T22:23:30-05:00",
+          "tree_id": "80dcf3304f51c43faecb25d25e58fa8d2b2562b7",
+          "url": "https://github.com/thomasmatecki/rump/commit/aa41dcbd783fc821b84a61689f6f478145a9dbe3"
+        },
+        "date": 1795836959535,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 27.38,
+            "unit": "% of baseline",
+            "extra": "head 678.6 µs, baseline 2,478.5 µs, noise 2.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 26.43,
+            "unit": "% of baseline",
+            "extra": "head 7,406.2 µs, baseline 28,026.0 µs, noise 11.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 23.48,
+            "unit": "% of baseline",
+            "extra": "head 58,348.5 µs, baseline 248,522.5 µs, noise 21.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 63.85,
+            "unit": "% of baseline",
+            "extra": "head 18.8 µs, baseline 29.4 µs, noise 16.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 81.31,
+            "unit": "% of baseline",
+            "extra": "head 224.1 µs, baseline 275.6 µs, noise 14.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 90.39,
+            "unit": "% of baseline",
+            "extra": "head 2,777.4 µs, baseline 3,072.6 µs, noise 12.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 82.64,
+            "unit": "% of baseline",
+            "extra": "head 675.4 µs, baseline 817.3 µs, noise 24.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 82.99,
+            "unit": "% of baseline",
+            "extra": "head 5,878.7 µs, baseline 7,083.7 µs, noise 10.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 84.1,
+            "unit": "% of baseline",
+            "extra": "head 55,892.3 µs, baseline 66,462.1 µs, noise 2.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 57.75,
+            "unit": "% of baseline",
+            "extra": "head 0.8 µs, baseline 1.4 µs, noise 7.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 84.6,
+            "unit": "% of baseline",
+            "extra": "head 6.5 µs, baseline 7.7 µs, noise 29.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 64.32,
+            "unit": "% of baseline",
+            "extra": "head 58.0 µs, baseline 90.1 µs, noise 20.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
