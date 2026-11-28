@@ -29,6 +29,7 @@ extern {
         "OR" => Tok::Or,
         "NOT" => Tok::Not,
         "IN" => Tok::In,
+        "BETWEEN" => Tok::Between,
         "TRUE" => Tok::True,
         "FALSE" => Tok::False,
         "{" => Tok::LBrace,
@@ -87,7 +88,7 @@ ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
 /// grammar accepts, which rejects the rest.
 ExprToken: () = {
     Name => (), IntLit => (), Str => (),
-    "AND" => (), "OR" => (), "NOT" => (), "IN" => (),
+    "AND" => (), "OR" => (), "NOT" => (), "IN" => (), "BETWEEN" => (),
     "TRUE" => (), "FALSE" => (),
     "(" => (), ")" => (), "{" => (), "}" => (), "," => (),
     "=" => (), "!=" => (), "<" => (), "<=" => (), ">" => (), ">=" => (),

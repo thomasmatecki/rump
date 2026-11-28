@@ -22,6 +22,7 @@ pub enum Tok<'i> {
     Or,
     Not,
     In,
+    Between,
     True,
     False,
     /// `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword.
@@ -52,6 +53,7 @@ pub const EXPR_KEYWORDS: &[(&str, Tok<'static>)] = &[
     ("OR", Tok::Or),
     ("NOT", Tok::Not),
     ("IN", Tok::In),
+    ("BETWEEN", Tok::Between),
     ("TRUE", Tok::True),
     ("FALSE", Tok::False),
 ];
@@ -63,6 +65,7 @@ pub const COMMAND_KEYWORDS: &[(&str, Tok<'static>)] = &[
     ("OR", Tok::Or),
     ("NOT", Tok::Not),
     ("IN", Tok::In),
+    ("BETWEEN", Tok::Between),
     ("TRUE", Tok::True),
     ("FALSE", Tok::False),
     ("DESCRIBE", Tok::Describe),
@@ -168,6 +171,7 @@ impl fmt::Display for Tok<'_> {
             Tok::Or => "OR",
             Tok::Not => "NOT",
             Tok::In => "IN",
+            Tok::Between => "BETWEEN",
             Tok::True => "TRUE",
             Tok::False => "FALSE",
             Tok::Ident(s) | Tok::Int(s) => s,
@@ -294,6 +298,26 @@ mod tests {
             .map(|r| r.unwrap().1)
             .collect();
         assert_eq!(toks, vec![Tok::Ident("MATCH"), Tok::In]);
+    }
+
+    /// `BETWEEN` is a keyword in both grammars, uppercase only, and only as
+    /// a whole word.
+    #[test]
+    fn between_is_a_keyword() {
+        for keywords in [EXPR_KEYWORDS, COMMAND_KEYWORDS] {
+            let toks: Vec<_> =
+                Lexer::new("BETWEEN between between_us", keywords)
+                    .map(|r| r.unwrap().1)
+                    .collect();
+            assert_eq!(
+                toks,
+                vec![
+                    Tok::Between,
+                    Tok::Ident("between"),
+                    Tok::Ident("between_us"),
+                ]
+            );
+        }
     }
 
     #[test]

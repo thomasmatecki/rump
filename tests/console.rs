@@ -76,6 +76,31 @@ fn ordering_comparisons_match() {
     );
 }
 
+/// `BETWEEN` needs one value of `age` in the range, so `{age=1 age=9}`
+/// matches the two comparisons but not `age BETWEEN 3 AND 7`. `NOT BETWEEN`
+/// holds without an `age`.
+#[test]
+fn between_matches_one_value_in_range() {
+    let output = session(
+        "INSERT age BETWEEN 3 AND 7 MATCHING {id=1}\n\
+         INSERT age >= 3 AND age <= 7 MATCHING {id=2}\n\
+         INSERT age NOT BETWEEN 3 AND 7 MATCHING {id=3}\n\
+         MATCH {age=5};\n\
+         MATCH {age=1 age=9};\n\
+         MATCH {city='NYC'};\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<[\n    {id=1}\n    {id=2}\n]\n\
+         default> <<[\n    {id=2}\n    {id=3}\n]\n\
+         default> <<[\n    {id=3}\n]\n\
+         default> \n"
+    );
+}
+
 #[test]
 fn errors_do_not_end_the_session() {
     let output =

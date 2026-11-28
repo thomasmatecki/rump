@@ -235,6 +235,7 @@ mod tests {
     #[test_case("MATCH {city", &[] ; "field name")]
     #[test_case("MATCH ", &[] ; "empty word")]
     #[test_case("des", &["DESCRIBE"] ; "describe")]
+    #[test_case("INSERT age BET", &["BETWEEN"] ; "between")]
     fn completes_keywords(line: &str, expected: &[&str]) {
         let history = rustyline::history::DefaultHistory::new();
         let ctx = Context::new(&history);

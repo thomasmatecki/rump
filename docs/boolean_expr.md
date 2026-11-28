@@ -54,6 +54,7 @@ clause      ::= field "IN" value_set
               | values eq_op field
               | field cmp_op int
               | int cmp_op field
+              | field [ "NOT" ] "BETWEEN" int "AND" int
               | field ;
 
 eq_op       ::= "=" | "!=" ;
@@ -125,14 +126,16 @@ flowchart LR
 ### clause
 
 A clause always pairs exactly one field with values; the field may be
-written on either side of `=`, `!=` or an ordering comparison. A field alone is
-shorthand for `field = TRUE`.
+written on either side of `=`, `!=` or an ordering comparison. `BETWEEN`
+takes the field first. A field alone is shorthand for `field = TRUE`.
 
 ```mermaid
 flowchart LR
     s(( )) --> f[field]
     f --> in(["IN"])
     f --> not(["NOT"]) --> in
+    f --> bt(["BETWEEN"]) --> lo[int] --> bta(["AND"]) --> hi[int] --> e
+    not --> bt
     in --> set[value_set] --> e(( ))
     f --> op1[eq_op] --> vs1[values] --> e
     s --> vs2[values] --> op2[eq_op] --> f2[field] --> e
@@ -243,29 +246,32 @@ The grammar builds every clause directly as a `Term` with `In` or `NotIn`
 semantics, with the field on the left. An ordering comparison becomes
 membership in a range of integers:
 
-| Clause              | Term                     |
-|---------------------|--------------------------|
-| `f IN {v1, v2}`     | `f In [v1, v2]`          |
-| `f NOT IN {v1, v2}` | `f NotIn [v1, v2]`       |
-| `f = v`, `v = f`    | `f In [v]`               |
-| `f != v`, `v != f`  | `f NotIn [v]`            |
-| `f = {v1, v2}`      | `f In [v1, v2]`          |
-| `f != {v1, v2}`     | `f NotIn [v1, v2]`       |
-| `{v1, v2} != f`     | `f NotIn [v1, v2]`       |
-| `f > 20`, `20 < f`  | `f In [21, MAX]`         |
-| `f >= 20`           | `f In [20, MAX]`         |
-| `f < 20`            | `f In [MIN, 19]`         |
-| `f <= 20`           | `f In [MIN, 20]`         |
-| `f`                 | `f In [TRUE]`            |
-| `NOT f`             | `f NotIn [TRUE]`, after normalization |
+| Clause                  | Term                     |
+|-------------------------|--------------------------|
+| `f IN {v1, v2}`         | `f In [v1, v2]`          |
+| `f NOT IN {v1, v2}`     | `f NotIn [v1, v2]`       |
+| `f = v`, `v = f`        | `f In [v]`               |
+| `f != v`, `v != f`      | `f NotIn [v]`            |
+| `f = {v1, v2}`          | `f In [v1, v2]`          |
+| `f != {v1, v2}`         | `f NotIn [v1, v2]`       |
+| `{v1, v2} != f`         | `f NotIn [v1, v2]`       |
+| `f > 20`, `20 < f`      | `f In [21, MAX]`         |
+| `f >= 20`               | `f In [20, MAX]`         |
+| `f < 20`                | `f In [MIN, 19]`         |
+| `f <= 20`               | `f In [MIN, 20]`         |
+| `f BETWEEN 3 AND 7`     | `f In [3, 7]`            |
+| `f NOT BETWEEN 3 AND 7` | `f NotIn [3, 7]`         |
+| `f BETWEEN 7 AND 3`     | `f In []`                |
+| `f`                     | `f In [TRUE]`            |
+| `NOT f`                 | `f NotIn [TRUE]`, after normalization |
 
 ## Lexical notes and limitations
 
-- **Keywords are uppercase and reserved.** `AND`, `OR`, `NOT`, `IN`, `TRUE`
-  and `FALSE` must be written in uppercase. Lowercase `and` lexes as an
-  field name and is a syntax error, and `True` is a field. Because
-  LALRPOP gives literal tokens priority over regex tokens, these words can't
-  be used as field names.
+- **Keywords are uppercase and reserved.** `AND`, `OR`, `NOT`, `IN`,
+  `BETWEEN`, `TRUE` and `FALSE` must be written in uppercase. Lowercase
+  `and` lexes as a field name and is a syntax error, and `True` is a
+  field. Because LALRPOP gives literal tokens priority over regex tokens,
+  these words can't be used as field names.
 - **Booleans** are `TRUE` and `FALSE`, a type of their own: `TRUE` is
   neither `1` nor `'TRUE'`. A field alone, as in `done AND NOT late`, is
   `done = TRUE AND NOT late = TRUE`. `NOT late` excludes `late = TRUE`, so
@@ -293,5 +299,16 @@ membership in a range of integers:
   `age`, so an assignment with `age=10` and `age=40` satisfies it, just as
   `tag = 'a' AND tag = 'b'` needs two values. `NOT age > 20` is
   `age NotIn [21, MAX]`, so it also holds when `age` is missing.
+- **`BETWEEN` is one range.** `age BETWEEN 3 AND 7` is `age In [3, 7]`,
+  both ends included: a single value of `age` must be from 3 to 7, so
+  `age=1` and `age=9` together don't satisfy it, unlike
+  `age >= 3 AND age <= 7`. It is also one term, so it adds 1 to `k`, and
+  posts 5 single values rather than two one-sided ranges. The bounds are
+  integers (a string is `ExprError::CannotOrderString`); `lo > hi` is
+  `age In []`, which nothing satisfies, as in SQL. `age NOT BETWEEN 3 AND 7`
+  is `age NotIn [3, 7]`, which holds when `age` is missing, as does
+  `NOT (age BETWEEN 3 AND 7)`. The `AND` inside `BETWEEN` is part of the
+  clause; the next one is a conjunction, so
+  `age BETWEEN 3 AND 7 AND city = 'NYC'` is two terms.
 
 [commands]: commands.md
