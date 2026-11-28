@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795836960368,
+  "lastUpdate": 1795837250310,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -6840,6 +6840,102 @@ window.BENCHMARK_DATA = {
             "value": 64.32,
             "unit": "% of baseline",
             "extra": "head 58.0 µs, baseline 90.1 µs, noise 20.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "feecea44b1ae7c58b5e095001dac6e518fd2dd39",
+          "message": "Add the BETWEEN operator to the expression grammar (#103)\n\n`f BETWEEN lo AND hi` is the single term `f ∈ [lo, hi]`, both ends\nincluded, and `f NOT BETWEEN lo AND hi` is `f ∉ [lo, hi]`. Unlike\n`f >= lo AND f <= hi`, one value of `f` must be in the range, and it is\none term that posts a handful of blocks. Reversed bounds are `f ∈ {}`;\nstring or boolean bounds are CannotOrderString / CannotOrderBoolean.\nBETWEEN becomes a reserved keyword in both grammars.\n\nFixes #48\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs",
+          "timestamp": "2026-11-27T22:29:36-05:00",
+          "tree_id": "2ea07f5a2cc5b206abadb2cb004add8f112b0007",
+          "url": "https://github.com/thomasmatecki/rump/commit/feecea44b1ae7c58b5e095001dac6e518fd2dd39"
+        },
+        "date": 1795837249445,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 37.29,
+            "unit": "% of baseline",
+            "extra": "head 952.2 µs, baseline 2,553.5 µs, noise 28.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 33.31,
+            "unit": "% of baseline",
+            "extra": "head 8,680.1 µs, baseline 26,061.1 µs, noise 27.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 29.68,
+            "unit": "% of baseline",
+            "extra": "head 80,564.3 µs, baseline 271,475.1 µs, noise 6.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 65.36,
+            "unit": "% of baseline",
+            "extra": "head 17.0 µs, baseline 26.0 µs, noise 42.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 87.54,
+            "unit": "% of baseline",
+            "extra": "head 218.9 µs, baseline 250.1 µs, noise 11.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 92.73,
+            "unit": "% of baseline",
+            "extra": "head 2,123.7 µs, baseline 2,290.1 µs, noise 8.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 98.97,
+            "unit": "% of baseline",
+            "extra": "head 805.8 µs, baseline 814.2 µs, noise 11.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 85.34,
+            "unit": "% of baseline",
+            "extra": "head 5,006.0 µs, baseline 5,866.2 µs, noise 2.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 79.23,
+            "unit": "% of baseline",
+            "extra": "head 41,325.2 µs, baseline 52,161.9 µs, noise 0.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 65.52,
+            "unit": "% of baseline",
+            "extra": "head 0.7 µs, baseline 1.0 µs, noise 0.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 81.31,
+            "unit": "% of baseline",
+            "extra": "head 7.2 µs, baseline 8.9 µs, noise 35.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 47.9,
+            "unit": "% of baseline",
+            "extra": "head 41.8 µs, baseline 87.2 µs, noise 0.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
