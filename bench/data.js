@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795837250310,
+  "lastUpdate": 1795838454854,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -6936,6 +6936,102 @@ window.BENCHMARK_DATA = {
             "value": 47.9,
             "unit": "% of baseline",
             "extra": "head 41.8 µs, baseline 87.2 µs, noise 0.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9cfbf77be89b8c7d7ecf6742de5e88e5b30e56e0",
+          "message": "[performance] Look up only repeated keys at ordinals past 0 (#106)\n\nThe index kept one max_ordinal, so a single conjunction repeating one\nkey made every query look every key-value up at ordinal 1 too. Track\nthe top ordinal per key instead, in the same per-key map as the range\nshift mask (now `spreads: HashMap<K, KeySpread>`), so a query makes one\nlookup per key-value for both, and none while no key has a range or a\nrepeat.\n\nFixes #95\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs",
+          "timestamp": "2026-11-27T22:52:18-05:00",
+          "tree_id": "280ea00ea98bb1a206cc19ba3bed6daa3c54b0a3",
+          "url": "https://github.com/thomasmatecki/rump/commit/9cfbf77be89b8c7d7ecf6742de5e88e5b30e56e0"
+        },
+        "date": 1795838454115,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 33.26,
+            "unit": "% of baseline",
+            "extra": "head 599.8 µs, baseline 1,803.1 µs, noise 1.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 27.76,
+            "unit": "% of baseline",
+            "extra": "head 4,979.0 µs, baseline 17,935.3 µs, noise 0.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 27.76,
+            "unit": "% of baseline",
+            "extra": "head 49,555.1 µs, baseline 178,486.4 µs, noise 2.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 61.66,
+            "unit": "% of baseline",
+            "extra": "head 10.0 µs, baseline 16.2 µs, noise 11.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 69.31,
+            "unit": "% of baseline",
+            "extra": "head 163.3 µs, baseline 235.6 µs, noise 20.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 78.59,
+            "unit": "% of baseline",
+            "extra": "head 1,548.8 µs, baseline 1,970.8 µs, noise 1.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 70.42,
+            "unit": "% of baseline",
+            "extra": "head 478.5 µs, baseline 679.5 µs, noise 2.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 73.83,
+            "unit": "% of baseline",
+            "extra": "head 3,786.2 µs, baseline 5,128.6 µs, noise 7.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 76.97,
+            "unit": "% of baseline",
+            "extra": "head 32,587.9 µs, baseline 42,336.9 µs, noise 0.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 57.53,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.9 µs, noise 3.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 52.87,
+            "unit": "% of baseline",
+            "extra": "head 3.4 µs, baseline 6.4 µs, noise 28.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 66.36,
+            "unit": "% of baseline",
+            "extra": "head 35.4 µs, baseline 53.3 µs, noise 1.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
