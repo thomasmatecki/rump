@@ -1,9 +1,10 @@
 //! The ids of the session space's fields, as the server gives them, so a
-//! `MATCH` can send ids instead of names (#51).
+//! `MATCH` or `INSERT` can send ids instead of names (#51, #78).
 
 use std::collections::HashMap;
 
 use crate::core::assignment::KeyValue;
+use crate::core::expr::ast::BooleanExpr;
 use crate::core::request::{FieldRef, Request};
 use crate::core::schema::FieldId;
 use crate::core::wire;
@@ -53,10 +54,45 @@ impl SchemaCache {
         self.learn(described.fields());
     }
 
+    /// `expr` with each term whose field the cache knows by id and the rest
+    /// by name, and the cache's epoch if any term is by id: an `INSERT`'s
+    /// expression and epoch.
+    pub(super) fn bind_expr(
+        &self,
+        expr: BooleanExpr<String>,
+    ) -> (BooleanExpr<FieldRef<String>>, Option<u64>) {
+        let mut by_id = false;
+        let expr = expr.map_keys(|name| match self.ids.get(&name) {
+            Some(&id) => {
+                by_id = true;
+                FieldRef::Id(id)
+            }
+            None => FieldRef::Name(name),
+        });
+        (expr, by_id.then_some(self.epoch))
+    }
+
+    /// `expr` from [`bind_expr`](Self::bind_expr) back by name, from the
+    /// ids it was bound with, so it can be bound again once they're stale.
+    /// Only on that retry, so a reverse search of the ids will do.
+    pub(super) fn unbind_expr(
+        &self,
+        expr: BooleanExpr<FieldRef<String>>,
+    ) -> BooleanExpr<String> {
+        expr.map_keys(|key| match key {
+            FieldRef::Name(name) => name,
+            FieldRef::Id(id) => self
+                .ids
+                .iter()
+                .find_map(|(name, &known)| (known == id).then(|| name.clone()))
+                .expect("bound from this cache"),
+        })
+    }
+
     /// A `MATCH` of `assignment`, with each attribute the cache knows by id
     /// and the rest by name. It carries the cache's epoch if any attribute is
     /// by id.
-    pub(super) fn bind<'a>(
+    pub(super) fn bind_match<'a>(
         &self,
         assignment: &[KeyValue<'a, &'a str>],
     ) -> Request<'a> {
@@ -87,6 +123,8 @@ impl SchemaCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::commands::Command;
+    use crate::core::commands::grammar::CommandParser;
 
     fn cache(epoch: u64, names: &[&str]) -> SchemaCache {
         let mut cache = SchemaCache::new(epoch);
@@ -105,7 +143,7 @@ mod tests {
             KeyValue::new("zone", 9),
         ];
         assert_eq!(
-            cache(7, &["city", "age"]).bind(&assignment),
+            cache(7, &["city", "age"]).bind_match(&assignment),
             Request::Match {
                 assignment: vec![
                     KeyValue::new(FieldRef::Id(FieldId::new(1)), 3),
@@ -122,11 +160,49 @@ mod tests {
     fn a_match_it_knows_nothing_of_goes_by_name() {
         let assignment = [KeyValue::new("zone", 9)];
         assert_eq!(
-            cache(7, &["age"]).bind(&assignment),
+            cache(7, &["age"]).bind_match(&assignment),
             Request::Match {
                 assignment: vec![KeyValue::new(FieldRef::Name("zone"), 9)],
                 epoch: None,
             }
         );
+    }
+
+    /// `text`'s `INSERT` expression.
+    fn expr(text: &str) -> BooleanExpr<String> {
+        let command = CommandParser::new().parse_str(text).unwrap();
+        let Command::Insert { expr, .. } = command else {
+            panic!("not an insert: {text}");
+        };
+        expr
+    }
+
+    /// Known terms go by id, with the epoch; the rest stay by name. Unbound,
+    /// they're the expression as written.
+    #[test]
+    fn an_insert_sends_the_terms_it_knows_by_id() {
+        let cache = cache(7, &["city", "age"]);
+        let text = "INSERT age > 3 AND (city = 'NYC' OR zone = 9) MATCHING {}";
+        let (bound, epoch) = cache.bind_expr(expr(text));
+        let keys: Vec<_> = bound.terms().map(|t| t.key.clone()).collect();
+        assert_eq!(
+            keys,
+            [
+                FieldRef::Id(FieldId::new(1)),
+                FieldRef::Id(FieldId::new(0)),
+                FieldRef::Name("zone".to_string()),
+            ]
+        );
+        assert_eq!(epoch, Some(7));
+        assert_eq!(cache.unbind_expr(bound), expr(text));
+    }
+
+    /// Nothing known: every term by name, and no epoch.
+    #[test]
+    fn an_insert_it_knows_nothing_of_goes_by_name() {
+        let text = "INSERT zone = 9 MATCHING {}";
+        let (bound, epoch) = cache(7, &["age"]).bind_expr(expr(text));
+        assert_eq!(bound, expr(text).map_keys(FieldRef::Name));
+        assert_eq!(epoch, None);
     }
 }

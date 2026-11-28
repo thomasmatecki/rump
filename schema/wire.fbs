@@ -46,10 +46,18 @@ struct Interval {
 /// kind of value per term; the server's type check rejects a mix, as it
 /// does for parsed text.
 ///
+/// The field is `key`, its name, or `id`, its id in the space's schema:
+/// exactly one is set. A client sends a term by id if it knows the id, from
+/// `Described` or `Inserted`, as it does `Match.id_attributes`.
+///
 /// Values are split by type rather than stored as a vector of `Value`, so
 /// integers are one inline vector the server reads without unpacking.
 table Term {
-  key: string (required);
+  key: string;
+  /// Beside `key` rather than at the end of the table: a term by id then
+  /// has a vtable no longer than one by name, so the id saves the name's
+  /// string rather than paying it back in vtable slots.
+  id: uint = null;
   negated: bool;
   ints: [long];
   strings: [string];
@@ -127,9 +135,15 @@ table Document {
 // ---- Commands --------------------------------------------------------
 
 /// `INSERT <expr> MATCHING <document>`: store `document` under `expr`.
+/// The document's attributes are always by name, since a `MATCH` returns
+/// them as written.
 table Insert {
   expr: Expr (required);
   document: Document (required);
+  /// The epoch of the space the terms' ids are from, required with any
+  /// term by id. A space with another epoch fails the request with
+  /// `StaleSchema`.
+  epoch: ulong = null;
 }
 
 /// `MATCH <assignment>`: every document whose expression the assignment
@@ -235,10 +249,10 @@ enum Reason : ubyte {
   UnsupportedVersion,
   /// A `MATCH` named a field the space's schema doesn't have.
   NoSuchField,
-  /// A `MATCH` used ids from another epoch of the space: the client's ids
-  /// are stale. It should `DESCRIBE` again and retry.
+  /// A `MATCH` or `INSERT` used ids from another epoch of the space: the
+  /// client's ids are stale. It should `DESCRIBE` again and retry.
   StaleSchema,
-  /// A `MATCH` used an id past the end of the space's schema.
+  /// A `MATCH` or `INSERT` used an id past the end of the space's schema.
   UnknownField,
 }
 

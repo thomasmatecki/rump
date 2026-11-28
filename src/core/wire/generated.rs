@@ -332,10 +332,10 @@ impl Reason {
   pub const UnsupportedVersion: Self = Self(4);
   /// A `MATCH` named a field the space's schema doesn't have.
   pub const NoSuchField: Self = Self(5);
-  /// A `MATCH` used ids from another epoch of the space: the client's ids
-  /// are stale. It should `DESCRIBE` again and retry.
+  /// A `MATCH` or `INSERT` used ids from another epoch of the space: the
+  /// client's ids are stale. It should `DESCRIBE` again and retry.
   pub const StaleSchema: Self = Self(6);
-  /// A `MATCH` used an id past the end of the space's schema.
+  /// A `MATCH` or `INSERT` used an id past the end of the space's schema.
   pub const UnknownField: Self = Self(7);
 
   pub const ENUM_MIN: u8 = 0;
@@ -785,6 +785,10 @@ pub enum TermOffset {}
 /// kind of value per term; the server's type check rejects a mix, as it
 /// does for parsed text.
 ///
+/// The field is `key`, its name, or `id`, its id in the space's schema:
+/// exactly one is set. A client sends a term by id if it knows the id, from
+/// `Described` or `Inserted`, as it does `Match.id_attributes`.
+///
 /// Values are split by type rather than stored as a vector of `Value`, so
 /// integers are one inline vector the server reads without unpacking.
 pub struct Term<'a> {
@@ -801,11 +805,12 @@ impl<'a> ::flatbuffers::Follow<'a> for Term<'a> {
 
 impl<'a> Term<'a> {
   pub const VT_KEY: ::flatbuffers::VOffsetT = 4;
-  pub const VT_NEGATED: ::flatbuffers::VOffsetT = 6;
-  pub const VT_INTS: ::flatbuffers::VOffsetT = 8;
-  pub const VT_STRINGS: ::flatbuffers::VOffsetT = 10;
-  pub const VT_RANGES: ::flatbuffers::VOffsetT = 12;
-  pub const VT_BOOLS: ::flatbuffers::VOffsetT = 14;
+  pub const VT_ID: ::flatbuffers::VOffsetT = 6;
+  pub const VT_NEGATED: ::flatbuffers::VOffsetT = 8;
+  pub const VT_INTS: ::flatbuffers::VOffsetT = 10;
+  pub const VT_STRINGS: ::flatbuffers::VOffsetT = 12;
+  pub const VT_RANGES: ::flatbuffers::VOffsetT = 14;
+  pub const VT_BOOLS: ::flatbuffers::VOffsetT = 16;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -821,6 +826,7 @@ impl<'a> Term<'a> {
     if let Some(x) = args.ranges { builder.add_ranges(x); }
     if let Some(x) = args.strings { builder.add_strings(x); }
     if let Some(x) = args.ints { builder.add_ints(x); }
+    if let Some(x) = args.id { builder.add_id(x); }
     if let Some(x) = args.key { builder.add_key(x); }
     builder.add_negated(args.negated);
     builder.finish()
@@ -828,11 +834,21 @@ impl<'a> Term<'a> {
 
 
   #[inline]
-  pub fn key(&self) -> &'a str {
+  pub fn key(&self) -> Option<&'a str> {
     // Safety:
     // Created from valid Table for this object
     // which contains a valid value in this slot
-    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Term::VT_KEY, None).unwrap()}
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<&str>>(Term::VT_KEY, None)}
+  }
+  /// Beside `key` rather than at the end of the table: a term by id then
+  /// has a vtable no longer than one by name, so the id saves the name's
+  /// string rather than paying it back in vtable slots.
+  #[inline]
+  pub fn id(&self) -> Option<u32> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u32>(Term::VT_ID, None)}
   }
   #[inline]
   pub fn negated(&self) -> bool {
@@ -878,7 +894,8 @@ impl ::flatbuffers::Verifiable for Term<'_> {
     v: &mut ::flatbuffers::Verifier, pos: usize
   ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
     v.visit_table(pos)?
-     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("key", Self::VT_KEY, true)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("key", Self::VT_KEY, false)?
+     .visit_field::<u32>("id", Self::VT_ID, false)?
      .visit_field::<bool>("negated", Self::VT_NEGATED, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, i64>>>("ints", Self::VT_INTS, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<&'_ str>>>>("strings", Self::VT_STRINGS, false)?
@@ -890,6 +907,7 @@ impl ::flatbuffers::Verifiable for Term<'_> {
 }
 pub struct TermArgs<'a> {
     pub key: Option<::flatbuffers::WIPOffset<&'a str>>,
+    pub id: Option<u32>,
     pub negated: bool,
     pub ints: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, i64>>>,
     pub strings: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>>>,
@@ -900,7 +918,8 @@ impl<'a> Default for TermArgs<'a> {
   #[inline]
   fn default() -> Self {
     TermArgs {
-      key: None, // required field
+      key: None,
+      id: None,
       negated: false,
       ints: None,
       strings: None,
@@ -918,6 +937,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> TermBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_key(&mut self, key: ::flatbuffers::WIPOffset<&'b  str>) {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Term::VT_KEY, key);
+  }
+  #[inline]
+  pub fn add_id(&mut self, id: u32) {
+    self.fbb_.push_slot_always::<u32>(Term::VT_ID, id);
   }
   #[inline]
   pub fn add_negated(&mut self, negated: bool) {
@@ -950,7 +973,6 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> TermBuilder<'a, 'b, A> {
   #[inline]
   pub fn finish(self) -> ::flatbuffers::WIPOffset<Term<'a>> {
     let o = self.fbb_.end_table(self.start_);
-    self.fbb_.required(o, Term::VT_KEY,"key");
     ::flatbuffers::WIPOffset::new(o.value())
   }
 }
@@ -959,6 +981,7 @@ impl ::core::fmt::Debug for Term<'_> {
   fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
     let mut ds = f.debug_struct("Term");
       ds.field("key", &self.key());
+      ds.field("id", &self.id());
       ds.field("negated", &self.negated());
       ds.field("ints", &self.ints());
       ds.field("strings", &self.strings());
@@ -1499,6 +1522,8 @@ pub enum InsertOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
 /// `INSERT <expr> MATCHING <document>`: store `document` under `expr`.
+/// The document's attributes are always by name, since a `MATCH` returns
+/// them as written.
 pub struct Insert<'a> {
   pub _tab: ::flatbuffers::Table<'a>,
 }
@@ -1514,6 +1539,7 @@ impl<'a> ::flatbuffers::Follow<'a> for Insert<'a> {
 impl<'a> Insert<'a> {
   pub const VT_EXPR: ::flatbuffers::VOffsetT = 4;
   pub const VT_DOCUMENT: ::flatbuffers::VOffsetT = 6;
+  pub const VT_EPOCH: ::flatbuffers::VOffsetT = 8;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -1525,6 +1551,7 @@ impl<'a> Insert<'a> {
     args: &'args InsertArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Insert<'bldr>> {
     let mut builder = InsertBuilder::new(_fbb);
+    if let Some(x) = args.epoch { builder.add_epoch(x); }
     if let Some(x) = args.document { builder.add_document(x); }
     if let Some(x) = args.expr { builder.add_expr(x); }
     builder.finish()
@@ -1545,6 +1572,16 @@ impl<'a> Insert<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<Document>>(Insert::VT_DOCUMENT, None).unwrap()}
   }
+  /// The epoch of the space the terms' ids are from, required with any
+  /// term by id. A space with another epoch fails the request with
+  /// `StaleSchema`.
+  #[inline]
+  pub fn epoch(&self) -> Option<u64> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<u64>(Insert::VT_EPOCH, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Insert<'_> {
@@ -1555,6 +1592,7 @@ impl ::flatbuffers::Verifiable for Insert<'_> {
     v.visit_table(pos)?
      .visit_field::<::flatbuffers::ForwardsUOffset<Expr>>("expr", Self::VT_EXPR, true)?
      .visit_field::<::flatbuffers::ForwardsUOffset<Document>>("document", Self::VT_DOCUMENT, true)?
+     .visit_field::<u64>("epoch", Self::VT_EPOCH, false)?
      .finish();
     Ok(())
   }
@@ -1562,6 +1600,7 @@ impl ::flatbuffers::Verifiable for Insert<'_> {
 pub struct InsertArgs<'a> {
     pub expr: Option<::flatbuffers::WIPOffset<Expr<'a>>>,
     pub document: Option<::flatbuffers::WIPOffset<Document<'a>>>,
+    pub epoch: Option<u64>,
 }
 impl<'a> Default for InsertArgs<'a> {
   #[inline]
@@ -1569,6 +1608,7 @@ impl<'a> Default for InsertArgs<'a> {
     InsertArgs {
       expr: None, // required field
       document: None, // required field
+      epoch: None,
     }
   }
 }
@@ -1585,6 +1625,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> InsertBuilder<'a, 'b, A> {
   #[inline]
   pub fn add_document(&mut self, document: ::flatbuffers::WIPOffset<Document<'b >>) {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<Document>>(Insert::VT_DOCUMENT, document);
+  }
+  #[inline]
+  pub fn add_epoch(&mut self, epoch: u64) {
+    self.fbb_.push_slot_always::<u64>(Insert::VT_EPOCH, epoch);
   }
   #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> InsertBuilder<'a, 'b, A> {
@@ -1608,6 +1652,7 @@ impl ::core::fmt::Debug for Insert<'_> {
     let mut ds = f.debug_struct("Insert");
       ds.field("expr", &self.expr());
       ds.field("document", &self.document());
+      ds.field("epoch", &self.epoch());
       ds.finish()
   }
 }

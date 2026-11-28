@@ -95,10 +95,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     /// Sends `command` and returns the server's reply, read in place from
     /// the connection's buffer until the next request.
     ///
-    /// A `MATCH` sends each attribute whose field's id the connection knows
-    /// by id. If
-    /// the server says they're stale, as after a restart, the connection
-    /// learns the space's ids again and resends the command with those.
+    /// A `MATCH` sends each attribute, and an `INSERT` each term, whose
+    /// field's id the connection knows by id; an `INSERT`'s document stays
+    /// by name. If the server says the ids are stale, as after a restart,
+    /// the connection learns the space's ids again and resends the command
+    /// with those.
     pub async fn request(
         &mut self,
         command: Command<'_>,
@@ -111,11 +112,33 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         };
         match command {
             Command::Match { assignment } => {
-                let request = self.schema.bind(&assignment);
+                let request = self.schema.bind_match(&assignment);
                 self.send(&request).await?;
                 if self.failed_with(Reason::StaleSchema) {
                     self.refresh().await?;
-                    let request = self.schema.bind(&assignment);
+                    let request = self.schema.bind_match(&assignment);
+                    self.send(&request).await?;
+                }
+            }
+            Command::Insert { expr, document } => {
+                let (expr, epoch) = self.schema.bind_expr(expr);
+                let request = Request::Insert {
+                    expr,
+                    document,
+                    epoch,
+                };
+                self.send(&request).await?;
+                if self.failed_with(Reason::StaleSchema)
+                    && let Request::Insert { expr, document, .. } = request
+                {
+                    let expr = self.schema.unbind_expr(expr);
+                    self.refresh().await?;
+                    let (expr, epoch) = self.schema.bind_expr(expr);
+                    let request = Request::Insert {
+                        expr,
+                        document,
+                        epoch,
+                    };
                     self.send(&request).await?;
                 }
             }
@@ -325,6 +348,24 @@ mod tests {
         assert_eq!(send(&mut c, "MATCH {a=1}").await, "<<[\n    {id=1}\n]");
         assert_eq!(c.schema.epoch, epoch);
         assert_eq!(c.schema.id("a"), Some(FieldId::new(0)));
+    }
+
+    /// The same for an `INSERT` by id: it's resent, and stored once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_insert_with_stale_ids_is_resent() {
+        let mut c = Connection::connect(server().await).await.unwrap();
+        send(&mut c, "INSERT a = 1 MATCHING {id=1}").await;
+        let epoch = c.schema.epoch;
+        c.schema.epoch = epoch.wrapping_add(1);
+
+        let inserted = send(&mut c, "INSERT a = 2 AND b = 'x' MATCHING {id=2}");
+        assert_eq!(inserted.await, "<<inserted");
+        assert_eq!(c.schema.epoch, epoch);
+        assert_eq!(c.schema.id("b"), Some(FieldId::new(1)));
+        assert_eq!(
+            send(&mut c, "MATCH {a=2, b='x'}").await,
+            "<<[\n    {id=2}\n]"
+        );
     }
 
     /// Another space's `DESCRIBE` doesn't change the session's ids.

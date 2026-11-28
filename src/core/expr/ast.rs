@@ -6,6 +6,7 @@ use std::fmt;
 
 use crate::core::expr::error::ExprError;
 use crate::core::expr::normalize::MAX_DEPTH;
+use crate::core::request::FieldRef;
 use crate::core::schema::{FieldId, Schema, Type, TypeMismatch};
 use crate::core::term::Term;
 
@@ -267,23 +268,27 @@ impl<K> BooleanExpr<K> {
     }
 }
 
-impl BooleanExpr<String> {
-    /// The type of each field the terms compare with values, by name,
+impl BooleanExpr<FieldRef<String>> {
+    /// The type of each field the terms by name compare with values,
     /// borrowed from the terms. A field compared only with `{}` gets no
-    /// type and isn't included. Fails on the first value whose type differs
-    /// from an earlier value's for the same field, in one term or across
-    /// terms.
+    /// type and isn't included, nor is a term by id, which the space checks
+    /// against the type its schema gives the id. Fails on the first value
+    /// whose type differs from an earlier value's for the same field, in
+    /// one term or across terms.
     pub fn fields(&self) -> Result<BTreeMap<&str, Type>, TypeMismatch> {
         let mut fields = BTreeMap::new();
         for term in self.terms() {
+            let FieldRef::Name(name) = &term.key else {
+                continue;
+            };
             let mismatch = |expected, actual| TypeMismatch {
-                field: term.key.clone(),
+                field: name.clone(),
                 expected,
                 actual,
             };
             let ty = term.ty().map_err(|d| mismatch(d.first, d.other))?;
             let Some(ty) = ty else { continue };
-            match fields.entry(term.key.as_str()) {
+            match fields.entry(name.as_str()) {
                 Entry::Vacant(e) => {
                     e.insert(ty);
                 }
@@ -296,11 +301,17 @@ impl BooleanExpr<String> {
         Ok(fields)
     }
 
-    /// The same expression with each field name replaced by its id in
-    /// `schema`, which has every name that a value types. A name compared only
-    /// with `{}` has none and gets [`FieldId::UNTYPED`].
+    /// The same expression keyed by id: each field name replaced by its id
+    /// in `schema`, which has every name that a value types, and each id
+    /// kept. A name compared only with `{}` has none and gets
+    /// [`FieldId::UNTYPED`].
     pub fn to_ids(self, schema: &Schema) -> BooleanExpr<FieldId> {
-        self.map_keys(|name| schema.id(&name).unwrap_or(FieldId::UNTYPED))
+        self.map_keys(|key| match key {
+            FieldRef::Name(name) => {
+                schema.id(&name).unwrap_or(FieldId::UNTYPED)
+            }
+            FieldRef::Id(id) => id,
+        })
     }
 }
 
@@ -394,9 +405,14 @@ mod tests {
         Tree::Term(Term::is_in(key, values))
     }
 
+    /// `tree`, every field by name.
+    fn named(tree: Tree) -> BooleanExpr<FieldRef<String>> {
+        BooleanExpr::from(tree).map_keys(FieldRef::Name)
+    }
+
     #[test]
     fn fields_are_typed_once_each_by_name() {
-        let expr = BooleanExpr::from(Tree::Or(vec![
+        let expr = named(Tree::Or(vec![
             Tree::Not(Box::new(Tree::And(vec![
                 leaf("state", vec![Value::from("NY")]),
                 term("age"),
@@ -425,13 +441,28 @@ mod tests {
         let across =
             Tree::Or(vec![term("a"), leaf("a", vec![Value::from("x")])]);
         assert_eq!(
-            BooleanExpr::from(across).fields(),
+            named(across).fields(),
             mismatch(Type::Integer, Type::String)
         );
         let within = leaf("a", vec![Value::from("x"), Value::Integer(1)]);
         assert_eq!(
-            BooleanExpr::from(within).fields(),
+            named(within).fields(),
             mismatch(Type::String, Type::Integer)
         );
+    }
+
+    /// Terms by id are left to the space, which knows their types.
+    #[test]
+    fn fields_leave_out_terms_by_id() {
+        let expr =
+            named(Tree::And(vec![term("age"), term("zone")])).map_keys(|key| {
+                match key {
+                    FieldRef::Name(name) if name == "zone" => {
+                        FieldRef::Id(FieldId::new(0))
+                    }
+                    key => key,
+                }
+            });
+        assert_eq!(expr.fields(), Ok(BTreeMap::from([("age", Type::Integer)])));
     }
 }
