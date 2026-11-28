@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795838454854,
+  "lastUpdate": 1795879087300,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -7032,6 +7032,102 @@ window.BENCHMARK_DATA = {
             "value": 66.36,
             "unit": "% of baseline",
             "extra": "head 35.4 µs, baseline 53.3 µs, noise 1.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f06ab9b0e3026b7588f8fb0b253f918c47eae73d",
+          "message": "[performance] Let an INSERT send its terms by id, as a MATCH does (#104)\n\nA wire Term names its field by `key` or by `id`, exactly one, and Insert\ncarries the `epoch` the ids are from. `id` sits beside `key` rather than\nat the end of the table: at the end, every term by id needs the longest\nvtable, and an INSERT by id came out larger than by name.\n\nRequest::Insert's expression is keyed by FieldRef<String>, a name or an\nid, as MATCH's attributes are FieldRef<&str>. The space checks the ids as\nit does a MATCH's (epoch, else StaleSchema; Schema::by_id, else\nUnknownField; the schema's type) and maps the names as before. The\nclient's SchemaCache sends each term it knows by id, and Connection's\nStaleSchema retry maps them back to names, learns the ids again and\nresends. Documents stay by name, since a MATCH returns them as written.\n\nFixes #78\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs",
+          "timestamp": "2026-11-28T10:09:09-05:00",
+          "tree_id": "38fc8ef45577b5013fc35f7cc844d81496a50835",
+          "url": "https://github.com/thomasmatecki/rump/commit/f06ab9b0e3026b7588f8fb0b253f918c47eae73d"
+        },
+        "date": 1795879086567,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 31.45,
+            "unit": "% of baseline",
+            "extra": "head 557.0 µs, baseline 1,770.7 µs, noise 6.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 29.07,
+            "unit": "% of baseline",
+            "extra": "head 4,953.1 µs, baseline 17,036.0 µs, noise 3.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 29.01,
+            "unit": "% of baseline",
+            "extra": "head 49,655.2 µs, baseline 171,179.5 µs, noise 2.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 63.51,
+            "unit": "% of baseline",
+            "extra": "head 10.0 µs, baseline 15.8 µs, noise 6.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 74.45,
+            "unit": "% of baseline",
+            "extra": "head 162.6 µs, baseline 218.5 µs, noise 8.4%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 77.18,
+            "unit": "% of baseline",
+            "extra": "head 1,511.8 µs, baseline 1,958.8 µs, noise 0.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 71.84,
+            "unit": "% of baseline",
+            "extra": "head 476.6 µs, baseline 663.3 µs, noise 0.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 76.77,
+            "unit": "% of baseline",
+            "extra": "head 3,805.0 µs, baseline 4,956.3 µs, noise 1.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 77.47,
+            "unit": "% of baseline",
+            "extra": "head 32,609.0 µs, baseline 42,093.0 µs, noise 0.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 55.25,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.9 µs, noise 1.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 59.79,
+            "unit": "% of baseline",
+            "extra": "head 3.2 µs, baseline 5.4 µs, noise 2.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 64.93,
+            "unit": "% of baseline",
+            "extra": "head 34.6 µs, baseline 53.3 µs, noise 0.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
