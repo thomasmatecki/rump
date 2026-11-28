@@ -41,8 +41,28 @@ fn comparison_term<'i>(
     value: Value,
     clause: &str,
 ) -> Result<Term, Error<'i>> {
+    Ok(Term::compare(field, op, ordered(value, clause)?))
+}
+
+/// `field BETWEEN lo AND hi` (`NOT BETWEEN` when `negated`) as a term, for
+/// the grammar, or an error if a bound isn't an integer. `clause` is the
+/// clause as written.
+fn between_term<'i>(
+    field: String,
+    negated: bool,
+    lo: Value,
+    hi: Value,
+    clause: &str,
+) -> Result<Term, Error<'i>> {
+    let (lo, hi) = (ordered(lo, clause)?, ordered(hi, clause)?);
+    Ok(Term::between(field, negated, lo, hi))
+}
+
+/// `value` as an integer, or an error quoting `clause` if it's a string or
+/// a boolean: only integers are ordered.
+fn ordered<'i>(value: Value, clause: &str) -> Result<i64, Error<'i>> {
     match value {
-        Value::Integer(i) => Ok(Term::compare(field, op, i)),
+        Value::Integer(i) => Ok(i),
         Value::String(_) => Err(ParseError::User {
             error: ExprError::CannotOrderString(clause.to_string()),
         }),

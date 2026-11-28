@@ -8,7 +8,7 @@ use crate::core::lexer::Tok;
 use crate::core::value::Value;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::error::ExprError;
-use crate::core::expr::comparison_term;
+use crate::core::expr::{between_term, comparison_term};
 use crate::core::term::{Comparison, Term};
 
 // `expr` is the expression being built. The rules below append to it in
@@ -26,6 +26,7 @@ extern {
         "OR" => Tok::Or,
         "NOT" => Tok::Not,
         "IN" => Tok::In,
+        "BETWEEN" => Tok::Between,
         "TRUE" => Tok::True,
         "FALSE" => Tok::False,
         "{" => Tok::LBrace,
@@ -95,13 +96,18 @@ Primary: () = {
 ///   | Values EqOp Field
 ///   | Field CmpOp Int
 ///   | Int CmpOp Field
+///   | Field "BETWEEN" Int "AND" Int
+///   | Field "NOT" "BETWEEN" Int "AND" Int
 ///   | Field
 ///
 /// Only a field compared with values forms a term, so the field
 /// always ends up on the left whichever side it was written on: `=` becomes
 /// membership in a one-element set, and `3 < age` becomes `age > 3`, the
-/// range `age ∈ [4, MAX]`. The `Field EqOp Field` and `Values EqOp
-/// Values` alternatives, and their `CmpOp` counterparts, exist only to reject
+/// range `age ∈ [4, MAX]`. `age BETWEEN 3 AND 7` is the one range
+/// `age ∈ [3, 7]`, unlike `age >= 3 AND age <= 7`, two terms that two
+/// different values of `age` may satisfy.
+///
+/// The `Field EqOp Field` and `Values EqOp Values` alternatives, and their `CmpOp` counterparts, exist only to reject
 /// the remaining shapes with a specific error rather than a generic
 /// "unrecognized token".
 ///
@@ -120,6 +126,13 @@ pub Clause: Term = {
 
     <l:@L> <a:Field> <op:CmpOp> <v:Value> <r:@R> =>? comparison_term(a, op, v, &input[l..r]),
     <l:@L> <v:Value> <op:CmpOp> <a:Field> <r:@R> =>? comparison_term(a, op.mirrored(), v, &input[l..r]),
+
+    // The `AND` here can't be the conjunction's: after `Field BETWEEN
+    // Value` the clause isn't complete, so the parser only shifts it.
+    <l:@L> <a:Field> "BETWEEN" <lo:Value> "AND" <hi:Value> <r:@R> =>?
+        between_term(a, false, lo, hi, &input[l..r]),
+    <l:@L> <a:Field> "NOT" "BETWEEN" <lo:Value> "AND" <hi:Value> <r:@R> =>?
+        between_term(a, true, lo, hi, &input[l..r]),
 
     <l:@L> Field EqOp Field <r:@R> =>? Err(ParseError::User {
         error: ExprError::TwoFields(input[l..r].to_string()),

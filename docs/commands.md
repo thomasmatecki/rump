@@ -50,7 +50,7 @@ space       ::= name ;
 expr_source ::= expr_token { expr_token } ;
 
 expr_token  ::= name | int | str
-              | "AND" | "OR" | "NOT" | "IN" | "TRUE" | "FALSE"
+              | "AND" | "OR" | "NOT" | "IN" | "BETWEEN" | "TRUE" | "FALSE"
               | "(" | ")" | "{" | "}" | ","
               | "=" | "!=" | "<" | "<=" | ">" | ">=" | "-" ;
 
@@ -133,7 +133,7 @@ flowchart LR
     s(( )) --> n[name] --> e(( ))
     s --> i[int] --> e
     s --> st[str] --> e
-    s --> kw(["AND · OR · NOT · IN"]) --> e
+    s --> kw(["AND · OR · NOT · IN · BETWEEN"]) --> e
     s --> br(["( · ) · { · } · ,"]) --> e
     s --> op(["= · != · < · <= · > · >= · -"]) --> e
 ```
@@ -277,10 +277,10 @@ space nothing has opened is an error, `no space named name`.
 ## Lexical notes and limitations
 
 - **Keywords are uppercase and reserved.** `INSERT`, `MATCH`, `MATCHING`,
-  `DESCRIBE`, `AND`, `OR`, `NOT`, `IN`, `TRUE`, and `FALSE` are all tokens of this grammar, so
-  none of them can be a key in a document or assignment, or a space
-  name. `INSERT`, `MATCH`, `MATCHING`, and `DESCRIBE` also can't appear inside
-  an `INSERT` expression.
+  `DESCRIBE`, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `TRUE`, and `FALSE` are all
+  tokens of this grammar, so none of them can be a key in a document or
+  assignment, or a space name. `INSERT`, `MATCH`, `MATCHING`, and
+  `DESCRIBE` also can't appear inside an `INSERT` expression.
 - **The expression is lexed, then parsed.** Any run of `expr_token`s ends the
   expression at `MATCHING`; the boolean expression grammar then rejects what
   it doesn't accept, such as `INSERT city='NYC' and age>=3 MATCHING {id=3}`

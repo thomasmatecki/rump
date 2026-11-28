@@ -132,6 +132,14 @@ mod tests {
         assert_eq!((count(0), count(4), count(8)), (13 + 9, 15 + 14, 2));
     }
 
+    /// `age BETWEEN 3 AND 7` posts five single values, where
+    /// `age >= 3 AND age <= 7` posts two one-sided ranges.
+    #[test]
+    fn range_from_3_to_7_takes_5_blocks_at_shift_0() {
+        let shifts: Vec<u8> = blocks(iv(3, 7)).map(|b| b.shift).collect();
+        assert_eq!(shifts, [0; 5]);
+    }
+
     #[test]
     fn whole_domain_is_one_block() {
         assert_eq!(
