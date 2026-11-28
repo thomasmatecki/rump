@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1795829211085,
+  "lastUpdate": 1795834351286,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -6552,6 +6552,102 @@ window.BENCHMARK_DATA = {
             "value": 64.65,
             "unit": "% of baseline",
             "extra": "head 34.7 µs, baseline 53.7 µs, noise 2.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "138127af9ca44efa4296edf12fe54720cc275537",
+          "message": "[performance] [readability] Keep every line's cursors in one buffer (#98)\n\n* [performance] [readability] Keep every line's cursors in one buffer\n\nA field with several values used to be a MatchLine::Merged, with its\nown Vec of cursors from a CursorPool; a one-value field was a Single.\nNow every line is a run in MatchList's one cursor buffer, and its Slot\nsays which run (start..end, u32s). A field with several values takes\nseveral cursors but one slot, so it still counts once toward k.\n\nMatchLine, CursorPool and MatchIter's lists scratch go. Line moves are\nfunctions over a run of cursors, with a fast path for a run of one.\nSlot shrinks from 16 bytes to 12, and a merged line reaches its lists\nin one hop rather than two. Adds a property test for merged lines\nagainst brute force.\n\nInstructions (callgrind) on match_iter: -2% to -10% on every case.\nWall clock, A/B/A against main: -1% to -13%, except hot/10000 +1.8%.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* Cleanup",
+          "timestamp": "2026-11-27T21:43:52-05:00",
+          "tree_id": "6b37d2bd69616a7293e1d68d8b6b819f90240b19",
+          "url": "https://github.com/thomasmatecki/rump/commit/138127af9ca44efa4296edf12fe54720cc275537"
+        },
+        "date": 1795834350539,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 32.56,
+            "unit": "% of baseline",
+            "extra": "head 571.9 µs, baseline 1,756.6 µs, noise 2.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 29.09,
+            "unit": "% of baseline",
+            "extra": "head 5,045.6 µs, baseline 17,346.5 µs, noise 2.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 28.61,
+            "unit": "% of baseline",
+            "extra": "head 49,486.4 µs, baseline 172,953.8 µs, noise 5.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 83.37,
+            "unit": "% of baseline",
+            "extra": "head 12.8 µs, baseline 15.4 µs, noise 5.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 85.68,
+            "unit": "% of baseline",
+            "extra": "head 182.0 µs, baseline 212.4 µs, noise 1.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 86.04,
+            "unit": "% of baseline",
+            "extra": "head 1,730.1 µs, baseline 2,010.8 µs, noise 1.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 76.33,
+            "unit": "% of baseline",
+            "extra": "head 509.2 µs, baseline 667.1 µs, noise 5.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 80.29,
+            "unit": "% of baseline",
+            "extra": "head 4,026.5 µs, baseline 5,015.2 µs, noise 0.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 79.89,
+            "unit": "% of baseline",
+            "extra": "head 34,994.4 µs, baseline 43,803.6 µs, noise 3.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 64.51,
+            "unit": "% of baseline",
+            "extra": "head 0.6 µs, baseline 0.9 µs, noise 4.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 65.81,
+            "unit": "% of baseline",
+            "extra": "head 3.6 µs, baseline 5.5 µs, noise 3.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 70.49,
+            "unit": "% of baseline",
+            "extra": "head 38.3 µs, baseline 54.3 µs, noise 13.2%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
