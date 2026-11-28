@@ -640,3 +640,110 @@ fn parse_ordered_boolean_is_an_error() {
         );
     }
 }
+
+// ---- BETWEEN ----------------------------------------------------------
+
+#[test]
+fn parse_between_as_one_range() {
+    assert_eq!(
+        grammar::ClauseParser::new().parse_str("age BETWEEN 3 AND 7"),
+        Ok(range("age", 3, 7))
+    );
+}
+
+#[test]
+fn parse_not_between_as_an_exclusion() {
+    let mut excluded = range("age", 3, 7);
+    excluded.negated = true;
+    assert_eq!(
+        grammar::ClauseParser::new().parse_str("age NOT BETWEEN 3 AND 7"),
+        Ok(excluded.clone())
+    );
+    for text in ["age NOT BETWEEN 3 AND 7", "NOT (age BETWEEN 3 AND 7)"] {
+        let dnf = DisjunctiveNormalForm::try_from(
+            grammar::ExprParser::new().parse_str(text).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            dnf.iter().next().unwrap().terms(),
+            [excluded.clone()],
+            "{text}"
+        );
+    }
+}
+
+/// Nothing is from 7 to 3, as in SQL.
+#[test]
+fn parse_reversed_between_is_an_empty_set() {
+    assert_eq!(
+        grammar::ClauseParser::new().parse_str("age BETWEEN 7 AND 3"),
+        Ok(Term::is_in("age", vec![]))
+    );
+}
+
+#[test]
+fn parse_between_negative_bounds() {
+    let parser = grammar::ClauseParser::new();
+    assert_eq!(
+        parser.parse_str("t BETWEEN -10 AND -3"),
+        Ok(range("t", -10, -3))
+    );
+    assert_eq!(
+        parser.parse_str("t BETWEEN - 3 AND 4"),
+        Ok(range("t", -3, 4))
+    );
+}
+
+/// The second `AND` is the conjunction's.
+#[test]
+fn parse_between_in_a_conjunction() {
+    let dnf = DisjunctiveNormalForm::try_from(
+        grammar::ExprParser::new()
+            .parse_str("age BETWEEN 3 AND 7 AND city = 'NYC'")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        dnf.iter().next().unwrap().terms(),
+        [
+            range("age", 3, 7),
+            Term::is_in("city", vec![Value::String("NYC".to_string())]),
+        ]
+    );
+}
+
+#[test]
+fn parse_between_unordered_bound_is_an_error() {
+    let parser = grammar::ClauseParser::new();
+    for text in ["name BETWEEN 'a' AND 'm'", "age NOT BETWEEN 3 AND 'x'"] {
+        assert_eq!(
+            parser.parse_str(text),
+            Err(ParseError::User {
+                error: ExprError::CannotOrderString(text.to_string())
+            }),
+            "{text}"
+        );
+    }
+    let text = "done BETWEEN FALSE AND TRUE";
+    assert_eq!(
+        parser.parse_str(text),
+        Err(ParseError::User {
+            error: ExprError::CannotOrderBoolean(text.to_string())
+        })
+    );
+}
+
+/// Keywords are uppercase: `between` and `and` are field names.
+#[test]
+fn parse_lowercase_between_is_a_syntax_error() {
+    let parser = grammar::ExprParser::new();
+    for text in ["age between 3 AND 7", "age BETWEEN 3 and 7"] {
+        assert!(
+            matches!(
+                parser.parse_str(text),
+                Err(ParseError::UnrecognizedToken { .. })
+            ),
+            "{text}"
+        );
+    }
+}

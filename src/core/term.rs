@@ -53,6 +53,18 @@ impl Term {
         term.ranges.extend(op.interval(value));
         term
     }
+
+    /// `key BETWEEN lo AND hi`, `key ∈ [lo, hi]` (or `∉` when `negated`),
+    /// both ends included. With `lo > hi` it's `key ∈ {}`, as in SQL.
+    pub fn between(
+        key: impl Into<String>,
+        negated: bool,
+        lo: i64,
+        hi: i64,
+    ) -> Self {
+        let ranges = Interval::new(lo, hi).into_iter().collect();
+        Self::new(key, negated, Vec::new(), ranges)
+    }
 }
 
 impl<K> Term<K> {
