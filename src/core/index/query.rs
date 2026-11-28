@@ -1,7 +1,7 @@
 //! One query: the assignment's posting lists, grouped by field, and the
 //! iterator that scans them one bucket at a time.
 
-use super::match_list::{Lines, MatchList};
+use super::match_list::MatchList;
 use super::posting::{ConjunctionId, PostingList};
 use super::{ConjunctionIndex, Key, Ordinal};
 use crate::core::assignment::KeyValue;
@@ -88,15 +88,8 @@ pub struct MatchIter<'a, K> {
     /// the largest `k` in the index. A conjunction needing more fields
     /// than the assignment has can't match.
     max_size: usize,
-    /// At most one line per field, plus `zero`. Each bucket reserves
-    /// this much for its order, so only the first bucket allocates it.
-    lines_capacity: usize,
-    /// At most one cursor per key-value, plus `zero`. Each bucket reserves
-    /// this much for its cursors, so only the first bucket allocates them.
-    cursors_capacity: usize,
-    /// The bucket being scanned. Starts as an empty bucket that yields
-    /// nothing, so the first `next` starts bucket 0; each later bucket
-    /// reuses its buffers.
+    /// The bucket being scanned, refilled in place for each bucket. Starts
+    /// empty, so the first `next` starts bucket 0.
     pub(super) bucket: MatchList<'a>,
 }
 
@@ -113,66 +106,38 @@ impl<'a, K: Key> MatchIter<'a, K> {
             // The largest `k` this assignment could satisfy.
             max_size: keys.min(index.max_size),
             next_size: 0,
-            lines_capacity: keys + 1,
-            cursors_capacity: groups.pairs() + 1,
+            // At most one line per field, and one cursor per key-value,
+            // plus `zero`'s: allocated once, here, for every bucket.
+            bucket: MatchList::with_capacity(keys + 1, groups.pairs() + 1),
             groups,
-            bucket: MatchList::default(),
         }
     }
 
-    /// Makes bucket's `size` (`k`), reusing the finished bucket's buffers. The
-    /// old `MatchList`'s cursors and order are taken out of it rather than
-    /// dropped, then emptied and refilled, so a query allocates them once
-    /// rather than once per bucket.
-    ///
-    /// ```text
-    /// bucket: MatchList { j, cursors: [bucket 2's], order: [its slots] }
-    ///    │
-    ///    │ mem::take: move it out, leave an empty MatchList
-    ///    │ into_lines: take it apart; j is dropped
-    ///    ▼
-    /// lines: Lines { cursors: [old], slots: [old] }
-    ///    │
-    ///    │ clear:      length 0, memory kept
-    ///    │ reserve:    allocates only on the first bucket
-    ///    │ push_lines: a run of cursors and a slot per field, for bucket 3
-    ///    ▼
-    /// lines: Lines { cursors: [new], slots: [unsorted] }
-    ///    │
-    ///    │ MatchList::new: key and sort the slots
-    ///    ▼
-    /// bucket: MatchList { j, cursors: [bucket 3's], order: [its slots] }
-    /// ```
+    /// Refills `bucket` with the lines for bucket `size` (`k`): one per field
+    /// with a posting list there, plus `zero` in bucket 0. Every assignment
+    /// satisfies `zero`: it counts as the one line a size-0 conjunction
+    /// needs, and the assignment's lines can only knock conjunctions out of
+    /// it with negated entries.
     pub(super) fn start_bucket(&mut self, size: usize) {
-        let mut lines = std::mem::take(&mut self.bucket).into_lines();
-        // Empty first: `reserve` counts from the current length.
-        lines.clear();
-        lines.reserve(self.lines_capacity, self.cursors_capacity);
-        self.push_lines(size, &mut lines);
-        self.bucket = MatchList::new(size, lines);
-    }
-
-    /// Pushes the lines for bucket `size` (`k`): one per field with a posting
-    /// list there, plus `zero` in bucket 0. Every assignment satisfies
-    /// `zero`: it counts as the one line a size-0 conjunction needs, and the
-    /// assignment's lines can only knock conjunctions out of it with negated
-    /// entries.
-    fn push_lines(&self, size: usize, lines: &mut Lines<'a>) {
+        // A different field from `groups`, so both can be borrowed at once.
+        let bucket = &mut self.bucket;
+        bucket.clear(size);
         // One match line per field, not per (key, value): `k` counts
         // fields, so several values of one field must not satisfy it
         // alone.
         for group in self.groups.iter() {
-            let new_lines = group
-                .iter()
-                .filter_map(|p| p.buckets.get(size))
-                .filter(|list| !list.is_empty())
-                .map(Vec::as_slice);
-
-            lines.push(new_lines);
+            bucket.push_line(
+                group
+                    .iter()
+                    .filter_map(|p| p.buckets.get(size))
+                    .filter(|list| !list.is_empty())
+                    .map(Vec::as_slice),
+            );
         }
         if size == 0 && !self.index.zero.is_empty() {
-            lines.push([self.index.zero.as_slice()]);
+            bucket.push_line([self.index.zero.as_slice()]);
         }
+        bucket.sort();
     }
 }
 
@@ -181,7 +146,7 @@ impl<K: Key> Iterator for MatchIter<'_, K> {
 
     fn next(&mut self) -> Option<ConjunctionId> {
         loop {
-            // Yield from `current` until it runs out.
+            // Yield from `bucket` until it runs out.
             if let Some(id) = self.bucket.next() {
                 return Some(id);
             }
@@ -190,7 +155,7 @@ impl<K: Key> Iterator for MatchIter<'_, K> {
                 return None;
             }
             // Start the next bucket. The first call starts bucket 0, since
-            // `current` begins empty.
+            // `bucket` begins empty.
             self.start_bucket(self.next_size);
             // `k += 1`.
             self.next_size += 1;
