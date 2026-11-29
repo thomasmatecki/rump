@@ -74,7 +74,7 @@ def key_str(key_ref):
     return key.GetSummary() or key.GetValue() or key.GetTypeName()
 
 
-def key_postings(valobj, _dict):
+def keyed_postings(valobj, _dict):
     v = valobj.GetNonSyntheticValue()
     key = key_str(v.GetChildMemberWithName("key"))
     ordinal = v.GetChildMemberWithName("ordinal").GetValueAsUnsigned()
@@ -87,7 +87,7 @@ def key_postings(valobj, _dict):
 
 
 class KeyGroupsProvider:
-    """`KeyGroups(Vec<KeyPostings>)` shown as the Vec's elements, without
+    """`KeyGroups(Vec<KeyedPostings>)` shown as the Vec's elements, without
     the tuple struct's `__0` level in between."""
 
     def __init__(self, valobj, _dict):
@@ -139,8 +139,8 @@ def __lldb_init_module(debugger, _dict):
         "match_list::SortKey": ("sort_key", False),
         "match_list::Cursor": ("cursor", False),
         "match_list::Slot": ("slot", False),
-        "query::KeyPostings": ("key_postings", True),
-        "query::KeyGroups": ("key_groups", True),
+        "groups::KeyedPostings": ("keyed_postings", True),
+        "groups::KeyGroups": ("key_groups", True),
     }
     for name, (fn, expand) in summaries.items():
         regex = "^" + (PREFIX + name).replace(":", "\\:") + "(<.*>)?$"
@@ -151,7 +151,7 @@ def __lldb_init_module(debugger, _dict):
     debugger.HandleCommand(
         f"type summary add -w {CATEGORY} -x '^rump\\:\\:core\\:\\:schema\\:\\:FieldId$' -F {__name__}.field_id"
     )
-    regex = "^" + (PREFIX + "query::KeyGroups").replace(":", "\\:") + "(<.*>)?$"
+    regex = "^" + (PREFIX + "groups::KeyGroups").replace(":", "\\:") + "(<.*>)?$"
     debugger.HandleCommand(
         f"type synthetic add -w {CATEGORY} -x '{regex}' -l {__name__}.KeyGroupsProvider"
     )
