@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use std::io;
 
 use opentelemetry::KeyValue;
-use opentelemetry::trace::{SpanRef, TraceContextExt};
 use opentelemetry_sdk::resource::{EnvResourceDetector, ResourceDetector};
 use pyroscope::PyroscopeAgent;
 use pyroscope::backend::{BackendConfig, PprofConfig, pprof_backend};
@@ -15,6 +14,8 @@ use tracing::span;
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::Context;
 use tracing_subscriber::registry::LookupSpan;
+
+use super::with_otel_span;
 
 /// Samples per second: Pyroscope's default.
 const SAMPLE_RATE: u32 = 100;
@@ -171,15 +172,4 @@ where
             }
         });
     }
-}
-
-/// Runs `f` on span `id`'s OTel span, if it has one.
-fn with_otel_span<T>(
-    id: &span::Id,
-    f: impl FnOnce(SpanRef<'_>) -> T,
-) -> Option<T> {
-    let cx = tracing::dispatcher::get_default(|dispatch| {
-        tracing_opentelemetry::get_otel_context(id, dispatch)
-    })?;
-    Some(f(cx.span()))
 }

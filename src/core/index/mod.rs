@@ -198,7 +198,7 @@ impl<K: Key> ConjunctionIndex<K> {
     /// conjunctions), the most a packed entry can hold, or if a conjunction
     /// has more than [`MAX_TERMS_PER_KEY`] `∈` terms on one key, which
     /// normalization rejects first.
-    #[tracing::instrument(name = "index.insert", level = "debug", skip_all)]
+    #[tracing::instrument(name = "index.insert", level = "trace", skip_all)]
     pub fn insert(&mut self, conjunction: Conjunction<K>) -> ConjunctionId {
         let id = self.inserted;
         self.inserted += 1;
@@ -214,7 +214,7 @@ impl<K: Key> ConjunctionIndex<K> {
     /// spans for the two that write posting lists, an event per term, and
     /// no spans for the lookups.
     #[tracing::instrument(
-        level = "debug",
+        level = "trace",
         skip_all,
         fields(conjunction_id = id, size = conjunction.size())
     )]
@@ -310,7 +310,6 @@ impl<K: Key> ConjunctionIndex<K> {
 
     /// Pushes `entry` to bucket `size` of the posting key `(key, ordinal,
     /// shift, value)`.
-    #[tracing::instrument(level = "trace", skip(self))]
     fn post_at(
         &mut self,
         key: &K,

@@ -24,11 +24,14 @@ mod profiles;
 
 use std::io;
 
-use opentelemetry::trace::{TraceContextExt, TracerProvider as _};
+use opentelemetry::KeyValue;
+use opentelemetry::trace::{SpanRef, TraceContextExt, TracerProvider as _};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::SdkTracerProvider;
+use tracing::span;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use tracing_subscriber::Layer;
+use tracing_subscriber::layer::Context;
 use tracing_subscriber::registry::LookupSpan;
 
 /// Keeps the exporters running; dropping it flushes what they hold.
@@ -42,7 +45,13 @@ impl Telemetry {
     /// Starts whichever exporters have an endpoint set, and returns them
     /// with the layers that feed them, for the caller to add to its
     /// subscriber. Without either endpoint, does nothing.
-    pub fn start<S>() -> io::Result<(Self, Option<impl Layer<S>>)>
+    ///
+    /// Every span exported carries its `level`, and every root also
+    /// `span_level`: `threshold`, the directives that chose which spans to
+    /// export, so a trace says what it may be missing.
+    pub fn start<S>(
+        threshold: &str,
+    ) -> io::Result<(Self, Option<impl Layer<S>>)>
     where
         S: tracing::Subscriber + for<'a> LookupSpan<'a>,
     {
@@ -72,7 +81,9 @@ impl Telemetry {
 
         let layer = tracer.as_ref().map(|provider| {
             let otel = tracing_opentelemetry::layer()
-                .with_tracer(provider.tracer("rump"));
+                .with_tracer(provider.tracer("rump"))
+                .with_level(true)
+                .and_then(RootThreshold(threshold.to_string()));
             #[cfg(feature = "profiling")]
             let otel =
                 otel.and_then(profiler.as_ref().map(profiles::Profiler::layer));
@@ -141,4 +152,41 @@ pub fn link_to_current(span: &tracing::Span) {
     if current.is_valid() {
         span.add_link(current);
     }
+}
+
+/// The attribute on a root span with the directives spans were exported at.
+const SPAN_LEVEL: &str = "span_level";
+
+/// Sets [`SPAN_LEVEL`] on each root span, a `request` or a `conn`. Must
+/// come after the `tracing_opentelemetry` layer, which makes the OTel span
+/// it's set on.
+struct RootThreshold(String);
+
+impl<S> Layer<S> for RootThreshold
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+{
+    fn on_new_span(
+        &self,
+        _: &span::Attributes<'_>,
+        id: &span::Id,
+        ctx: Context<'_, S>,
+    ) {
+        if ctx.span(id).is_some_and(|span| span.parent().is_none()) {
+            with_otel_span(id, |otel| {
+                otel.set_attribute(KeyValue::new(SPAN_LEVEL, self.0.clone()));
+            });
+        }
+    }
+}
+
+/// Runs `f` on span `id`'s OTel span, if it has one.
+fn with_otel_span<T>(
+    id: &span::Id,
+    f: impl FnOnce(SpanRef<'_>) -> T,
+) -> Option<T> {
+    let cx = tracing::dispatcher::get_default(|dispatch| {
+        tracing_opentelemetry::get_otel_context(id, dispatch)
+    })?;
+    Some(f(cx.span()))
 }

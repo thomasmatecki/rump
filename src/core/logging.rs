@@ -91,7 +91,7 @@ pub fn init(
     let (telemetry, registry) = {
         use tracing_subscriber::filter::Targets;
         let (telemetry, layer) = if telemetry {
-            let (telemetry, layer) = Telemetry::start()?;
+            let (telemetry, layer) = Telemetry::start(&span_directives)?;
             (Some(telemetry), layer)
         } else {
             (None, None)
