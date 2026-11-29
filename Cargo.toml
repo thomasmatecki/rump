@@ -47,12 +47,15 @@ name = "instructions"
 harness = false
 
 [features]
-# Exports spans to an OTLP collector and CPU profiles to Pyroscope, each
-# sample labelled with the span it ran in. See .devcontainer/compose.yaml.
-profiling = [
+default = ["traces"]
+# Exports spans to an OTLP collector when `OTEL_EXPORTER_OTLP_ENDPOINT` is
+# set. See .devcontainer/compose.yaml.
+traces = [
     "dep:opentelemetry",
     "dep:opentelemetry_sdk",
     "dep:opentelemetry-otlp",
-    "dep:pyroscope",
     "dep:tracing-opentelemetry",
 ]
+# Also CPU profiles, to Pyroscope when `PYROSCOPE_SERVER_ADDRESS` is set,
+# each sample labelled with the trace root it ran in.
+profiling = ["traces", "dep:pyroscope"]

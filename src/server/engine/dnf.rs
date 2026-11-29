@@ -47,6 +47,35 @@ impl DnfEngine {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// `expr` in disjunctive normal form, the conjunctions `insert`
+    /// indexes. Fails if it expands to more than
+    /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS).
+    /// Reads nothing the engine holds, so it runs before any lock.
+    #[tracing::instrument(level = "trace", skip_all)]
+    fn normalize(
+        expr: BooleanExpr<FieldId>,
+    ) -> Result<DisjunctiveNormalForm<FieldId>, InvalidExpression> {
+        // Converting consumes `expr`, so its shape is taken first, and only
+        // if the event will be logged.
+
+        let shape =
+            tracing::enabled!(tracing::Level::TRACE).then(|| expr.shape());
+
+        let dnf = DisjunctiveNormalForm::try_from(expr)
+            .map_err(|e| InvalidExpression(e.to_string()))?;
+
+        if let Some(shape) = shape {
+            tracing::trace!(
+                expr = %shape,
+                dnf.conjunctions = dnf.len(),
+                dnf.terms = dnf.iter().map(|c| c.terms().len()).sum::<usize>(),
+                "normalized"
+            );
+        }
+
+        Ok(dnf)
+    }
 }
 
 impl Engine for DnfEngine {
@@ -58,15 +87,14 @@ impl Engine for DnfEngine {
     /// or has more than
     /// [`MAX_TERMS_PER_KEY`](crate::core::index::MAX_TERMS_PER_KEY)
     /// `∈` terms on one field in a conjunction.
+    #[tracing::instrument(name = "dnf.insert", level = "debug", skip_all)]
     fn insert(
         &self,
         expr: BooleanExpr<FieldId>,
         document: Document,
     ) -> Result<(), InvalidExpression> {
-        // The costly step, before the lock: it reads nothing the engine
-        // holds.
-        let dnf = DisjunctiveNormalForm::try_from(expr)
-            .map_err(|e| InvalidExpression(e.to_string()))?;
+        // The costly step, before the lock.
+        let dnf = Self::normalize(expr)?;
 
         // No match sees the document until a conjunction points at it, and
         // those are only added under the write lock below. Concurrent
@@ -74,14 +102,28 @@ impl Engine for DnfEngine {
         let doc_id = self.documents.push(document);
 
         let mut state = write(&self.state);
+
+        let count = dnf.len();
+
         for conjunction in dnf {
             let conj_id = state.index.insert(conjunction);
             debug_assert_eq!(conj_id, state.owners.len());
             state.owners.push(doc_id);
         }
+
+        tracing::debug!(dnf.conjunction_count = count, doc_id, "inserted");
+
         Ok(())
     }
 
+    /// Matches under the read lock, which the span covers: the index's
+    /// iterator is lazy, so the matching runs in the `collect`.
+    #[tracing::instrument(
+        name = "dnf.match",
+        level = "trace",
+        skip_all,
+        fields(pairs = assignment.len())
+    )]
     fn match_(&self, assignment: &IdAssignment<'_>) -> Vec<&Document> {
         let mut doc_ids: Vec<_> = {
             let state = read(&self.state);
@@ -93,6 +135,17 @@ impl Engine for DnfEngine {
         };
         doc_ids.sort_unstable();
         doc_ids.dedup();
+
+        tracing::trace!(
+            doc_count = doc_ids.len(),
+            "{}",
+            if doc_ids.is_empty() {
+                "no match"
+            } else {
+                "matched"
+            }
+        );
+
         doc_ids.into_iter().map(|id| &self.documents[id]).collect()
     }
 }

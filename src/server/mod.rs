@@ -10,11 +10,12 @@ pub mod session;
 pub mod space;
 
 use std::io::{self, IsTerminal};
+use std::ops::{Deref, DerefMut};
 use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard,
     RwLockWriteGuard,
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use clap::builder::RangedU64ValueParser;
@@ -82,6 +83,13 @@ pub struct Args {
     #[arg(long, value_name = "LEVEL")]
     pub log_level: Option<String>,
 
+    /// With the `traces` feature (a default), which of `rump`'s spans to export, in
+    /// `--log-level`'s syntax. Defaults to what the logs show, so
+    /// `--span-level debug` exports the per-command spans while logging
+    /// only `info`.
+    #[arg(long, value_name = "LEVEL")]
+    pub span_level: Option<String>,
+
     /// How log lines look. Logs always go to stderr.
     #[arg(long, value_enum, default_value_t)]
     pub log_format: LogFormat,
@@ -113,6 +121,17 @@ impl Args {
 /// serves it. The console is one session, on
 /// [`DEFAULT_SPACE`](session::DEFAULT_SPACE).
 pub fn run(args: Args) -> io::Result<()> {
+    println!(
+        "
+ ██████╗ ██╗   ██╗███╗   ███╗██████╗
+ ██╔══██╗██║   ██║████╗ ████║██╔══██╗
+ ██████╔╝██║   ██║██╔████╔██║██████╔╝
+ ██╔══██╗██║   ██║██║╚██╔╝██║██╔═══╝
+ ██║  ██║╚██████╔╝██║ ╚═╝ ██║██║
+ ╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝╚═╝
+    "
+    );
+
     let default_level = if args.console { "warn" } else { "info" };
     let _logging = logging::init(
         args.log_level.as_deref(),
@@ -120,6 +139,7 @@ pub fn run(args: Args) -> io::Result<()> {
         args.log_format,
         args.log_stdout,
         true,
+        args.span_level.as_deref(),
     )?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -183,6 +203,89 @@ fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
 /// Takes `lock`'s write lock, even if a holder panicked.
 fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Takes `lock`'s read lock as [`read`] does, logging at `trace` when it's
+/// taken and released: see [`Traced`]. `name` says which lock it is.
+fn read_traced<'a, T>(
+    lock: &'a RwLock<T>,
+    name: &'static str,
+) -> Traced<RwLockReadGuard<'a, T>> {
+    Traced::take(name, "read", || read(lock))
+}
+
+/// Takes `lock`'s write lock as [`write`] does, logging at `trace` when
+/// it's taken and released: see [`Traced`].
+fn write_traced<'a, T>(
+    lock: &'a RwLock<T>,
+    name: &'static str,
+) -> Traced<RwLockWriteGuard<'a, T>> {
+    Traced::take(name, "write", || write(lock))
+}
+
+/// A lock guard that logs a `trace` event when its lock is taken, with how
+/// long it waited, and another when the guard drops and releases it, with
+/// how long it was held. The drop is the release wherever it happens: at
+/// the end of a scope, at a `drop`, or on an early return.
+///
+/// Times only when `trace` is enabled here, so the guard costs a check of
+/// that and nothing else when it isn't.
+struct Traced<G> {
+    guard: G,
+    lock: &'static str,
+    mode: &'static str,
+    /// When the lock was taken, if `trace` is enabled.
+    taken: Option<Instant>,
+}
+
+impl<G> Traced<G> {
+    fn take(
+        lock: &'static str,
+        mode: &'static str,
+        take: impl FnOnce() -> G,
+    ) -> Self {
+        if !tracing::enabled!(tracing::Level::TRACE) {
+            return Traced {
+                guard: take(),
+                lock,
+                mode,
+                taken: None,
+            };
+        }
+        let asked = Instant::now();
+        let guard = take();
+        let taken = Instant::now();
+        tracing::trace!(lock, mode, waited = ?taken - asked, "lock taken");
+        Traced {
+            guard,
+            lock,
+            mode,
+            taken: Some(taken),
+        }
+    }
+}
+
+impl<G> Drop for Traced<G> {
+    fn drop(&mut self) {
+        if let Some(taken) = self.taken {
+            let (lock, mode) = (self.lock, self.mode);
+            tracing::trace!(lock, mode, held = ?taken.elapsed(), "lock released");
+        }
+    }
+}
+
+impl<G: Deref> Deref for Traced<G> {
+    type Target = G::Target;
+
+    fn deref(&self) -> &G::Target {
+        &self.guard
+    }
+}
+
+impl<G: DerefMut> DerefMut for Traced<G> {
+    fn deref_mut(&mut self) -> &mut G::Target {
+        &mut self.guard
+    }
 }
 
 /// Locks `mutex`, even if a holder panicked.

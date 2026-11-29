@@ -13,7 +13,7 @@ It is designed with rule engines, stream filtering and decision systems in mind.
 Most simply:
 ```
 # Insert mappings from boolean expressions to `documents` into our index.
-default> INSERT city='NYC' and age>=3 MATCHING {id=3}
+default> INSERT city='NYC' AND age>=3 MATCHING {id=3}
 default> INSERT city IN {'NYC', 'ATL'} AND (age>20 AND age<30) MATCHING {id=8}
 
 # Get all documents associated with boolean expression that match assignment `{city='NYC' age=25}`.

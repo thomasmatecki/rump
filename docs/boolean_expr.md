@@ -67,9 +67,9 @@ value_set   ::= "{" [ value { "," value } [ "," ] ] "}" ;
 
 value       ::= int | str | "TRUE" | "FALSE" ;
 
-field       ::= /[a-zA-Z_][a-zA-Z0-9_]*/ ;
+field       ::= /[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*/ ;
 int         ::= [ "-" ] /[0-9]+/ ;
-str         ::= /'[^']*'/ ;
+str         ::= /'[^']*'/ | /"[^"]*"/ ;
 ```
 
 The left-recursive `expr` and `and_expr` rules are equivalent to:
@@ -204,6 +204,9 @@ flowchart LR
     s(( )) --> h[/"a-z A-Z _"/] --> e(( ))
     h --> t[/"a-z A-Z 0-9 _"/] --> e
     t --> t
+    h --> dot(["."])
+    t --> dot
+    dot --> h
 ```
 
 `int`:
@@ -221,6 +224,9 @@ flowchart LR
     s(( )) --> o(["'"]) --> c(["'"]) --> e(( ))
     o --> ch[/"any char except '"/] --> c
     ch --> ch
+    s --> o2(["#quot;"]) --> c2(["#quot;"]) --> e
+    o2 --> ch2[/"any char except #quot;"/] --> c2
+    ch2 --> ch2
 ```
 
 ## Semantics
@@ -278,8 +284,12 @@ membership in a range of integers:
   it holds when `late` is `FALSE` or missing; `late = FALSE` holds only
   when an assignment says so. Booleans can't be ordered
   (`ExprError::CannotOrderBoolean`).
-- **Strings** are single-quoted, with no escape sequences. A string can't
-  contain `'`.
+- **Strings** are single- or double-quoted, with no escape sequences. A
+  string can't contain its own quote, but may contain the other:
+  `"it's"`, `'say "hi"'`.
+- **Names** may have segments joined by `.`, each starting with a letter
+  or `_`: `device.geo.country`. A dot that doesn't join two segments is an
+  error (`a.`, `a..b`, `a.1`).
 - **Integers** are decimal `i64` values with an optional `-`, from
   `-9223372036854775808` to `9223372036854775807`. The `-` is its own token,
   so `- 3` is also `-3`. A literal outside that range is a parse error

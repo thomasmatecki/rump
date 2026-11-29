@@ -44,6 +44,23 @@ impl Connection {
         connection.refresh().await?;
         Ok(connection)
     }
+
+    /// Whether the server has closed the connection, as it does when it
+    /// stops, restarts or times the client out. The kernel has its FIN, or
+    /// a reset, as soon as it arrives, but a client waiting at its prompt
+    /// isn't reading. So this peeks, without blocking: no bytes, or an
+    /// error, means closed; a connection with nothing to read is open.
+    pub async fn is_closed(&self) -> bool {
+        let stream = self.stream.get_ref();
+        let mut byte = [0; 1];
+        tokio::select! {
+            biased;
+            peeked = stream.peek(&mut byte) => !matches!(peeked, Ok(n) if n > 0),
+            // Yields once, so the runtime polls for the socket's events
+            // that arrived while it was idle, then gives up on the peek.
+            () = tokio::task::yield_now() => false,
+        }
+    }
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
@@ -198,7 +215,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
 #[cfg(test)]
 mod tests {
     use flatbuffers::FlatBufferBuilder;
+    use std::time::Duration;
+
     use tokio::io::{DuplexStream, duplex};
+    use tokio::net::TcpListener;
 
     use super::*;
     use crate::core::schema::FieldId;
@@ -334,6 +354,27 @@ mod tests {
         let second = Connection::connect(addr).await.unwrap();
         assert_eq!(second.schema.id("b"), Some(FieldId::new(1)));
         assert_eq!(second.schema.epoch, first.schema.epoch);
+    }
+
+    /// The client's runtime has only one thread, and runs only while it
+    /// waits on the server: the server's FIN arrives while it's idle at
+    /// the prompt, as the blocking sleep stands in for here. `is_closed`
+    /// sees it all the same, and doesn't mistake quiet for closed.
+    #[tokio::test]
+    async fn a_closed_connection_is_seen_without_reading() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stream, accepted) =
+            tokio::join!(TcpStream::connect(addr), listener.accept());
+        let c = Connection::new(BufStream::new(stream.unwrap()));
+        let (server, _) = accepted.unwrap();
+
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!c.is_closed().await, "open but quiet");
+
+        drop(server);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(c.is_closed().await, "closed by the server");
     }
 
     /// Ids from another epoch, as after a restart, are refused; the client

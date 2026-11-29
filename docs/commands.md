@@ -64,9 +64,9 @@ attribute   ::= name "=" value ;
 
 value       ::= int | str | "TRUE" | "FALSE" ;
 
-name        ::= /[a-zA-Z_][a-zA-Z0-9_]*/ ;
+name        ::= /[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*/ ;
 int         ::= [ "-" ] /[0-9]+/ ;
-str         ::= /'[^']*'/ ;
+str         ::= /'[^']*'/ | /"[^"]*"/ ;
 ```
 
 ## Railroad diagrams
@@ -203,6 +203,9 @@ flowchart LR
     s(( )) --> h[/"a-z A-Z _"/] --> e(( ))
     h --> t[/"a-z A-Z 0-9 _"/] --> e
     t --> t
+    h --> dot(["."])
+    t --> dot
+    dot --> h
 ```
 
 `int`:
@@ -220,6 +223,9 @@ flowchart LR
     s(( )) --> o(["'"]) --> c(["'"]) --> e(( ))
     o --> ch[/"any char except '"/] --> c
     ch --> ch
+    s --> o2(["#quot;"]) --> c2(["#quot;"]) --> e
+    o2 --> ch2[/"any char except #quot;"/] --> c2
+    ch2 --> ch2
 ```
 
 ## Semantics
@@ -294,8 +300,12 @@ space nothing has opened is an error, `no space named name`.
 - **Integers** are non-negative decimal `i64` values. A literal that overflows
   `i64` is a parse error (`CommandError::IntegerOverflow`). `-` is only a
   token inside an expression.
-- **Strings** are single-quoted, with no escape sequences. A string can't
-  contain `'`.
+- **Strings** are single- or double-quoted, with no escape sequences. A
+  string can't contain its own quote, but may contain the other:
+  `"it's"`, `'say "hi"'`.
+- **Names** may have segments joined by `.`, each starting with a letter
+  or `_`: `device.geo.country`. A dot that doesn't join two segments is an
+  error (`a.`, `a..b`, `a.1`).
 - **Not yet supported:** more than one command per parse.
 
 [boolean_expr]: boolean_expr.md

@@ -121,7 +121,8 @@ OwnedAttribute: (String, Value) = <key:Name> "=" <value:Value> =>
 // The lexical rules below mirror the expression grammar's, for documents and
 // assignments.
 
-/// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword
+/// ::= Ident, `[a-zA-Z_][a-zA-Z0-9_]*` segments joined by `.`, that
+/// isn't a keyword
 Name: &'input str = <Ident>;
 
 /// ::= "-"? IntLit | Str | "TRUE" | "FALSE", signed as in the expression
@@ -141,5 +142,5 @@ Value: ValueRef<'input> = {
     "FALSE" => ValueRef::Boolean(false),
 };
 
-/// ::= StrLit, `'[^']*'` (the lexer drops the quotes)
+/// ::= StrLit, `'[^']*'` or `"[^"]*"` (the lexer drops the quotes)
 Str: &'input str = <StrLit>;

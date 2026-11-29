@@ -1,7 +1,7 @@
-# The devcontainer, and beside it what receives the server's spans and
-# profiles (with the `profiling` feature): Tempo for traces, Pyroscope for
-# profiles, and Grafana to see them linked. devcontainer.json forwards
-# Grafana (3000) and Pyroscope (4040).
+# The devcontainer, and beside it what receives the server's spans (the
+# `traces` feature, a default) and profiles (`profiling`): Tempo for
+# traces, Pyroscope for profiles, and Grafana to see them linked.
+# devcontainer.json forwards Grafana (3000) and Pyroscope (4040).
 name: rump
 
 services:

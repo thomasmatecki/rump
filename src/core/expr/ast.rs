@@ -168,6 +168,34 @@ impl<K> Default for ExprBuilder<K> {
     }
 }
 
+/// A [`BooleanExpr`]'s size, for logs: see [`BooleanExpr::shape`]. `depth`
+/// counts a term as 1 and each operator above it as one more.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    pub terms: u32,
+    pub ands: u32,
+    pub ors: u32,
+    pub nots: u32,
+    pub depth: u32,
+}
+
+/// `15 terms, 7 ands, 3 ors, 0 nots, depth 5`.
+impl fmt::Display for Shape {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Shape {
+            terms,
+            ands,
+            ors,
+            nots,
+            depth,
+        } = self;
+        write!(
+            f,
+            "{terms} terms, {ands} ands, {ors} ors, {nots} nots, depth {depth}"
+        )
+    }
+}
+
 /// One node of a [`BooleanExpr`], in post-order. An operator's operands are
 /// the subtrees just before it. The grammar extends a chain like
 /// `a OR b OR c` into one n-ary `Or(3)`.
@@ -235,6 +263,39 @@ impl<K> BooleanExpr<K> {
     /// The ops, in post-order.
     pub fn ops(&self) -> &[Op<K>] {
         &self.ops
+    }
+
+    /// How many of each op the expression has, and how deeply they nest,
+    /// for logs. One pass over the ops, with a stack as deep as the tree.
+    pub fn shape(&self) -> Shape {
+        let mut shape = Shape::default();
+        // The depth of each subtree not yet joined into its parent.
+        let mut depths: Vec<u32> = Vec::new();
+        for op in &self.ops {
+            let (n, depth) = match op {
+                Op::Term(_) => {
+                    shape.terms += 1;
+                    (0, 1)
+                }
+                Op::Not => {
+                    shape.nots += 1;
+                    (1, 0)
+                }
+                Op::And(n) => {
+                    shape.ands += 1;
+                    (*n as usize, 0)
+                }
+                Op::Or(n) => {
+                    shape.ors += 1;
+                    (*n as usize, 0)
+                }
+            };
+            let below = depths.len().saturating_sub(n);
+            let children = depths.drain(below..).max().unwrap_or(0);
+            depths.push(depth.max(children + 1));
+        }
+        shape.depth = depths.into_iter().max().unwrap_or(0);
+        shape
     }
 
     /// Every term, in the order written.
@@ -374,6 +435,31 @@ impl PartialEq<Tree> for BooleanExpr<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `NOT (a AND b) OR c`: three terms under an `OR`, the `AND` two
+    /// levels down and its terms a third.
+    #[test]
+    fn shape_counts_ops_and_depth() {
+        let expr = BooleanExpr::from(Tree::Or(vec![
+            Tree::Not(Box::new(Tree::And(vec![term("a"), term("b")]))),
+            term("c"),
+        ]));
+        assert_eq!(
+            expr.shape(),
+            Shape {
+                terms: 3,
+                ands: 1,
+                ors: 1,
+                nots: 1,
+                depth: 4,
+            }
+        );
+        assert_eq!(
+            expr.shape().to_string(),
+            "3 terms, 1 ands, 1 ors, 1 nots, depth 4"
+        );
+        assert_eq!(BooleanExpr::from(term("a")).shape().depth, 1);
+    }
 
     use crate::core::value::Value;
 

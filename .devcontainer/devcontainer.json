@@ -43,7 +43,8 @@
         "anthropic.claude-code",
         "Gruntfuggly.todo-tree",
         "github.vscode-github-actions",
-        "gaborv.flatbuffers"
+        "gaborv.flatbuffers",
+        "nefrob.vscode-just-syntax"
       ],
       "settings": {
         "editor.formatOnSave": true,

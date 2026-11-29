@@ -10,7 +10,7 @@ pub mod logging;
 pub mod repl;
 pub mod request;
 pub mod schema;
-#[cfg(feature = "profiling")]
+#[cfg(feature = "traces")]
 pub mod telemetry;
 pub mod term;
 pub mod value;

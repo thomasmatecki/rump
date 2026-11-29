@@ -77,6 +77,13 @@ pub struct DifferingTypes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FieldId(u32);
 
+/// `#3`: how logs name a field when they only have its id.
+impl fmt::Display for FieldId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{}", self.0)
+    }
+}
+
 impl FieldId {
     /// Field `n`, for code that indexes ids without a schema, such as tests
     /// and benchmarks. A space's ids come from its [`Schema`].
@@ -200,6 +207,7 @@ impl Schema {
     /// them conflicts. Checks them again: between a space's read lock for
     /// `additions` and its write lock for `add`, another `INSERT` may have
     /// added one, possibly with another type.
+    #[tracing::instrument(level = "debug", skip_all, fields(fields = new.len()))]
     pub fn add(&mut self, new: &[(&str, Type)]) -> Result<(), TypeMismatch> {
         for &(name, ty) in new {
             self.knows(name, ty)?;

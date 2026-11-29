@@ -1,0 +1,18 @@
+# Python for the scripts in scripts/. Not a package: only their
+# dependencies, as a group that uv installs by default:
+#
+#     uv run scripts/gen-openrtb.py
+#
+# runs a script in .venv, creating it and installing the group first if
+# need be. .devcontainer/post-create.sh installs uv and runs `uv sync`.
+
+[project]
+name = "rump-scripts"
+version = "0"
+requires-python = ">=3.11"
+
+[dependency-groups]
+scripts = ["faker==40.54.0"]
+
+[tool.uv]
+default-groups = ["scripts"]

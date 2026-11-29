@@ -3,3 +3,5 @@
 .claude/
 CLAUDE.md
 server.log
+/.venv
+__pycache__/

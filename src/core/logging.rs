@@ -10,8 +10,11 @@
 //! then the binary's default. Each takes `RUST_LOG`'s syntax, from a level
 //! (`debug`) to per-module directives (`rump=debug,tokio=warn`).
 //!
-//! With the `profiling` feature, `init` can also export spans and CPU
-//! profiles: see [`telemetry`](super::telemetry).
+//! With the `traces` feature (a default), `init` can also export spans,
+//! and with `profiling` CPU profiles: see [`telemetry`](super::telemetry). The spans exported are
+//! `rump`'s, at what the logs show unless `--span-level` says otherwise.
+//! Never another crate's: the exporter's own HTTP client would trace its
+//! own exports.
 
 use std::io::{self, IsTerminal};
 
@@ -20,7 +23,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 
-#[cfg(feature = "profiling")]
+#[cfg(feature = "traces")]
 use super::telemetry::Telemetry;
 
 /// How log lines look.
@@ -35,11 +38,11 @@ pub enum LogFormat {
 }
 
 /// Keeps what [`init`] started running for as long as it's held: with the
-/// `profiling` feature, the span and profile exporters, which flush when
-/// it drops.
+/// `traces` feature, the span (and with `profiling`, profile) exporters,
+/// which flush when it drops.
 #[must_use]
 pub struct Guard {
-    #[cfg(feature = "profiling")]
+    #[cfg(feature = "traces")]
     _telemetry: Option<Telemetry>,
 }
 
@@ -48,19 +51,24 @@ pub struct Guard {
 /// `default` applies when neither it nor `RUST_LOG` is set. Fails if a
 /// directive doesn't parse.
 ///
-/// With `telemetry` and the `profiling` feature, also starts the span and
-/// profile exporters whose endpoints are set, for the life of the guard.
-/// Their spans are `rump`'s down to `debug`, whatever the logs show.
+/// With `telemetry` and the `traces` feature, also starts the span (and
+/// with `profiling`, profile) exporters whose endpoints are set, for the life of the guard.
+/// They export `rump`'s spans that `span_level`, the `--span-level` option,
+/// enables, or if it isn't given, that the logs show. Fails if a directive
+/// of either doesn't parse, with the feature or without.
 pub fn init(
     level: Option<&str>,
     default: &str,
     format: LogFormat,
     stdout: bool,
     telemetry: bool,
+    span_level: Option<&str>,
 ) -> io::Result<Guard> {
     let (filter, from) =
         filter(level, std::env::var("RUST_LOG").ok(), default)?;
     let directives = filter.to_string();
+    let (spans, spans_from) = span_filter(span_level, &directives)?;
+    let span_directives = spans.to_string();
     let (writer, ansi) = if stdout {
         (
             BoxMakeWriter::new(io::stderr.and(io::stdout)),
@@ -79,7 +87,7 @@ pub fn init(
     };
     let registry = tracing_subscriber::registry().with(fmt.with_filter(filter));
 
-    #[cfg(feature = "profiling")]
+    #[cfg(feature = "traces")]
     let (telemetry, registry) = {
         use tracing_subscriber::filter::Targets;
         let (telemetry, layer) = if telemetry {
@@ -88,16 +96,27 @@ pub fn init(
         } else {
             (None, None)
         };
-        let spans = Targets::new().with_target("rump", tracing::Level::DEBUG);
-        (telemetry, registry.with(layer.with_filter(spans)))
+        use tracing_subscriber::filter::FilterExt;
+        let ours = Targets::new().with_target("rump", tracing::Level::TRACE);
+        (telemetry, registry.with(layer.with_filter(spans.and(ours))))
     };
-    #[cfg(not(feature = "profiling"))]
-    let _ = telemetry;
+    #[cfg(not(feature = "traces"))]
+    let _ = (telemetry, spans);
 
     registry.try_init().map_err(io::Error::other)?;
-    tracing::info!(filter = %directives, from, "logging");
+    tracing::info!(
+        filter = %directives,
+        from,
+        spans = %span_directives,
+        spans_from,
+        "logging"
+    );
+    #[cfg(feature = "traces")]
+    if let Some(telemetry) = &telemetry {
+        telemetry.log_started();
+    }
     Ok(Guard {
-        #[cfg(feature = "profiling")]
+        #[cfg(feature = "traces")]
         _telemetry: telemetry,
     })
 }
@@ -123,6 +142,25 @@ fn filter(
     Ok((filter, from))
 }
 
+/// The filter for exported spans: `span_level` if given, else the logs'
+/// `directives`, and which of those it came from.
+fn span_filter(
+    span_level: Option<&str>,
+    directives: &str,
+) -> io::Result<(EnvFilter, &'static str)> {
+    let (directives, from) = match span_level {
+        Some(level) => (level, "--span-level"),
+        None => (directives, "log filter"),
+    };
+    let filter = EnvFilter::try_new(directives).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("invalid span level {directives:?}: {e}"),
+        )
+    })?;
+    Ok((filter, from))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +180,19 @@ mod tests {
         assert_eq!(shown(None, Some("rump=trace")), "rump=trace from RUST_LOG");
         assert_eq!(shown(None, Some("")), "info from default");
         assert_eq!(shown(None, None), "info from default");
+    }
+
+    /// Spans follow the logs, unless `--span-level` says otherwise.
+    #[test]
+    fn spans_follow_the_logs_unless_given_their_own_level() {
+        let spans = |level| {
+            let (filter, from) = span_filter(level, "rump=info").unwrap();
+            format!("{filter} from {from}")
+        };
+        assert_eq!(spans(None), "rump=info from log filter");
+        assert_eq!(spans(Some("debug")), "debug from --span-level");
+        let error = span_filter(Some("rump=loud"), "info").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]

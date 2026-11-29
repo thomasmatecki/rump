@@ -7,7 +7,10 @@ pub mod posting;
 mod query;
 mod range;
 
+use std::fmt;
 use std::hash::Hash;
+
+use tracing::trace;
 
 use crate::core::assignment::KeyValue;
 use crate::core::term::{Conjunction, Interval};
@@ -20,11 +23,12 @@ use query::KeyPostings;
 pub use query::MatchIter;
 
 /// What the index needs of a key: to hash and compare it for lookups, to
-/// order a query's pairs into groups, and to copy it into the index.
+/// order a query's pairs into groups, to copy it into the index, and to
+/// name it in logs.
 /// Field names (`String`) are one; any type with these is another.
-pub trait Key: Hash + Eq + Ord + Clone {}
+pub trait Key: Hash + Eq + Ord + Clone + fmt::Display + fmt::Debug {}
 
-impl<T: Hash + Eq + Ord + Clone> Key for T {}
+impl<T: Hash + Eq + Ord + Clone + fmt::Display + std::fmt::Debug> Key for T {}
 
 /// An `∈` term's number among the `∈` terms on its key in one conjunction,
 /// from 0. Part of every posting key, so it's small: see `PostingKey`.
@@ -194,6 +198,7 @@ impl<K: Key> ConjunctionIndex<K> {
     /// conjunctions), the most a packed entry can hold, or if a conjunction
     /// has more than [`MAX_TERMS_PER_KEY`] `∈` terms on one key, which
     /// normalization rejects first.
+    #[tracing::instrument(name = "index.insert", level = "debug", skip_all)]
     pub fn insert(&mut self, conjunction: Conjunction<K>) -> ConjunctionId {
         let id = self.inserted;
         self.inserted += 1;
@@ -203,6 +208,16 @@ impl<K: Key> ConjunctionIndex<K> {
 
     /// Adds `conjunction`'s entries to the posting lists of its size bucket,
     /// and to `zero` if it has no positive terms.
+    ///
+    /// The one span of a conjunction's posting at `debug`. The steps it
+    /// takes per term, value and block are details of the change: `trace`
+    /// spans for the two that write posting lists, an event per term, and
+    /// no spans for the lookups.
+    #[tracing::instrument(
+        level = "debug",
+        skip_all,
+        fields(conjunction_id = id, size = conjunction.size())
+    )]
     fn post(&mut self, id: ConjunctionId, conjunction: &Conjunction<K>) {
         // `k`: the bucket every term of this conjunction posts into.
         let size = conjunction.size();
@@ -213,6 +228,7 @@ impl<K: Key> ConjunctionIndex<K> {
         self.max_size = self.max_size.max(size);
 
         let terms = conjunction.terms();
+
         for (i, term) in terms.iter().enumerate() {
             // Terms are sorted by key, then `∈` before `∉`, so the `∈` terms
             // just before this one on its key are its earlier siblings. A
@@ -226,12 +242,20 @@ impl<K: Key> ConjunctionIndex<K> {
                     .take_while(|t| t.key == term.key)
                     .count()
             };
+
             let ordinal = Ordinal::try_from(ordinal)
                 .expect("more than MAX_TERMS_PER_KEY `∈` terms on one key");
+
             if ordinal > 0 {
                 self.raise_ordinal(&term.key, ordinal);
             }
+
             let entry = PostingEntry::new(id, term.negated);
+
+            // How many lists the term's entry went into: one per value, and
+            // one per block of each range. One event for the term, not one
+            // per list.
+            let mut postings = 0;
             for value in &term.values {
                 self.post_at(
                     &term.key,
@@ -241,16 +265,29 @@ impl<K: Key> ConjunctionIndex<K> {
                     size,
                     entry,
                 );
+                postings += 1;
             }
             for &range in &term.ranges {
-                self.post_range(&term.key, ordinal, range, size, entry);
+                postings +=
+                    self.post_range(&term.key, ordinal, range, size, entry);
             }
+            // An ordinal past 0 raised the key's top ordinal.
+            trace!(
+                key = %term.key,
+                ordinal,
+                entry = %entry,
+                values = term.values.len(),
+                ranges = term.ranges.len(),
+                postings,
+                "posted term"
+            );
         }
     }
 
     /// Posts `range` as the blocks that tile it (see [`range::blocks`]),
     /// each to bucket `size` like a value, and sets the bits of their
-    /// shifts in `key`'s mask.
+    /// shifts in `key`'s mask. Returns how many blocks.
+    #[tracing::instrument(level = "trace", skip(self))]
     fn post_range(
         &mut self,
         key: &K,
@@ -258,18 +295,22 @@ impl<K: Key> ConjunctionIndex<K> {
         range: Interval,
         size: usize,
         entry: PostingEntry,
-    ) {
+    ) -> usize {
+        let mut blocks = 0;
         for block in range::blocks(range) {
             let value = IndexValueRef::Integer(block.value);
             self.post_at(key, ordinal, block.shift, value, size, entry);
             if block.shift > 0 {
                 self.add_shift(key, block.shift);
             }
+            blocks += 1;
         }
+        blocks
     }
 
     /// Pushes `entry` to bucket `size` of the posting key `(key, ordinal,
     /// shift, value)`.
+    #[tracing::instrument(level = "trace", skip(self))]
     fn post_at(
         &mut self,
         key: &K,
@@ -325,6 +366,7 @@ impl<K: Key> ConjunctionIndex<K> {
     /// A loop that pushes, not an iterator `out` extends from: a
     /// `filter_map` that `KeyGroups::new` extended from added instructions
     /// to every lookup (#46: up to +2.9% on `match_iter`).
+    #[tracing::instrument(level = "trace", skip(self, out))]
     fn push_postings<'a>(
         &'a self,
         kv: &KeyValue<'_, K>,
