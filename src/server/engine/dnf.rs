@@ -52,7 +52,7 @@ impl DnfEngine {
     /// indexes. Fails if it expands to more than
     /// [`MAX_CONJUNCTIONS`](crate::core::expr::normalize::MAX_CONJUNCTIONS).
     /// Reads nothing the engine holds, so it runs before any lock.
-    #[tracing::instrument(level = "trace", skip_all)]
+    #[tracing::instrument(level = "trace", skip_all, err(level = "trace"))]
     fn normalize(
         expr: BooleanExpr<FieldId>,
     ) -> Result<DisjunctiveNormalForm<FieldId>, InvalidExpression> {
@@ -87,7 +87,12 @@ impl Engine for DnfEngine {
     /// or has more than
     /// [`MAX_TERMS_PER_KEY`](crate::core::index::MAX_TERMS_PER_KEY)
     /// `∈` terms on one field in a conjunction.
-    #[tracing::instrument(name = "dnf.insert", level = "debug", skip_all)]
+    #[tracing::instrument(
+        name = "dnf.insert",
+        level = "debug",
+        skip_all,
+        err(level = "debug")
+    )]
     fn insert(
         &self,
         expr: BooleanExpr<FieldId>,

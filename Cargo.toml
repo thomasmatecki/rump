@@ -38,6 +38,15 @@ lalrpop = "0.23.1"
 [profile.bench]
 codegen-units = 1
 
+# Release, with the debug info a profiler needs to name functions in full
+# and to see into inlined ones: without it, every sample in
+# `#[inline(always)]` code like `resettle` is counted as its caller's. It
+# doesn't change the code generated, only the binary's size. `just
+# watch-profiled` and `just profile` build with it, into target/profiling/.
+[profile.profiling]
+inherits = "release"
+debug = "limited"
+
 [[bench]]
 name = "index"
 harness = false
@@ -59,3 +68,10 @@ traces = [
 # Also CPU profiles, to Pyroscope when `PYROSCOPE_SERVER_ADDRESS` is set,
 # each sample labelled with the trace root it ran in.
 profiling = ["traces", "dep:pyroscope"]
+
+# pyroscope with grafana/pyroscope-rs#589 fixed: on aarch64 Linux, 2.1.5
+# starts unwinding at the link register, not the pc, so every sample loses
+# its innermost frame and is credited to the caller. Drop this once a
+# release has the fix.
+[patch.crates-io]
+pyroscope = { git = "https://github.com/thomasmatecki/pyroscope-rs", rev = "06b4eebb86023822d4c7aa30c0377155870b12ae" }

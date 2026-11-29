@@ -1869,8 +1869,7 @@ dependencies = [
 [[package]]
 name = "pyroscope"
 version = "2.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47fac6c830e2cdcbaed360392220c9258e771d8630701a5fb4251a73dce257ca"
+source = "git+https://github.com/thomasmatecki/pyroscope-rs?rev=06b4eebb86023822d4c7aa30c0377155870b12ae#06b4eebb86023822d4c7aa30c0377155870b12ae"
 dependencies = [
  "aligned-vec",
  "backtrace",
