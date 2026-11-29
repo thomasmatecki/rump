@@ -220,3 +220,35 @@ fn parse_booleans_in_documents_and_assignments() {
     );
     assert!(parser.parse_str("MATCH {TRUE=1}").is_err());
 }
+
+/// Dotted names work in all three places a name goes: an `INSERT`'s
+/// expression and document, and a `MATCH`'s assignment.
+#[test]
+fn parse_dotted_names() {
+    let parser = grammar::CommandParser::new();
+    assert_eq!(
+        parser
+            .parse_str(
+                r#"INSERT device.geo.country = "USA" MATCHING {deal.id=7}"#
+            )
+            .unwrap(),
+        Command::Insert {
+            expr: ExprParser::new()
+                .parse_str("device.geo.country = 'USA'")
+                .unwrap(),
+            document: Document::new(vec![("deal.id".to_string(), 7.into())])
+                .unwrap(),
+        }
+    );
+    assert_eq!(
+        parser
+            .parse_str(r#"MATCH {device.geo.country="USA" imp.banner.w=300}"#)
+            .unwrap(),
+        Command::Match {
+            assignment: vec![
+                kv("device.geo.country", "USA"),
+                kv("imp.banner.w", 300),
+            ],
+        }
+    );
+}

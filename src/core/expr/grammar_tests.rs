@@ -747,3 +747,53 @@ fn parse_lowercase_between_is_a_syntax_error() {
         );
     }
 }
+
+/// An OpenRTB-style targeting expression: dotted field names, strings in
+/// either quote, and an `OR` of `AND`s under the conjunction, which
+/// normalizes to one conjunction per segment pair.
+#[test]
+fn parse_dotted_names_from_a_bid_request() {
+    let source = r#"(
+      imp.banner.w=300 AND imp.banner.h=250 AND imp.banner.pos=1
+    ) AND (
+      device.geo.country='USA' AND device.geo.region IN {'VA', "MD", "DC"}
+    ) AND (
+      device.os='iOS' AND device.devicetype=4
+    ) AND (
+      site.cat IN {'IAB19', 'IAB13'}
+      AND site.domain IN {'blockedsite.example.com'}
+    ) AND (
+      (
+        (
+            user.data.segment.id='seg_90210' OR
+            user.data.segment.id='seg_90211'
+        ) AND user.data.segment.id='seg_80211'
+      ) OR (
+        (
+            user.data.segment.id='seg_90212' OR
+            user.data.segment.id='seg_90213'
+        ) AND user.data.segment.id='seg_80211'
+      )
+    )"#;
+    let expr = grammar::ExprParser::new().parse_str(source).unwrap();
+    let region = Term::is_in(
+        "device.geo.region",
+        vec![
+            Value::String("VA".into()),
+            Value::String("MD".into()),
+            Value::String("DC".into()),
+        ],
+    );
+    assert!(expr.terms().any(|t| *t == region));
+
+    let dnf = DisjunctiveNormalForm::try_from(expr).unwrap();
+    assert_eq!(dnf.len(), 4);
+    for conjunction in dnf.iter() {
+        let segment = Term::is_in(
+            "user.data.segment.id",
+            vec![Value::String("seg_80211".into())],
+        );
+        assert_eq!(conjunction.terms().len(), 11, "{conjunction:?}");
+        assert!(conjunction.terms().contains(&segment), "{conjunction:?}");
+    }
+}

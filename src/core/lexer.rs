@@ -25,11 +25,12 @@ pub enum Tok<'i> {
     Between,
     True,
     False,
-    /// `[a-zA-Z_][a-zA-Z0-9_]*` that isn't a keyword.
+    /// `[a-zA-Z_][a-zA-Z0-9_]*`, then any number of `.` and another such
+    /// segment, that isn't a keyword: `age`, `device.geo.country`.
     Ident(&'i str),
     /// `[0-9]+`, as written.
     Int(&'i str),
-    /// `'[^']*'`, without the quotes.
+    /// `'[^']*'` or `"[^"]*"`, without the quotes.
     Str(&'i str),
     LBrace,
     RBrace,
@@ -109,6 +110,28 @@ impl<'i> Lexer<'i> {
             .take_while(|&&b| f(b))
             .count()
     }
+
+    /// Length of the name from `from`: a segment, `[a-zA-Z_][a-zA-Z0-9_]*`,
+    /// then each `.` that another segment follows, with that segment. A `.`
+    /// that none follows isn't the name's, so `a.` lexes `a` and then fails
+    /// at the `.`, as does `a..b`.
+    fn name(&self, from: usize) -> usize {
+        let bytes = self.input.as_bytes();
+        let segment = |at: usize| match bytes.get(at) {
+            Some(b) if b.is_ascii_alphabetic() || *b == b'_' => {
+                self.run(at, |b| b.is_ascii_alphanumeric() || b == b'_')
+            }
+            _ => 0,
+        };
+        let mut len = segment(from);
+        while bytes.get(from + len) == Some(&b'.') {
+            match segment(from + len + 1) {
+                0 => break,
+                n => len += 1 + n,
+            }
+        }
+        len
+    }
 }
 
 impl<'i> Iterator for Lexer<'i> {
@@ -123,8 +146,7 @@ impl<'i> Iterator for Lexer<'i> {
 
         let (tok, len) = match first {
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
-                let len =
-                    self.run(start, |b| b.is_ascii_alphanumeric() || b == b'_');
+                let len = self.name(start);
                 let word = &self.input[start..start + len];
                 let keyword = self.keywords.iter().find(|(k, _)| *k == word);
                 (keyword.map_or(Tok::Ident(word), |&(_, tok)| tok), len)
@@ -133,12 +155,14 @@ impl<'i> Iterator for Lexer<'i> {
                 let len = self.run(start, |b| b.is_ascii_digit());
                 (Tok::Int(&self.input[start..start + len]), len)
             }
-            b'\'' => match rest[1..].iter().position(|&b| b == b'\'') {
-                Some(n) => {
-                    (Tok::Str(&self.input[start + 1..start + 1 + n]), n + 2)
+            quote @ (b'\'' | b'"') => {
+                match rest[1..].iter().position(|&b| b == quote) {
+                    Some(n) => {
+                        (Tok::Str(&self.input[start + 1..start + 1 + n]), n + 2)
+                    }
+                    None => return Some(Err(LexError { at: start })),
                 }
-                None => return Some(Err(LexError { at: start })),
-            },
+            }
             b'!' if second == Some(b'=') => (Tok::NotEq, 2),
             b'<' if second == Some(b'=') => (Tok::Le, 2),
             b'>' if second == Some(b'=') => (Tok::Ge, 2),
@@ -175,6 +199,8 @@ impl fmt::Display for Tok<'_> {
             Tok::True => "TRUE",
             Tok::False => "FALSE",
             Tok::Ident(s) | Tok::Int(s) => s,
+            // In the quotes it was written with, unless it holds a `'`.
+            Tok::Str(s) if s.contains('\'') => return write!(f, "\"{s}\""),
             Tok::Str(s) => return write!(f, "'{s}'"),
             Tok::LBrace => "{",
             Tok::RBrace => "}",
@@ -318,6 +344,46 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// A name's segments are joined by single dots, each starting as a name
+    /// does; the dots make it no keyword.
+    #[test]
+    fn names_may_have_dotted_segments() {
+        assert_eq!(
+            lex("device.geo.country _a.b_2.C3 user.AND x.MATCH").unwrap(),
+            vec![
+                Tok::Ident("device.geo.country"),
+                Tok::Ident("_a.b_2.C3"),
+                Tok::Ident("user.AND"),
+                Tok::Ident("x.MATCH"),
+            ]
+        );
+    }
+
+    /// A dot must join two segments: one at the end, doubled, or before a
+    /// digit isn't a name's.
+    #[test]
+    fn a_dot_that_joins_no_segments_is_an_error() {
+        assert_eq!(lex("a. = 1"), Err(LexError { at: 1 }));
+        assert_eq!(lex("a..b"), Err(LexError { at: 1 }));
+        assert_eq!(lex("a.1"), Err(LexError { at: 1 }));
+        assert_eq!(lex(".a"), Err(LexError { at: 0 }));
+    }
+
+    /// Either quote delimits a string, and the other may appear inside it.
+    #[test]
+    fn strings_take_either_quote() {
+        assert_eq!(
+            lex(r#"'VA' "MD" "it's" 'say "hi"'"#).unwrap(),
+            vec![
+                Tok::Str("VA"),
+                Tok::Str("MD"),
+                Tok::Str("it's"),
+                Tok::Str("say \"hi\""),
+            ]
+        );
+        assert_eq!(lex(r#"a = "open'"#), Err(LexError { at: 4 }));
     }
 
     #[test]

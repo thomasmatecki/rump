@@ -221,6 +221,8 @@ impl<K: Ord + Clone> Conjunction<K> {
     /// Other `∈` terms on one key are deliberately *not* intersected: with
     /// multi-valued fields, `tag ∈ {a} ∧ tag ∈ {b}` is satisfied by
     /// `{a, b}`, and `age > 20 ∧ age < 30` by `{10, 40}`.
+    ///
+    #[tracing::instrument(level = "trace", skip_all)]
     pub fn simplify<'a>(
         terms: impl IntoIterator<Item = &'a Term<K>>,
     ) -> Option<Conjunction<K>>

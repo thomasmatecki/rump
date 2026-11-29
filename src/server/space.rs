@@ -9,14 +9,16 @@ use std::sync::RwLockWriteGuard;
 use tracing::debug;
 
 use crate::core::assignment::KeyValue;
+use crate::core::document::Document;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::request::{FieldRef, Request};
 use crate::core::schema::{
     Described, Field, FieldId, Schema, Type, TypeMismatch,
 };
+use crate::server::engine::IdAssignment;
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
-use super::{read, write};
+use super::{read_traced, write_traced};
 
 /// A named space: its schema, and the engine `E` indexing its expressions.
 ///
@@ -91,7 +93,9 @@ impl<E: Engine> Space<E> {
         name = "space",
         level = "debug",
         skip_all,
-        fields(space = %self.name)
+        fields(space = %self.name, engine = E::NAME),
+        // A client's mistake, not the server's: the outcome of the command.
+        err(level = "debug"),
     )]
     pub fn execute(
         &self,
@@ -104,12 +108,12 @@ impl<E: Engine> Space<E> {
                 epoch,
             } => {
                 let (expr, added) = self.reconcile(expr, epoch)?;
-                self.engine.insert(expr, document)?;
+                self.insert(expr, document)?;
                 Ok(Response::Inserted { added })
             }
             Request::Match { assignment, epoch } => {
                 let assignment = self.bind(&assignment, epoch)?;
-                Ok(Response::Documents(self.engine.match_(&assignment)))
+                Ok(Response::Documents(self.match_(&assignment)))
             }
             // A session sends `DESCRIBE <name>` to the space it names.
             Request::Describe { from, .. } => {
@@ -118,12 +122,38 @@ impl<E: Engine> Space<E> {
         }
     }
 
+    /// `INSERT`: stores `document` under `expr`. Fails, storing nothing, if
+    /// the engine can't index `expr`.
+    #[tracing::instrument(level = "debug", skip_all)]
+    pub fn insert(
+        &self,
+        expr: BooleanExpr<FieldId>,
+        document: Document,
+    ) -> Result<(), InvalidExpression> {
+        self.engine.insert(expr, document)
+    }
+
+    /// `MATCH`: the documents whose expressions `assignment` satisfies.
+    #[tracing::instrument(
+        name = "match",
+        level = "trace",
+        skip(self, assignment)
+    )]
+    pub fn match_(&self, assignment: &IdAssignment<'_>) -> Vec<&Document> {
+        self.engine.match_(assignment)
+    }
+
     /// A copy of the space's schema from field `from` on, taken under its
     /// read lock.
+    #[tracing::instrument(
+        level = "trace",
+        skip_all,
+        fields(space = %self.name, from = %from)
+    )]
     pub fn describe(&self, from: FieldId) -> Described {
         Described {
             epoch: self.epoch,
-            fields: read(&self.schema).since(from),
+            fields: read_traced(&self.schema, "schema").since(from),
         }
     }
 
@@ -131,7 +161,7 @@ impl<E: Engine> Space<E> {
     /// guard to drop. For tests of what waiting does to other spaces.
     #[cfg(test)]
     pub(crate) fn lock_schema(&self) -> RwLockWriteGuard<'_, Schema> {
-        write(&self.schema)
+        super::write(&self.schema)
     }
 
     /// `expr` keyed by id: each field name replaced by its id, after
@@ -149,7 +179,7 @@ impl<E: Engine> Space<E> {
         epoch: Option<u64>,
     ) -> Result<(BooleanExpr<FieldId>, Vec<Field>), ExecuteError> {
         let fields = expr.fields()?;
-        let read_schema = read(&self.schema);
+        let read_schema = read_traced(&self.schema, "schema");
         self.check_ids(&expr, epoch, &read_schema)?;
         let new = read_schema.additions(&fields)?;
         if new.is_empty() {
@@ -157,7 +187,7 @@ impl<E: Engine> Space<E> {
         }
         debug!(fields = ?new, "adding new fields");
         drop(read_schema);
-        let mut write_schema = write(&self.schema);
+        let mut write_schema = write_traced(&self.schema, "schema");
         // Checks '&new' again; in case concurrent insert added more between the
         // read lock for additions` and write lock.
         write_schema.add(&new)?;
@@ -174,6 +204,7 @@ impl<E: Engine> Space<E> {
     /// `schema` has each id, and that each term's values have its type. A
     /// field by id is already in the schema, whose types never change, so
     /// this needn't hold the lock once it returns.
+    #[tracing::instrument(level = "trace", skip_all)]
     fn check_ids(
         &self,
         expr: &BooleanExpr<FieldRef<String>>,
@@ -209,13 +240,17 @@ impl<E: Engine> Space<E> {
     /// them, and each id checked against the schema. Fails on the first
     /// value of a type other than its field's, on an id the schema doesn't
     /// have, or on any id if `epoch` isn't this space's.
-    #[tracing::instrument(level = "debug", skip_all)]
+    #[tracing::instrument(
+        level = "trace",
+        skip_all,
+        fields(pairs = assignment.len(), bound = tracing::field::Empty)
+    )]
     fn bind<'a>(
         &self,
         assignment: &[KeyValue<'a, FieldRef<&str>>],
         epoch: Option<u64>,
     ) -> Result<Vec<KeyValue<'a, FieldId>>, ExecuteError> {
-        let schema = read(&self.schema);
+        let schema = read_traced(&self.schema, "schema");
         let mut bound = Vec::with_capacity(assignment.len());
         for kv in assignment {
             let (name, id, ty) = match kv.key {
@@ -239,6 +274,8 @@ impl<E: Engine> Space<E> {
             };
             bound.push(typed(name, id, ty, kv)?);
         }
+        // Fewer than `pairs` if the schema lacks some names.
+        tracing::Span::current().record("bound", bound.len());
         Ok(bound)
     }
 }

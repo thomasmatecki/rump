@@ -34,6 +34,8 @@ pub trait Engine: Send + Sync {
 
     /// `INSERT`: stores `document` under `expr`. Fails, storing nothing, if
     /// the engine can't index `expr`.
+    ///
+    ///
     fn insert(
         &self,
         expr: BooleanExpr<FieldId>,

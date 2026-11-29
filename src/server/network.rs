@@ -38,7 +38,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, debug_span, error, info, warn};
 
 use crate::core::wire::frame::{
     MAX_FRAME, read_frame, read_preamble, write_frame, write_preamble,
@@ -187,7 +187,7 @@ async fn serve_connection(
 ) {
     info!("accepted");
     let opened = Instant::now();
-    match connection(stream, &registry, &limits).await {
+    match connection(stream, conn_id, &registry, &limits).await {
         Ok(requests) => info!(requests, elapsed = ?opened.elapsed(), "closed"),
         // Hung up partway through a message: a health check or port probe,
         // or a client that died. Not ours.
@@ -211,11 +211,13 @@ async fn serve_connection(
 }
 
 /// Runs one client's connection until it closes it, and returns how many
-/// requests it made after the handshake. Fails with a [`Timeout`] if the
+/// requests it made after the handshake. Each request is its own trace: see
+/// the `request` span below. Fails with a [`Timeout`] if the
 /// client idles or stalls past `limits`, and closes it if it sends a frame
 /// over `limits.max_frame`.
 async fn connection(
     stream: TcpStream,
+    conn_id: u64,
     registry: &Registry,
     limits: &Limits,
 ) -> io::Result<u64> {
@@ -254,6 +256,16 @@ async fn connection(
         }
         requests += 1;
 
+        // A root, not a child of `conn`: a connection lasts as long as its
+        // client, and its trace would only reach Tempo, root last, when it
+        // closed, and past Tempo's 5 MB cap not at all. So each request is
+        // its own trace, linked to its connection's. `conn_id` gives the
+        // logs what `conn` would have.
+        let span = debug_span!(parent: None, "request", conn_id);
+        #[cfg(feature = "traces")]
+        crate::core::telemetry::link_to_current(&span);
+        let entered = span.enter();
+
         let started = Instant::now();
 
         let command = match decode(&buf) {
@@ -285,6 +297,8 @@ async fn connection(
             reply_bytes = reply.len(),
             "request",
         );
+        // Not held across the `.await`, which may resume on another thread.
+        drop(entered);
 
         within(deadline, write_frame(&mut stream, reply)).await?;
         shrink(&mut buf, &mut fbb, KEEP_BUFFERS);

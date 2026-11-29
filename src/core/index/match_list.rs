@@ -1,5 +1,7 @@
 //! Query-time k-way merge over posting lists.
 
+use std::fmt;
+
 use super::posting::{ConjunctionId, PostingEntry};
 
 /// A position in one posting list, borrowed from the index. Moving it only
@@ -18,6 +20,15 @@ use super::posting::{ConjunctionId, PostingEntry};
 pub(super) struct Cursor<'a> {
     pos: usize,
     postings: &'a [PostingEntry], // borrowed from the index, never copied or modified
+}
+
+/// Its current entry and where it is in its list: `¬4 at 2/6`, or
+/// `END at 6/6` once exhausted. As the debugger formatters show it.
+impl fmt::Display for Cursor<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let entry = self.current().copied().unwrap_or(PostingEntry::END);
+        write!(f, "{entry} at {}/{}", self.pos, self.postings.len())
+    }
 }
 
 impl<'a> Cursor<'a> {
@@ -222,6 +233,13 @@ pub struct MatchList<'a> {
 #[repr(transparent)]
 pub(super) struct SortKey(PostingEntry);
 
+/// As its entry: `4`, `¬4`, or `END` for an exhausted line.
+impl fmt::Display for SortKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 impl SortKey {
     const EXHAUSTED: Self = Self(PostingEntry::END);
 
@@ -259,6 +277,14 @@ pub(super) struct Slot {
     key: SortKey,
     start: u32,
     end: u32,
+}
+
+/// Its line's key and its run of cursors: `¬4 cursors 0..2`. As the
+/// debugger formatters show it.
+impl fmt::Display for Slot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} cursors {}..{}", self.key, self.start, self.end)
+    }
 }
 
 impl Slot {
@@ -540,6 +566,30 @@ mod tests {
     /// Cursors over `lists`, to move as one line.
     fn cursors<'a>(lists: &[&'a [PostingEntry]]) -> Vec<Cursor<'a>> {
         lists.iter().map(|l| Cursor::new(l)).collect()
+    }
+
+    #[test]
+    fn cursors_and_slots_display_as_the_debugger_shows_them() {
+        let list = [PostingEntry::new(1, false), PostingEntry::new(4, true)];
+        let mut cursor = Cursor::new(&list);
+        assert_eq!(cursor.to_string(), "1 at 0/2");
+        cursor.seek(4);
+        assert_eq!(cursor.to_string(), "¬4 at 1/2");
+        cursor.seek(5);
+        assert_eq!(cursor.to_string(), "END at 2/2");
+
+        let slot = Slot {
+            key: SortKey::of(Some(PostingEntry::new(4, true))),
+            start: 0,
+            end: 2,
+        };
+        assert_eq!(slot.to_string(), "¬4 cursors 0..2");
+        let slot = Slot {
+            key: SortKey::EXHAUSTED,
+            start: 2,
+            end: 3,
+        };
+        assert_eq!(slot.to_string(), "END cursors 2..3");
     }
 
     /// Past the linear steps, `seek` gallops: check it lands where a linear

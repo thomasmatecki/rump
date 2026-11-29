@@ -46,7 +46,8 @@ pub fn run(args: Args) -> io::Result<()> {
     // Warnings only, e.g. that history wasn't saved: the client has no
     // events of its own yet, so it takes no logging flags. `RUST_LOG`
     // still applies.
-    let _logging = logging::init(None, "warn", LogFormat::Text, false, false)?;
+    let _logging =
+        logging::init(None, "warn", LogFormat::Text, false, false, None)?;
     if !io::stdin().is_terminal() {
         return run_piped(&args.addr, io::stdin().lock(), io::stdout().lock());
     }

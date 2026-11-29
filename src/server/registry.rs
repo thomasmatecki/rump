@@ -20,6 +20,7 @@ impl Registry {
     /// for every session, not just this one. Spaces aren't stored anywhere
     /// yet, so a space that isn't open starts empty, indexed by a
     /// [`DnfEngine`]. Logs the first open.
+    #[tracing::instrument(level = "debug", skip(self))]
     pub fn open(&self, name: &str) -> Arc<Space> {
         let mut spaces = lock(&self.spaces);
         let space = spaces.entry(name.to_string()).or_insert_with(|| {
@@ -35,6 +36,7 @@ impl Registry {
 
     /// The space `name`, if it's open. Unlike [`open`](Self::open), never
     /// creates one.
+    #[tracing::instrument(level = "trace", skip(self))]
     pub fn get(&self, name: &str) -> Option<Arc<Space>> {
         let spaces = lock(&self.spaces);
         spaces.get(name).cloned()

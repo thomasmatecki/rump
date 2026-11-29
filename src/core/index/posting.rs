@@ -60,6 +60,21 @@ impl PostingEntry {
 
 const _: () = assert!(size_of::<PostingEntry>() == 4);
 
+/// The conjunction id, `¬`-prefixed when negated: `4`, `¬4`. `END`, the
+/// exhausted-line marker, is `END`. As the debugger formatters show it
+/// (`.vscode/lldb/rump_formatters.py`).
+impl fmt::Display for PostingEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if *self == Self::END {
+            f.write_str("END")
+        } else if self.is_negated() {
+            write!(f, "¬{}", self.conj_id())
+        } else {
+            write!(f, "{}", self.conj_id())
+        }
+    }
+}
+
 /// As the fields it packs, e.g. `PostingEntry { conj_id: 3, negated: true }`.
 impl fmt::Debug for PostingEntry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -231,6 +246,13 @@ pub(super) fn push_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_displays_as_its_id() {
+        assert_eq!(PostingEntry::new(4, false).to_string(), "4");
+        assert_eq!(PostingEntry::new(4, true).to_string(), "¬4");
+        assert_eq!(PostingEntry::END.to_string(), "END");
+    }
 
     #[test]
     fn posting_entry_orders_negated_first_within_conj_id() {
