@@ -160,6 +160,78 @@ mod line {
     }
 }
 
+/// A line's current entry, or [`PostingEntry::END`] once it is exhausted.
+/// Entries order as the lines do (by `conj_id`, negated before positive), and
+/// `END` after all of them, so sorting keys sorts lines. An entry is a single
+/// `u32`, so each compare is one integer compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(transparent)]
+pub(super) struct SortKey(PostingEntry);
+
+/// As its entry: `4`, `¬4`, or `END` for an exhausted line.
+impl fmt::Display for SortKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl SortKey {
+    /// An exhausted line's key: [`PostingEntry::END`], after every real entry.
+    const END: Self = Self(PostingEntry::END);
+
+    /// The key for a line whose current entry is `entry`.
+    #[inline]
+    fn of(entry: Option<PostingEntry>) -> Self {
+        entry.map_or(Self::END, Self)
+    }
+
+    /// The entry, or `None` for an exhausted line.
+    #[inline]
+    fn entry(self) -> Option<PostingEntry> {
+        (!self.is_exhausted()).then_some(self.0)
+    }
+
+    /// Whether the entry is on `conj_id`, negated or not. `END` is on no
+    /// real id.
+    #[inline]
+    fn is_on(self, conj_id: ConjunctionId) -> bool {
+        self.0.conj_id() == conj_id
+    }
+
+    /// Whether the line is exhausted: its key is [`END`](Self::END).
+    #[inline]
+    fn is_exhausted(self) -> bool {
+        self == Self::END
+    }
+}
+
+/// One entry of [`MatchList`]'s order: a line's key and its run of
+/// cursors, `cursors[start..end]`. A field with one value has a run of one.
+/// `u32` bounds keep a slot at 12 bytes. `pub(super)` because `MatchIter`
+/// hands the buffer between buckets.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Slot {
+    key: SortKey,
+    start: u32,
+    end: u32,
+}
+
+/// Its line's key and its run of cursors: `¬4 cursors 0..2`. As the
+/// debugger formatters show it.
+impl fmt::Display for Slot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} cursors {}..{}", self.key, self.start, self.end)
+    }
+}
+
+impl Slot {
+    /// Where this line's cursors are in `cursors`.
+    #[inline(always)]
+    fn cursors(self) -> std::ops::Range<usize> {
+        self.start as usize..self.end as usize
+    }
+}
+
 /// An iterator over the conjunction ids in one size bucket that match an
 /// assignment; the core of the matching algorithm.
 ///
@@ -201,7 +273,7 @@ mod line {
 ///
 /// ```text
 /// cursors: [ (city,NYC) | (tag,a)  (tag,b) | zero ]
-/// order:   [ 0..1         1..3               3..4 ]   one slot per line
+/// order:   [ 0..1       | 1..3             | 3..4 ]   one slot per line
 /// ```
 ///
 /// A field with several values takes several cursors but one slot, so it
@@ -223,76 +295,6 @@ pub struct MatchList<'a> {
     /// bytes. A key is refreshed only when its line moves, and exhausted
     /// lines are dropped from the end.
     order: Vec<Slot>,
-}
-
-/// A line's current entry, or [`PostingEntry::END`] once it is exhausted.
-/// Entries order as the lines do (by `conj_id`, negated before positive), and
-/// `END` after all of them, so sorting keys sorts lines. An entry is a single
-/// `u32`, so each compare is one integer compare.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[repr(transparent)]
-pub(super) struct SortKey(PostingEntry);
-
-/// As its entry: `4`, `¬4`, or `END` for an exhausted line.
-impl fmt::Display for SortKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl SortKey {
-    const EXHAUSTED: Self = Self(PostingEntry::END);
-
-    /// The key for a line whose current entry is `entry`.
-    #[inline]
-    fn of(entry: Option<PostingEntry>) -> Self {
-        entry.map_or(Self::EXHAUSTED, Self)
-    }
-
-    /// The entry, or `None` for an exhausted line.
-    #[inline]
-    fn entry(self) -> Option<PostingEntry> {
-        (!self.is_exhausted()).then_some(self.0)
-    }
-
-    /// Whether the entry is on `conj_id`, negated or not. `END` is on no
-    /// real id.
-    #[inline]
-    fn is_on(self, conj_id: ConjunctionId) -> bool {
-        self.0.conj_id() == conj_id
-    }
-
-    #[inline]
-    fn is_exhausted(self) -> bool {
-        self == Self::EXHAUSTED
-    }
-}
-
-/// One entry of [`MatchList`]'s order: a line's key and its run of
-/// cursors, `cursors[start..end]`. A field with one value has a run of one.
-/// `u32` bounds keep a slot at 12 bytes. `pub(super)` because `MatchIter`
-/// hands the buffer between buckets.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Slot {
-    key: SortKey,
-    start: u32,
-    end: u32,
-}
-
-/// Its line's key and its run of cursors: `¬4 cursors 0..2`. As the
-/// debugger formatters show it.
-impl fmt::Display for Slot {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} cursors {}..{}", self.key, self.start, self.end)
-    }
-}
-
-impl Slot {
-    /// Where this line's cursors are in `cursors`.
-    #[inline(always)]
-    fn cursors(self) -> std::ops::Range<usize> {
-        self.start as usize..self.end as usize
-    }
 }
 
 impl<'a> MatchList<'a> {
@@ -333,7 +335,7 @@ impl<'a> MatchList<'a> {
             let narrow =
                 |n: usize| u32::try_from(n).expect("under 2³² cursors");
             self.order.push(Slot {
-                key: SortKey::EXHAUSTED,
+                key: SortKey::END,
                 start: narrow(start),
                 end: narrow(end),
             });
@@ -351,9 +353,12 @@ impl<'a> MatchList<'a> {
         self.drop_exhausted();
     }
 
-    /// The `i`-th smallest line's current entry, read from its key.
+    /// The current entry of the line in slot `i` of `order`, read from its
+    /// key, or `None` past the end. While `order` is sorted, as `next` reads
+    /// it, that's the line with the `i + 1`-th smallest entry: `entry(0)` is
+    /// the smallest, `entry(j)` the `k`-th.
     #[inline]
-    fn line(&self, i: usize) -> Option<PostingEntry> {
+    fn entry(&self, i: usize) -> Option<PostingEntry> {
         self.order.get(i).and_then(|s| s.key.entry())
     }
 
@@ -404,8 +409,9 @@ impl<'a> MatchList<'a> {
         }
     }
 
-    /// Skips entries in the `i`-th smallest line until we find an entry with
-    /// `conj_id >= conj_id`
+    /// Skips the line in slot `i` forward to its first entry with an id of at
+    /// least `conj_id`, updating its key. `order` may be out of order after
+    /// this; `resettle` restores it.
     #[inline(always)]
     fn skip_to(&mut self, i: usize, conj_id: ConjunctionId) {
         let slot = &mut self.order[i];
@@ -462,16 +468,16 @@ impl Iterator for MatchList<'_> {
     ///
     /// `order` keeps the lines sorted by the entry under each cursor: by
     /// `conj_id`, a negated entry first within an id, exhausted lines dropped.
-    /// So `line(0)` is the smallest id still in play and `line(j)` is the
+    /// So `entry(0)` is the smallest id still in play and `entry(j)` is the
     /// `k`-th smallest. Fewer than `k` lines can be on anything smaller than
-    /// `line(j)`'s id, `conj_j`, so it is the next candidate. Each step is one
+    /// `entry(j)`'s id, `conj_j`, so it is the next candidate. Each step is one
     /// of:
     ///
-    /// 1. **`line(0)` is behind `conj_j`:** ids below `conj_j` can't reach
+    /// 1. **`entry(0)` is behind `conj_j`:** ids below `conj_j` can't reach
     ///    `k` lines, so skip lines `0..=j` forward to `conj_j`.
-    /// 2. **`line(0)` is on `conj_j` and negated:** `k` lines are on it, but
+    /// 2. **`entry(0)` is on `conj_j` and negated:** `k` lines are on it, but
     ///    one excludes it (`key ∉ {..}`), so step every line off it.
-    /// 3. **`line(0)` is on `conj_j` and positive:** lines `0..=j` all hold
+    /// 3. **`entry(0)` is on `conj_j` and positive:** lines `0..=j` all hold
     ///    it and none is negated (a negation would sort first), so it
     ///    matches. Step *every* line off it, including any beyond `j`, so it
     ///    isn't yielded twice, then return it.
@@ -482,11 +488,11 @@ impl Iterator for MatchList<'_> {
     /// With `k = 2` and lines `A = [1, 3, 5]`, `B = [3, ¬5]`, `C = [5]`:
     ///
     /// ```text
-    /// order          line(0)  line(j)  step
+    /// order          entry(0) entry(j) step
     /// A1  B3  C5        1       3      1: skip A to 3
     /// A3  B3  C5        3       3      3: match 3, step A and B off it
     /// B¬5 A5  C5       ¬5       5      2: step all off 5
-    /// (all exhausted)                  line(j) is None: done
+    /// (all exhausted)                  entry(j) is None: done
     /// ```
     ///
     /// Yields `3`. `5` is on three lines but `B` excludes it.
@@ -499,9 +505,11 @@ impl Iterator for MatchList<'_> {
         debug_assert!(self.order.last().is_none_or(|s| !s.key.is_exhausted()));
         // Lines are kept in order, so the candidate is the `k`-th smallest
         // entry. Running out of lines before `j` ends the bucket.
-        while let Some(entry_j) = self.line(self.j) {
+        //
+        //
+        while let Some(entry_j) = self.entry(self.j) {
             let conj_j: ConjunctionId = entry_j.conj_id();
-            let first = self.line(0)?;
+            let first = self.entry(0)?;
 
             // Are lines `0..=j`, the first `k`, all on the same conjunction?
             if first.conj_id() == conj_j {
@@ -585,7 +593,7 @@ mod tests {
         };
         assert_eq!(slot.to_string(), "¬4 cursors 0..2");
         let slot = Slot {
-            key: SortKey::EXHAUSTED,
+            key: SortKey::END,
             start: 2,
             end: 3,
         };

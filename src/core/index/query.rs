@@ -80,6 +80,34 @@ pub struct MatchIter<'a, K> {
     /// The assignment's fields that the index knows, each with its
     /// posting lists by size. Built once in `new`, by the query's only hash
     /// lookups; every bucket reads it again.
+    ///
+    /// For `{age=3, gender=M, state=CA, tag=b, tag=c}` over the index in
+    /// [`ConjunctionIndex`]'s docs: a [`KeyPostings`] per (key, ordinal,
+    /// value) the index has, sorted by (key, ordinal), so each group, one
+    /// line in every bucket, is a run of neighbours. A `KeyPostings` keeps
+    /// only `key`, `ordinal` and `buckets`; the value, in brackets, is what
+    /// `push_postings` looked its lists up by, and isn't kept:
+    ///
+    /// ```text
+    ///          key     ordinal  (v)   buckets[0]  buckets[1]  buckets[2]
+    /// group 0  age     0        (3)   []          [c0, c3]    [c1, c2]
+    /// group 1  gender  0        (M)   []          []          [c2]
+    /// group 2  state   0        (CA)  [¬c4]       []          [¬c2]
+    /// group 3  tag     0        (b)   []          []          [c5]
+    /// group 4  tag     1        (b)   []          []          [c5]
+    ///          tag     1        (c)   []          []          [c5]
+    /// ```
+    ///
+    /// - `tag` has two groups, one per ordinal, because `c5` has two `∈`
+    ///   terms on it, and each needs a value of its own.
+    /// - `tag=c` is posted only at ordinal 1, so it has no `(tag, 0, c)`, and
+    ///   a pair the index doesn't have, at any ordinal, isn't here at all.
+    /// - [`start_bucket`](Self::start_bucket)`(k)` reads column `k`: group 4
+    ///   is one line over two lists in bucket 2, and in bucket 0 only
+    ///   group 2 has a list, so its line and `zero`'s are all there are.
+    ///   Empty lists are skipped, and a group with none adds no line.
+    /// - A range block an integer falls in is one more pair, under its
+    ///   shift, in the same group as the integer's own.
     groups: KeyGroups<'a, K>,
 
     /// The `k` of the bucket `next` starts once `bucket` runs out.
@@ -118,6 +146,12 @@ impl<'a, K: Key> MatchIter<'a, K> {
     /// satisfies `zero`: it counts as the one line a size-0 conjunction
     /// needs, and the assignment's lines can only knock conjunctions out of
     /// it with negated entries.
+    ///
+    /// - `size`: the bucket to scan, `k`: the size of the conjunctions in
+    ///   it, their number of `∈` terms, and so how many lines a conjunction
+    ///   must be on to match (in bucket 0, one: `zero`'s). `0..=max_size`,
+    ///   from `next_size`. It indexes each key-value's `buckets`, and
+    ///   [`MatchList::clear`] sets the list's `j` from it.
     pub(super) fn start_bucket(&mut self, size: usize) {
         // A different field from `groups`, so both can be borrowed at once.
         let bucket = &mut self.bucket;
