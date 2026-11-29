@@ -626,7 +626,13 @@ fn parse_boolean_keywords_are_not_fields() {
     for text in ["TRUE = 1", "TRUE", "a AND FALSE", "TRUE IN {1}"] {
         assert!(parser.parse_str(text).is_err(), "{text}");
     }
-    assert!(parser.parse_str("True = 1 AND false").is_ok());
+    for text in ["True = 1", "a and false", "true IN {1}"] {
+        assert!(parser.parse_str(text).is_err(), "{text}");
+    }
+    assert_eq!(
+        parser.parse_str("done and not late = false"),
+        parser.parse_str("done AND NOT late = FALSE"),
+    );
 }
 
 #[test]
@@ -733,18 +739,22 @@ fn parse_between_unordered_bound_is_an_error() {
     );
 }
 
-/// Keywords are uppercase: `between` and `and` are field names.
+/// Keywords are case-insensitive: lowercase and mixed-case expressions
+/// parse as their uppercase spelling does.
 #[test]
-fn parse_lowercase_between_is_a_syntax_error() {
+fn parse_keywords_in_any_case() {
     let parser = grammar::ExprParser::new();
-    for text in ["age between 3 AND 7", "age BETWEEN 3 and 7"] {
-        assert!(
-            matches!(
-                parser.parse_str(text),
-                Err(ParseError::UnrecognizedToken { .. })
-            ),
-            "{text}"
-        );
+    for (text, upper) in [
+        ("age between 3 and 7", "age BETWEEN 3 AND 7"),
+        ("age Not Between 3 And 7", "age NOT BETWEEN 3 AND 7"),
+        (
+            "city in {'NYC'} or not (zone not in {1, 2})",
+            "city IN {'NYC'} OR NOT (zone NOT IN {1, 2})",
+        ),
+        ("done = true or late = False", "done = TRUE OR late = FALSE"),
+    ] {
+        assert_eq!(parser.parse_str(text), parser.parse_str(upper), "{text}");
+        assert!(parser.parse_str(text).is_ok(), "{text}");
     }
 }
 

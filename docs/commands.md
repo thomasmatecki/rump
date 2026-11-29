@@ -282,15 +282,16 @@ space nothing has opened is an error, `no space named name`.
 
 ## Lexical notes and limitations
 
-- **Keywords are uppercase and reserved.** `INSERT`, `MATCH`, `MATCHING`,
-  `DESCRIBE`, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `TRUE`, and `FALSE` are all
-  tokens of this grammar, so none of them can be a key in a document or
-  assignment, or a space name. `INSERT`, `MATCH`, `MATCHING`, and
+- **Keywords are case-insensitive and reserved.** `INSERT`, `MATCH`,
+  `MATCHING`, `DESCRIBE`, `AND`, `OR`, `NOT`, `IN`, `BETWEEN`, `TRUE`, and
+  `FALSE` are all tokens of this grammar, in any case (`insert … matching`
+  is `INSERT … MATCHING`), so none of them, in any case, can be a key in a
+  document or assignment, or a space name. `INSERT`, `MATCH`, `MATCHING`, and
   `DESCRIBE` also can't appear inside an `INSERT` expression.
 - **The expression is lexed, then parsed.** Any run of `expr_token`s ends the
   expression at `MATCHING`; the boolean expression grammar then rejects what
-  it doesn't accept, such as `INSERT city='NYC' and age>=3 MATCHING {id=3}`
-  (lowercase `and`). Because it is lexed first, a string such as
+  it doesn't accept, such as `INSERT city='NYC' age>=3 MATCHING {id=3}`
+  (no `AND`). Because it is lexed first, a string such as
   `'MATCHING'` inside the expression does not end it.
 - **Errors inside the expression** are command parse errors
   (`CommandError::Expr` for the expression grammar's own errors), with
