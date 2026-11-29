@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use crate::core::decimal::{Decimal, Rounded, UNIT};
 use crate::core::schema::{DifferingTypes, Type};
 use crate::core::value::{Value, ValueRef};
 
@@ -17,6 +18,11 @@ pub struct Term<K = String> {
     /// From ordering comparisons: `age > 20` is `age ∈ [21, MAX]`.
     pub ranges: Vec<Interval>,
 }
+
+/// Why [`Term::bind`] failed: an integer, in a set or a `MATCH`, that a
+/// decimal field can't hold (more than about 9.2 × 10¹²).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooLargeForDecimal(pub i64);
 
 impl Term {
     /// Takes the key by value, so a caller that owns a `String` (the
@@ -47,10 +53,24 @@ impl Term {
 
     /// `key op value`, as the integers it admits: `age > 20` is
     /// `age ∈ [21, MAX]`. One nothing satisfies, such as `age > MAX`, is
-    /// `age ∈ {}`.
+    /// `age ∈ {}`. On a decimal field it binds to the decimals it admits,
+    /// `age ∈ [20.000001, MAX]`: see [`Scale`].
     pub fn compare(key: impl Into<String>, op: Comparison, value: i64) -> Self {
         let mut term = Self::is_in(key, Vec::new());
         term.ranges.extend(op.interval(value));
+        term
+    }
+
+    /// `key op value` for a decimal `value`, rounded the way that keeps the
+    /// comparison's meaning, in millionths: `price < 9.99` is
+    /// `price ∈ [MIN, 9.989999]`.
+    pub fn compare_decimal(
+        key: impl Into<String>,
+        op: Comparison,
+        value: Rounded,
+    ) -> Self {
+        let mut term = Self::is_in(key, Vec::new());
+        term.ranges.extend(op.decimal_interval(value));
         term
     }
 
@@ -65,6 +85,18 @@ impl Term {
         let ranges = Interval::new(lo, hi).into_iter().collect();
         Self::new(key, negated, Vec::new(), ranges)
     }
+
+    /// `key BETWEEN lo AND hi` with decimal bounds, each rounded inward:
+    /// `[lo.ceil, hi.floor]` in millionths.
+    pub fn between_decimal(
+        key: impl Into<String>,
+        negated: bool,
+        lo: Rounded,
+        hi: Rounded,
+    ) -> Self {
+        let ranges = Interval::micros(lo.ceil, hi.floor).into_iter().collect();
+        Self::new(key, negated, Vec::new(), ranges)
+    }
 }
 
 impl<K> Term<K> {
@@ -73,22 +105,55 @@ impl<K> Term<K> {
         set_contains(&self.values, &self.ranges, value)
     }
 
-    /// The one type of the set's members, or `None` if it has none. Ranges
-    /// hold integers.
+    /// The one type of the set's members, or `None` if it has none: see
+    /// [`Type::join`]. Ranges hold integers, or decimals if their bounds
+    /// were.
     pub fn ty(&self) -> Result<Option<Type>, DifferingTypes> {
-        let values = Type::of(&self.values)?;
-        if self.ranges.is_empty() {
-            return Ok(values);
-        }
-        match values {
-            Some(first @ (Type::String | Type::Boolean)) => {
-                Err(DifferingTypes {
-                    first,
-                    other: Type::Integer,
-                })
+        let ranges = self.ranges.iter().map(|r| r.ty());
+        let mut types =
+            self.values.iter().map(|v| v.as_ref().ty()).chain(ranges);
+        let Some(first) = types.next() else {
+            return Ok(None);
+        };
+        types
+            .try_fold(first, |ty, other| {
+                ty.join(other).ok_or(DifferingTypes { first: ty, other })
+            })
+            .map(Some)
+    }
+
+    /// The term as its field of type `field` stores it, once the schema has
+    /// checked that the field [accepts](Type::accepts) its values. On a
+    /// decimal field that's millionths, as `Integer`s: values scaled, and
+    /// each range's ends resolved as [`Scale`] says, so the index only
+    /// ever sees integers. On an integer field, each range is closed.
+    ///
+    /// Fails on an integer value a decimal field can't hold. A range past
+    /// what one can hold is cut to fit, or dropped if nothing is left.
+    pub fn bind(self, field: Type) -> Result<Self, TooLargeForDecimal> {
+        // In place: binding runs on every term of every `INSERT`.
+        let mut term = self;
+        if field == Type::Decimal {
+            for v in &mut term.values {
+                match *v {
+                    Value::Integer(i) => {
+                        let d = Decimal::from_integer(i)
+                            .ok_or(TooLargeForDecimal(i))?;
+                        *v = Value::Integer(d.micros());
+                    }
+                    Value::Decimal(d) => *v = Value::Integer(d.micros()),
+                    _ => {}
+                }
             }
-            Some(Type::Integer) | None => Ok(Some(Type::Integer)),
         }
+        term.ranges.retain_mut(|r| match r.bind(field) {
+            Some(bound) => {
+                *r = bound;
+                true
+            }
+            None => false,
+        });
+        Ok(term)
     }
 }
 
@@ -107,7 +172,7 @@ impl<K: fmt::Display> fmt::Display for Term<K> {
     }
 }
 
-/// `<`, `<=`, `>` or `>=`, between a field and an integer.
+/// `<`, `<=`, `>` or `>=`, between a field and a number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Comparison {
     Lt,
@@ -128,28 +193,142 @@ impl Comparison {
     }
 
     /// The integers `x` with `x op value`, or `None` if there are none
-    /// (`x < MIN`, `x > MAX`).
+    /// (`x < MIN`, `x > MAX`). A strict comparison's end is open: see
+    /// [`Scale`].
     fn interval(self, value: i64) -> Option<Interval> {
+        let open = |lo, hi, open_lo, open_hi| {
+            Interval::new(lo, hi).map(|r| Interval {
+                scale: Scale::Integer { open_lo, open_hi },
+                ..r
+            })
+        };
         match self {
-            Comparison::Lt => Interval::new(i64::MIN, value.checked_sub(1)?),
+            Comparison::Lt => {
+                open(i64::MIN, value.checked_sub(1)?, false, true)
+            }
             Comparison::Le => Interval::new(i64::MIN, value),
-            Comparison::Gt => Interval::new(value.checked_add(1)?, i64::MAX),
+            Comparison::Gt => {
+                open(value.checked_add(1)?, i64::MAX, true, false)
+            }
             Comparison::Ge => Interval::new(value, i64::MAX),
+        }
+    }
+
+    /// The millionths `x` with `x op value`, `value` rounded down or up as
+    /// keeps the comparison's meaning, or `None` if there are none.
+    fn decimal_interval(self, value: Rounded) -> Option<Interval> {
+        match self {
+            Comparison::Lt => {
+                Interval::micros(i64::MIN, value.ceil.checked_sub(1)?)
+            }
+            Comparison::Le => Interval::micros(i64::MIN, value.floor),
+            Comparison::Gt => {
+                Interval::micros(value.floor.checked_add(1)?, i64::MAX)
+            }
+            Comparison::Ge => Interval::micros(value.ceil, i64::MAX),
         }
     }
 }
 
-/// The integers `lo..=hi`, never empty.
+/// How an [`Interval`]'s ends were written, which decides what they mean
+/// on a decimal field. [`Term::bind`] resolves it once the field's type is
+/// known, after which every interval is closed integers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Scale {
+    /// Integers. An open end came from a strict comparison: `x > 9` is
+    /// `[10, +∞)` with `lo` open, the same integers as `x >= 10`, but on a
+    /// decimal field it binds to `[9.000001, +∞)`, not `[10.0, +∞)`.
+    Integer { open_lo: bool, open_hi: bool },
+    /// Millionths, from decimal bounds, already rounded: `x > 9.5` is
+    /// `[9.500001, +∞)`.
+    Micros,
+}
+
+impl Default for Scale {
+    fn default() -> Self {
+        Scale::Integer {
+            open_lo: false,
+            open_hi: false,
+        }
+    }
+}
+
+/// The integers `lo..=hi`, never empty. Until its term is bound, `scale`
+/// says how they were written: see [`Scale`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Interval {
     lo: i64,
     hi: i64,
+    scale: Scale,
 }
 
 impl Interval {
-    /// `None` if `lo > hi`.
+    /// Closed integers, or `None` if `lo > hi`.
     pub fn new(lo: i64, hi: i64) -> Option<Self> {
-        (lo <= hi).then_some(Self { lo, hi })
+        (lo <= hi).then(|| Self::closed(lo, hi))
+    }
+
+    /// Millionths, or `None` if `lo > hi`.
+    pub fn micros(lo: i64, hi: i64) -> Option<Self> {
+        (lo <= hi).then_some(Self {
+            lo,
+            hi,
+            scale: Scale::Micros,
+        })
+    }
+
+    /// `lo..=hi` as closed integers, `lo <= hi` unchecked.
+    fn closed(lo: i64, hi: i64) -> Self {
+        Self {
+            lo,
+            hi,
+            scale: Scale::default(),
+        }
+    }
+
+    pub fn scale(self) -> Scale {
+        self.scale
+    }
+
+    /// With the given scale, for the wire decoder.
+    pub fn with_scale(self, scale: Scale) -> Self {
+        Self { scale, ..self }
+    }
+
+    /// The type of what it holds: decimals if its bounds were.
+    fn ty(self) -> Type {
+        match self.scale {
+            Scale::Integer { .. } => Type::Integer,
+            Scale::Micros => Type::Decimal,
+        }
+    }
+
+    /// As closed integers on a field of type `field`: millionths on a
+    /// decimal field, scaling an integer end, `lo · 10⁶`, or just past it
+    /// if open, `(lo - 1) · 10⁶ + 1`. An infinite end stays infinite.
+    /// `None` if nothing a decimal can hold is left.
+    fn bind(self, field: Type) -> Option<Self> {
+        let Scale::Integer { open_lo, open_hi } = self.scale else {
+            return Some(Self::closed(self.lo, self.hi));
+        };
+        if field != Type::Decimal {
+            return Some(Self::closed(self.lo, self.hi));
+        }
+        let unit = i128::from(UNIT);
+        let (lo, hi) = (i128::from(self.lo), i128::from(self.hi));
+        let lo = match self.lo {
+            i64::MIN => lo,
+            _ if open_lo => (lo - 1) * unit + 1,
+            _ => lo * unit,
+        };
+        let hi = match self.hi {
+            i64::MAX => hi,
+            _ if open_hi => (hi + 1) * unit - 1,
+            _ => hi * unit,
+        };
+        let fit = |v: i128| v.clamp(i64::MIN.into(), i64::MAX.into()) as i64;
+        (lo <= i64::MAX.into() && hi >= i64::MIN.into())
+            .then(|| Self::closed(fit(lo), fit(hi)))
     }
 
     pub fn lo(self) -> i64 {
@@ -171,14 +350,36 @@ impl Interval {
 }
 
 /// `[21, 29]`; an end at `MIN` or `MAX` prints as an infinity, `[21, +∞)`.
+/// An open end prints as its comparison's bound, `(20, +∞)` for `> 20`,
+/// and millionths as decimals, `[9.500001, +∞)`.
 impl fmt::Display for Interval {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (self.lo, self.hi) {
-            (i64::MIN, i64::MAX) => f.write_str("(-∞, +∞)"),
-            (i64::MIN, hi) => write!(f, "(-∞, {hi}]"),
-            (lo, i64::MAX) => write!(f, "[{lo}, +∞)"),
-            (lo, hi) => write!(f, "[{lo}, {hi}]"),
-        }
+        let (open_lo, open_hi) = match self.scale {
+            Scale::Integer { open_lo, open_hi } => (open_lo, open_hi),
+            Scale::Micros => (false, false),
+        };
+        let end = |v: i64, open: bool, step: i64| match self.scale {
+            Scale::Micros => Decimal::from_micros(v).to_string(),
+            Scale::Integer { .. } if open => (v - step).to_string(),
+            Scale::Integer { .. } => v.to_string(),
+        };
+        let lo = match self.lo {
+            i64::MIN => "(-∞".to_string(),
+            v => format!(
+                "{}{}",
+                if open_lo { "(" } else { "[" },
+                end(v, open_lo, 1)
+            ),
+        };
+        let hi = match self.hi {
+            i64::MAX => "+∞)".to_string(),
+            v => format!(
+                "{}{}",
+                end(v, open_hi, -1),
+                if open_hi { ")" } else { "]" }
+            ),
+        };
+        write!(f, "{lo}, {hi}")
     }
 }
 
@@ -313,8 +514,8 @@ fn merge(mut ranges: Vec<Interval>) -> Vec<Interval> {
 /// ```
 fn subtract(ranges: &[Interval], excluded: &Term<impl Sized>) -> Vec<Interval> {
     let points = excluded.values.iter().filter_map(|v| match v {
-        Value::Integer(i) => Some(Interval { lo: *i, hi: *i }),
-        Value::String(_) | Value::Boolean(_) => None,
+        Value::Integer(i) => Some(Interval::closed(*i, *i)),
+        Value::String(_) | Value::Boolean(_) | Value::Decimal(_) => None,
     });
     let cuts = merge(excluded.ranges.iter().copied().chain(points).collect());
     let mut out = Vec::new();
@@ -325,15 +526,12 @@ fn subtract(ranges: &[Interval], excluded: &Term<impl Sized>) -> Vec<Interval> {
         for c in cuts.iter().filter(|c| c.hi >= r.lo && c.lo <= r.hi) {
             let Some(from) = lo else { break };
             if c.lo > from {
-                out.push(Interval {
-                    lo: from,
-                    hi: c.lo - 1,
-                });
+                out.push(Interval::closed(from, c.lo - 1));
             }
             lo = c.hi.checked_add(1).map(|next| next.max(from));
         }
         if let Some(from) = lo.filter(|&from| from <= r.hi) {
-            out.push(Interval { lo: from, hi: r.hi });
+            out.push(Interval::closed(from, r.hi));
         }
     }
     out
@@ -476,8 +674,43 @@ mod tests {
             (Comparison::Le, i64::MIN, Some((i64::MIN, i64::MIN))),
         ];
         for (op, v, want) in cases {
-            assert_eq!(op.interval(v), want.map(|(lo, hi)| iv(lo, hi)));
+            let bound =
+                op.clone().interval(v).and_then(|r| r.bind(Type::Integer));
+            assert_eq!(bound, want.map(|(lo, hi)| iv(lo, hi)), "{op:?} {v}");
         }
+    }
+
+    /// On a decimal field an integer end scales, an open one to just past
+    /// its integer; an infinite one stays infinite, and one past what a
+    /// decimal can hold is cut or leaves nothing.
+    #[test]
+    fn an_integer_range_binds_to_millionths() {
+        let on_decimals = |op: Comparison, v| {
+            op.interval(v).and_then(|r| r.bind(Type::Decimal))
+        };
+        assert_eq!(
+            on_decimals(Comparison::Gt, 9),
+            Some(iv(9_000_001, i64::MAX))
+        );
+        assert_eq!(
+            on_decimals(Comparison::Ge, 9),
+            Some(iv(9_000_000, i64::MAX))
+        );
+        assert_eq!(
+            on_decimals(Comparison::Lt, -1),
+            Some(iv(i64::MIN, -1_000_001))
+        );
+        assert_eq!(
+            on_decimals(Comparison::Le, -1),
+            Some(iv(i64::MIN, -1_000_000))
+        );
+        // Past ±9.2 × 10¹²: everything, or nothing.
+        let huge = 10_i64.pow(13);
+        assert_eq!(
+            on_decimals(Comparison::Lt, huge),
+            Some(iv(i64::MIN, i64::MAX))
+        );
+        assert_eq!(on_decimals(Comparison::Gt, huge), None);
     }
 
     #[test]

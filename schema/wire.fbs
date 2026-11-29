@@ -41,8 +41,23 @@ struct Interval {
 
 // ---- Expressions -----------------------------------------------------
 
+/// How a `Term`'s range was written, which decides what it means on a
+/// decimal field. An open end came from a strict comparison: `x > 9` is
+/// `[10, MAX]` with its low end open, which on a decimal field means
+/// `[9.000001, MAX]`, not `[10.0, MAX]`.
+enum RangeScale : ubyte {
+  /// Closed integers: `>=`, `<=`, `BETWEEN`.
+  Closed,
+  /// Integers, from `>`.
+  OpenLo,
+  /// Integers, from `<`.
+  OpenHi,
+  /// Millionths, from decimal bounds, already rounded.
+  Micros,
+}
+
 /// `key ∈ set`, or `key ∉ set` when `negated`. The set is `ints`, `strings`,
-/// `bools` and every integer in `ranges` together. The grammar only ever fills one
+/// `bools`, `decimals` and every number in `ranges` together. The grammar only ever fills one
 /// kind of value per term; the server's type check rejects a mix, as it
 /// does for parsed text.
 ///
@@ -64,7 +79,13 @@ table Term {
   ranges: [Interval];
   /// `TRUE` and `FALSE`.
   bools: [bool];
+  /// Decimals, in millionths: `12.5` is 12500000.
+  decimals: [long];
+  /// How each of `ranges` was written, one per range if any isn't closed
+  /// integers (`RangeScale`), absent if all are.
+  range_scales: [RangeScale];
 }
+
 
 enum OpKind : ubyte {
   /// The next term in `Expr.terms`.
@@ -108,7 +129,7 @@ table Expr {
 /// unique within a document, and the server rejects a repeat, as it does
 /// for parsed text; an assignment may repeat one.
 ///
-/// The value is `int`, `string` or `bool`: exactly one is set. They're
+/// The value is `int`, `string`, `bool` or `decimal`: exactly one is set. They're
 /// fields of their own rather than a union, whose members must be tables,
 /// so an integer is 8 bytes in place instead of a table of its own.
 table Attribute {
@@ -116,6 +137,8 @@ table Attribute {
   int: long = null;
   string: string;
   bool: bool = null;
+  /// In millionths: `12.5` is 12500000.
+  decimal: long = null;
 }
 
 /// An `Attribute` whose key is its field's id in the space's schema rather
@@ -125,6 +148,8 @@ table IdAttribute {
   int: long = null;
   string: string;
   bool: bool = null;
+  /// In millionths: `12.5` is 12500000.
+  decimal: long = null;
 }
 
 /// What an `INSERT` stores and a `MATCH` returns, attributes in written order.
@@ -211,6 +236,7 @@ enum FieldType : ubyte {
   String,
   Integer,
   Boolean,
+  Decimal,
 }
 
 /// One field of a space's schema.
@@ -254,6 +280,8 @@ enum Reason : ubyte {
   StaleSchema,
   /// A `MATCH` or `INSERT` used an id past the end of the space's schema.
   UnknownField,
+  /// An integer too large for the decimal field it was given to.
+  OutOfRange,
 }
 
 /// The request did nothing.

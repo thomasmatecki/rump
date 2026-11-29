@@ -8,7 +8,7 @@ use crate::core::document::Document;
 use crate::core::expr::ast::{BooleanExpr, Op};
 use crate::core::request::{FieldRef, Request};
 use crate::core::schema::FieldId;
-use crate::core::term::Term;
+use crate::core::term::{Scale, Term};
 use crate::core::value::ValueRef;
 use crate::core::wire;
 
@@ -128,7 +128,7 @@ fn encode_term<'fbb>(
         .iter()
         .filter_map(|v| match v.as_ref() {
             ValueRef::Integer(i) => Some(i),
-            ValueRef::String(_) | ValueRef::Boolean(_) => None,
+            _ => None,
         })
         .collect();
     let strings: Vec<_> = term
@@ -136,7 +136,7 @@ fn encode_term<'fbb>(
         .iter()
         .filter_map(|v| match v.as_ref() {
             ValueRef::String(s) => Some(fbb.create_string(s)),
-            ValueRef::Integer(_) | ValueRef::Boolean(_) => None,
+            _ => None,
         })
         .collect();
     let bools: Vec<bool> = term
@@ -144,7 +144,15 @@ fn encode_term<'fbb>(
         .iter()
         .filter_map(|v| match v.as_ref() {
             ValueRef::Boolean(b) => Some(b),
-            ValueRef::Integer(_) | ValueRef::String(_) => None,
+            _ => None,
+        })
+        .collect();
+    let decimals: Vec<i64> = term
+        .values
+        .iter()
+        .filter_map(|v| match v.as_ref() {
+            ValueRef::Decimal(d) => Some(d.micros()),
+            _ => None,
         })
         .collect();
     let ranges: Vec<_> = term
@@ -152,10 +160,15 @@ fn encode_term<'fbb>(
         .iter()
         .map(|r| wire::Interval::new(r.lo(), r.hi()))
         .collect();
+    let scales: Vec<_> =
+        term.ranges.iter().map(|r| range_scale(r.scale())).collect();
+    let closed = scales.iter().all(|&s| s == wire::RangeScale::Closed);
     let ints = (!ints.is_empty()).then(|| fbb.create_vector(&ints));
     let strings = (!strings.is_empty()).then(|| fbb.create_vector(&strings));
     let ranges = (!ranges.is_empty()).then(|| fbb.create_vector(&ranges));
     let bools = (!bools.is_empty()).then(|| fbb.create_vector(&bools));
+    let decimals = (!decimals.is_empty()).then(|| fbb.create_vector(&decimals));
+    let range_scales = (!closed).then(|| fbb.create_vector(&scales));
     wire::Term::create(
         fbb,
         &wire::TermArgs {
@@ -166,8 +179,21 @@ fn encode_term<'fbb>(
             ranges,
             bools,
             id,
+            decimals,
+            range_scales,
         },
     )
+}
+
+/// How a range was written, as the wire says it. Only a range parsed
+/// from text has an open end, and none has both.
+fn range_scale(scale: Scale) -> wire::RangeScale {
+    match scale {
+        Scale::Integer { open_lo: true, .. } => wire::RangeScale::OpenLo,
+        Scale::Integer { open_hi: true, .. } => wire::RangeScale::OpenHi,
+        Scale::Integer { .. } => wire::RangeScale::Closed,
+        Scale::Micros => wire::RangeScale::Micros,
+    }
 }
 
 /// Writes `document`, for a request's `INSERT` or a response's `MATCH`.
@@ -205,6 +231,11 @@ fn encode_attribute<'fbb>(
             bool: Some(b),
             ..Default::default()
         },
+        ValueRef::Decimal(d) => wire::AttributeArgs {
+            key,
+            decimal: Some(d.micros()),
+            ..Default::default()
+        },
     };
     wire::Attribute::create(fbb, &args)
 }
@@ -219,20 +250,22 @@ fn encode_id_attribute<'fbb>(
         ValueRef::Integer(i) => wire::IdAttributeArgs {
             id,
             int: Some(i),
-            string: None,
-            bool: None,
+            ..Default::default()
         },
         ValueRef::String(s) => wire::IdAttributeArgs {
             id,
-            int: None,
             string: Some(fbb.create_string(s)),
-            bool: None,
+            ..Default::default()
         },
         ValueRef::Boolean(b) => wire::IdAttributeArgs {
             id,
-            int: None,
-            string: None,
             bool: Some(b),
+            ..Default::default()
+        },
+        ValueRef::Decimal(d) => wire::IdAttributeArgs {
+            id,
+            decimal: Some(d.micros()),
+            ..Default::default()
         },
     };
     wire::IdAttribute::create(fbb, &args)
@@ -267,6 +300,11 @@ mod tests {
             "INSERT a > 1 OR a < -1 OR NOT NOT b = 'y' MATCHING {}",
             "INSERT done AND NOT late OR flag IN {TRUE, FALSE} \
              MATCHING {id=2, ok=TRUE, gone=FALSE}",
+            // Decimals, and how each range was written: open ends,
+            // millionths, closed integers.
+            "INSERT price IN {12.5, -0.25, 10} AND price < 9 AND price >= 1 \
+             AND (price > 0.5 OR price BETWEEN -1.25 AND 3) \
+             MATCHING {id=3, price=12.50, rate=-0.000001}",
         ] {
             assert_round_trips(text);
         }
@@ -279,6 +317,7 @@ mod tests {
             "MATCH {a=1}",
             "MATCH {city='NYC', age=-25, tag='a', tag='b', tag=3}",
             "MATCH {done=TRUE, late=FALSE}",
+            "MATCH {price=12.5, price=-0.25, price=10}",
         ] {
             assert_round_trips(text);
         }

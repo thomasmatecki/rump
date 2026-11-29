@@ -70,11 +70,14 @@ mod tests {
         );
         let age = b.create_string("age");
         let ranges = b.create_vector(&[Interval::new(21, i64::MAX)]);
+        // `> 20`, so its low end is open.
+        let scales = b.create_vector(&[RangeScale::OpenLo]);
         let age_gt = Term::create(
             b,
             &TermArgs {
                 key: Some(age),
                 ranges: Some(ranges),
+                range_scales: Some(scales),
                 ..Default::default()
             },
         );
@@ -112,6 +115,7 @@ mod tests {
                 int: Some(8),
                 string: None,
                 bool: None,
+                decimal: None,
             },
         );
         let name = b.create_string("name");
@@ -123,6 +127,7 @@ mod tests {
                 int: None,
                 string: Some(x),
                 bool: None,
+                decimal: None,
             },
         );
         let attributes = b.create_vector(&[id_attribute, name_attribute]);

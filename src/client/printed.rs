@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::core::decimal::Decimal;
 use crate::core::document::write_documents;
 use crate::core::value::ValueRef;
 use crate::core::wire;
@@ -31,6 +32,7 @@ impl fmt::Display for Printed<'_> {
                 let ty = match a.kind() {
                     wire::FieldType::Integer => "integer",
                     wire::FieldType::Boolean => "boolean",
+                    wire::FieldType::Decimal => "decimal",
                     _ => "string",
                 };
                 writeln!(f, "        {}=({ty})", a.name())?;
@@ -57,13 +59,17 @@ impl fmt::Display for PrintedDocument<'_> {
             if i > 0 {
                 write!(f, ", ")?;
             }
-            let value =
-                match (attribute.int(), attribute.string(), attribute.bool()) {
-                    (Some(i), _, _) => ValueRef::Integer(i),
-                    (_, Some(s), _) => ValueRef::String(s),
-                    (_, _, Some(b)) => ValueRef::Boolean(b),
-                    _ => return write!(f, "{}=?", attribute.key()),
-                };
+            let value = if let Some(i) = attribute.int() {
+                ValueRef::Integer(i)
+            } else if let Some(s) = attribute.string() {
+                ValueRef::String(s)
+            } else if let Some(b) = attribute.bool() {
+                ValueRef::Boolean(b)
+            } else if let Some(d) = attribute.decimal() {
+                ValueRef::Decimal(Decimal::from_micros(d))
+            } else {
+                return write!(f, "{}=?", attribute.key());
+            };
             write!(f, "{}={value}", attribute.key())?;
         }
         write!(f, "}}")

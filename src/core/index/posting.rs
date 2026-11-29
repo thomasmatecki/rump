@@ -150,7 +150,7 @@ const _: () = assert!(size_of::<PostingKeyRef<'_, u32>>() == 32);
 /// needs a tag of its own, which makes it 24 bytes, passed through memory:
 /// with it in the hot path, building an index took 40% longer.
 ///
-/// A boolean can't meet an integer it equals, because posting keys are per
+/// A boolean, or a decimal's millionths, can't meet an integer it equals, because posting keys are per
 /// field and a field has one type: a space rejects an `INSERT` or
 /// `MATCH` value of another type before it reaches the index. Code that indexes
 /// without a space's schema must keep each key's values to one type.
@@ -169,6 +169,10 @@ impl<'a> From<ValueRef<'a>> for IndexValueRef<'a> {
             ValueRef::String(s) => IndexValueRef::String(s),
             ValueRef::Integer(i) => IndexValueRef::Integer(i),
             ValueRef::Boolean(b) => IndexValueRef::Integer(i64::from(b)),
+            // A space binds a decimal field's values to their millionths
+            // before they get here; this is for code that indexes without
+            // one.
+            ValueRef::Decimal(d) => IndexValueRef::Integer(d.micros()),
         }
     }
 }

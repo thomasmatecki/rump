@@ -11,12 +11,13 @@
 //! checks them against its schema, as it does for text.
 
 use crate::core::assignment::KeyValue;
+use crate::core::decimal::Decimal;
 use crate::core::document::{Document, DuplicateAttribute};
 use crate::core::expr::ast::{BooleanExpr, ExprBuilder};
 use crate::core::expr::error::ExprError;
 use crate::core::request::{FieldRef, Request};
 use crate::core::schema::FieldId;
-use crate::core::term::{Interval, Term};
+use crate::core::term::{Interval, Scale, Term};
 use crate::core::value::{Value, ValueRef};
 use crate::core::wire;
 
@@ -45,6 +46,12 @@ pub enum DecodeError {
     /// A range with `lo > hi`.
     #[error("range [{lo}, {hi}] is empty")]
     EmptyRange { lo: i64, hi: i64 },
+    /// `range_scales` with other than one entry per range.
+    #[error("{scales} range scales for {ranges} ranges")]
+    RangeScales { scales: usize, ranges: usize },
+    /// A `RangeScale` this build doesn't know.
+    #[error("unknown range scale {0}")]
+    UnknownRangeScale(u8),
     /// A document or assignment attribute with no value.
     #[error("attribute {0} has no value")]
     NoValue(String),
@@ -99,7 +106,13 @@ fn request(message: wire::Request<'_>) -> Result<Request<'_>, DecodeError> {
             let name = || format!("#{}", f.id());
             assignment.push(KeyValue {
                 key: FieldRef::Id(FieldId::new(f.id())),
-                value: value_of(f.int(), f.string(), f.bool(), name)?,
+                value: value_of(
+                    f.int(),
+                    f.string(),
+                    f.bool(),
+                    f.decimal(),
+                    name,
+                )?,
             });
         }
         Ok(Request::Match { assignment, epoch })
@@ -185,16 +198,46 @@ fn term(
         .chain(bools.into_iter().flatten().map(Value::from));
 
     values.extend(extent);
+    if let Some(decimals) = t.decimals() {
+        values.extend(
+            decimals
+                .iter()
+                .map(|d| Value::Decimal(Decimal::from_micros(d))),
+        );
+    }
 
     // A loop rather than `extend`, which can't stop at an empty range: a `?`
     // in its closure would return from the closure, not from `term`.
     let wire_ranges = t.ranges();
     let mut ranges = Vec::with_capacity(wire_ranges.map_or(0, |r| r.len()));
-    for r in wire_ranges.into_iter().flatten() {
+    let scales = t.range_scales();
+    let count = wire_ranges.map_or(0, |r| r.len());
+    if let Some(scales) = scales
+        && scales.len() != count
+    {
+        return Err(DecodeError::RangeScales {
+            scales: scales.len(),
+            ranges: count,
+        });
+    }
+    for (i, r) in wire_ranges.into_iter().flatten().enumerate() {
         let (lo, hi) = (r.lo(), r.hi());
-        ranges.push(
-            Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?,
-        );
+        let range =
+            Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?;
+        let scale = match scales.map(|s| s.get(i)) {
+            None | Some(wire::RangeScale::Closed) => Scale::default(),
+            Some(wire::RangeScale::OpenLo) => Scale::Integer {
+                open_lo: true,
+                open_hi: false,
+            },
+            Some(wire::RangeScale::OpenHi) => Scale::Integer {
+                open_lo: false,
+                open_hi: true,
+            },
+            Some(wire::RangeScale::Micros) => Scale::Micros,
+            Some(other) => return Err(DecodeError::UnknownRangeScale(other.0)),
+        };
+        ranges.push(range.with_scale(scale));
     }
 
     Ok(Term {
@@ -223,23 +266,28 @@ fn value<'a>(
         attribute.int(),
         attribute.string(),
         attribute.bool(),
+        attribute.decimal(),
         || attribute.key().to_string(),
     )
 }
 
-/// The value an attribute's `int`, `string` and `bool` hold: exactly one of
-/// them. `name` names the attribute for an error.
+/// The value an attribute's `int`, `string`, `bool` and `decimal` hold:
+/// exactly one of them. `name` names the attribute for an error.
 fn value_of<'a>(
     int: Option<i64>,
     string: Option<&'a str>,
     bool: Option<bool>,
+    decimal: Option<i64>,
     name: impl FnOnce() -> String,
 ) -> Result<ValueRef<'a>, DecodeError> {
-    match (int, string, bool) {
-        (Some(i), None, None) => Ok(ValueRef::Integer(i)),
-        (None, Some(s), None) => Ok(ValueRef::String(s)),
-        (None, None, Some(b)) => Ok(ValueRef::Boolean(b)),
-        (None, None, None) => Err(DecodeError::NoValue(name())),
+    match (int, string, bool, decimal) {
+        (Some(i), None, None, None) => Ok(ValueRef::Integer(i)),
+        (None, Some(s), None, None) => Ok(ValueRef::String(s)),
+        (None, None, Some(b), None) => Ok(ValueRef::Boolean(b)),
+        (None, None, None, Some(d)) => {
+            Ok(ValueRef::Decimal(Decimal::from_micros(d)))
+        }
+        (None, None, None, None) => Err(DecodeError::NoValue(name())),
         _ => Err(DecodeError::TwoValues(name())),
     }
 }
@@ -304,6 +352,7 @@ mod tests {
                         int: value,
                         string: None,
                         bool: None,
+                        decimal: None,
                     },
                 )
             })
@@ -457,6 +506,7 @@ mod tests {
                 int: Some(1),
                 string,
                 bool: None,
+                decimal: None,
             },
         );
         let attributes = Some(b.create_vector(&[attribute]));

@@ -23,15 +23,18 @@ pub enum Type {
     String,
     Integer,
     Boolean,
+    /// Fixed-point, in millionths: see [`Decimal`](crate::core::decimal).
+    Decimal,
 }
 
-/// `integer`, `string` or `boolean`, as error messages name it.
+/// `integer`, `string`, `boolean` or `decimal`, as error messages name it.
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Type::String => "string",
             Type::Integer => "integer",
             Type::Boolean => "boolean",
+            Type::Decimal => "decimal",
         })
     }
 }
@@ -53,10 +56,31 @@ impl Type {
         let Some(first) = values.next() else {
             return Ok(None);
         };
-        match values.find(|&ty| ty != first) {
-            Some(other) => Err(DifferingTypes { first, other }),
-            None => Ok(Some(first)),
+        values
+            .try_fold(first, |ty, other| {
+                ty.join(other).ok_or(DifferingTypes { first: ty, other })
+            })
+            .map(Some)
+    }
+
+    /// The type of a field that values of `self` and `other` both give
+    /// it: the same, or `Decimal` for an integer and a decimal, as `10` is
+    /// also `10.0`. `None` if they can't share a field.
+    pub fn join(self, other: Type) -> Option<Type> {
+        match (self, other) {
+            _ if self == other => Some(self),
+            (Type::Integer, Type::Decimal) | (Type::Decimal, Type::Integer) => {
+                Some(Type::Decimal)
+            }
+            _ => None,
         }
+    }
+
+    /// Whether a field of this type takes a value of type `value`: its own,
+    /// and an integer on a decimal field, which binding scales. A decimal
+    /// on an integer field isn't taken: write `10`, not `10.0`.
+    pub fn accepts(self, value: Type) -> bool {
+        self == value || (self, value) == (Type::Decimal, Type::Integer)
     }
 }
 
@@ -229,7 +253,7 @@ impl Schema {
     fn knows(&self, name: &str, ty: Type) -> Result<bool, TypeMismatch> {
         match self.get(name) {
             None => Ok(false),
-            Some(expected) if expected == ty => Ok(true),
+            Some(expected) if expected.accepts(ty) => Ok(true),
             Some(expected) => Err(TypeMismatch {
                 field: name.to_string(),
                 expected,

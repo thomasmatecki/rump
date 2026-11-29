@@ -189,3 +189,60 @@ fn a_deeply_nested_insert_is_rejected() {
          default> \n"
     );
 }
+
+/// A decimal field takes decimals and integers alike: `10` is `10.0`. A
+/// strict integer bound keeps its meaning on decimals, so `price > 9`
+/// matches `9.5`. Documents print their decimals canonically.
+#[test]
+fn decimals_match() {
+    let output = session(
+        "INSERT price = 0.5 MATCHING {id=0}\n\
+         INSERT price > 9 MATCHING {id=1}\n\
+         INSERT price BETWEEN 9.99 AND 10.01 MATCHING {id=2}\n\
+         INSERT price IN {12.5, 10} MATCHING {id=3, price=12.50}\n\
+         MATCH {price=9.5};\n\
+         MATCH {price=10.00};\n\
+         MATCH {price=10.02};\n\
+         MATCH {price=10};\n\
+         MATCH {price=12.5};\n\
+         DESCRIBE;\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<[\n    {id=1}\n]\n\
+         default> <<[\n    {id=1}\n    {id=2}\n    {id=3, price=12.5}\n]\n\
+         default> <<[\n    {id=1}\n]\n\
+         default> <<[\n    {id=1}\n    {id=2}\n    {id=3, price=12.5}\n]\n\
+         default> <<[\n    {id=1}\n    {id=3, price=12.5}\n]\n\
+         default> <<{\n    fields={\n        price=(decimal)\n    }\n}\n\
+         default> \n"
+    );
+}
+
+/// A decimal on an integer field is a type mismatch, in an `INSERT` and in
+/// a `MATCH`, and so is an integer a decimal field can't hold.
+#[test]
+fn decimals_and_integers_dont_mix_the_other_way() {
+    let output = session(
+        "INSERT age = 3 MATCHING {id=1}\n\
+         INSERT age = 3.5 MATCHING {id=2}\n\
+         MATCH {age=3.5};\n\
+         INSERT price = 1.0 MATCHING {id=3}\n\
+         MATCH {price=10000000000000};\n\
+         INSERT price = 1.0000001 MATCHING {id=4}\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted\n\
+         default> error: field age is integer, not decimal\n\
+         default> error: field age is integer, not decimal\n\
+         default> <<inserted\n\
+         default> error: integer 10000000000000 is too large for decimal field price\n\
+         default> error: invalid command: decimal 1.0000001 has more than 6 places\n\
+         default> \n"
+    );
+}

@@ -52,9 +52,9 @@ clause      ::= field "IN" value_set
               | field "NOT" "IN" value_set
               | field eq_op values
               | values eq_op field
-              | field cmp_op int
-              | int cmp_op field
-              | field [ "NOT" ] "BETWEEN" int "AND" int
+              | field cmp_op number
+              | number cmp_op field
+              | field [ "NOT" ] "BETWEEN" number "AND" number
               | field ;
 
 eq_op       ::= "=" | "!=" ;
@@ -65,10 +65,13 @@ values      ::= value | value_set ;
 
 value_set   ::= "{" [ value { "," value } [ "," ] ] "}" ;
 
-value       ::= int | str | "TRUE" | "FALSE" ;
+value       ::= number | str | "TRUE" | "FALSE" ;
+
+number      ::= int | decimal ;
 
 field       ::= /[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*/ ;
 int         ::= [ "-" ] /[0-9]+/ ;
+decimal     ::= [ "-" ] /[0-9]+\.[0-9]+/ ;
 str         ::= /'[^']*'/ | /"[^"]*"/ ;
 ```
 
@@ -190,6 +193,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     s(( )) --> i[int] --> e(( ))
+    s --> d[decimal] --> e
     s --> st[str] --> e
     s --> t(["TRUE"]) --> e
     s --> fa(["FALSE"]) --> e
@@ -215,6 +219,15 @@ flowchart LR
 flowchart LR
     s(( )) --> d[/"0-9"/] --> e(( ))
     d --> d
+```
+
+`decimal`:
+
+```mermaid
+flowchart LR
+    s(( )) --> d[/"0-9"/] --> p(["."]) --> f[/"0-9"/] --> e(( ))
+    d --> d
+    f --> f
 ```
 
 `str`:
@@ -250,7 +263,7 @@ grows only with parentheses and `NOT`. `NOT (a AND b) OR c` is
 
 The grammar builds every clause directly as a `Term` with `In` or `NotIn`
 semantics, with the field on the left. An ordering comparison becomes
-membership in a range of integers:
+membership in a range of integers, or of a decimal field's millionths:
 
 | Clause                  | Term                     |
 |-------------------------|--------------------------|
@@ -268,6 +281,8 @@ membership in a range of integers:
 | `f BETWEEN 3 AND 7`     | `f In [3, 7]`            |
 | `f NOT BETWEEN 3 AND 7` | `f NotIn [3, 7]`         |
 | `f BETWEEN 7 AND 3`     | `f In []`                |
+| `f > 9.5`               | `f In [9.500001, MAX]`, in millionths |
+| `f BETWEEN 9.99 AND 10.01` | `f In [9.99, 10.01]`, in millionths |
 | `f`                     | `f In [TRUE]`            |
 | `NOT f`                 | `f NotIn [TRUE]`, after normalization |
 
@@ -294,14 +309,32 @@ membership in a range of integers:
   `-9223372036854775808` to `9223372036854775807`. The `-` is its own token,
   so `- 3` is also `-3`. A literal outside that range is a parse error
   (`ExprError::IntegerOverflow`).
+- **Decimals** are fixed-point, `[0-9]+\.[0-9]+` with an optional `-`:
+  `12.5`, `-0.25`, `0.000001`. Every decimal has 6 places, counted as an
+  `i64` of millionths, so they range over about ±9.2 × 10¹². `1.`, `.5`
+  and `1e3` aren't decimals. A field's first value decides its type, as
+  for any other: write `10.0`, not `10`, to make a decimal field.
+  - **On a decimal field, an integer is a decimal**: `price = 10` is
+    `price = 10.0`. A decimal on an integer field is a type mismatch. A
+    set with a decimal in it makes its integers decimals too.
+  - **More than 6 places** is an error in a set, `=` or a document
+    (`DecimalError::TooPrecise`), since no value can equal it. In an
+    ordering comparison or `BETWEEN`, the bound rounds the way that keeps
+    the meaning: `x < 1.0000005` is `x <= 1.0`, and `x >= 1.0000005` is
+    `x >= 1.000001`.
+  - **A strict integer bound keeps its meaning** on a decimal field:
+    `price > 9` holds for `9.5`. The comparison remembers it was strict
+    until the field's type is known, then becomes `[9.000001, MAX]`.
+  - **Printed canonically**, not as written: trailing zeros trimmed to one
+    place, `12.5`, `10.0`.
 - **Clauses without exactly one field** are rejected by the grammar with a
   specific error rather than a generic syntax error: `3 = 4` is
   `ExprError::NoField` and `age = state` is `ExprError::TwoFields`. Both
   surface as `ParseError::User` and hold the clause as written. These two
   shapes are matched by grammar rules that exist only to report them; they
   are not part of the `clause` EBNF above.
-- **Ordering comparisons** (`<`, `<=`, `>`, `>=`) compare a field with an
-  integer. A string is a parse error (`ExprError::CannotOrderString`), as are
+- **Ordering comparisons** (`<`, `<=`, `>`, `>=`) compare a field with a
+  number. A string is a parse error (`ExprError::CannotOrderString`), as are
   `age < height` (`TwoFields`) and `3 < 4` (`NoField`). A comparison
   nothing satisfies, such as `age > 9223372036854775807`, is `age IN {}`.
 - **Comparisons on one field aren't intersected.** `age > 20 AND age < 30`
@@ -314,7 +347,8 @@ membership in a range of integers:
   `age=1` and `age=9` together don't satisfy it, unlike
   `age >= 3 AND age <= 7`. It is also one term, so it adds 1 to `k`, and
   posts 5 single values rather than two one-sided ranges. The bounds are
-  integers (a string is `ExprError::CannotOrderString`); `lo > hi` is
+  numbers, both decimals if either is (a string is
+  `ExprError::CannotOrderString`); `lo > hi` is
   `age In []`, which nothing satisfies, as in SQL. `age NOT BETWEEN 3 AND 7`
   is `age NotIn [3, 7]`, which holds when `age` is missing, as does
   `NOT (age BETWEEN 3 AND 7)`. The `AND` inside `BETWEEN` is part of the

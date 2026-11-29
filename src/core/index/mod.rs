@@ -379,6 +379,7 @@ impl<K: Key> ConjunctionIndex<K> {
         // value is an integer: one more lookup per set bit, per ordinal.
         let blocks = match kv.value {
             ValueRef::Integer(v) if shifts != 0 => Some((v, shifts)),
+            ValueRef::Decimal(d) if shifts != 0 => Some((d.micros(), shifts)),
             _ => None,
         };
 

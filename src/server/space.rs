@@ -9,12 +9,14 @@ use std::sync::RwLockWriteGuard;
 use tracing::debug;
 
 use crate::core::assignment::KeyValue;
+use crate::core::decimal::Decimal;
 use crate::core::document::Document;
-use crate::core::expr::ast::BooleanExpr;
+use crate::core::expr::ast::{BindError, BooleanExpr};
 use crate::core::request::{FieldRef, Request};
 use crate::core::schema::{
     Described, Field, FieldId, Schema, Type, TypeMismatch,
 };
+use crate::core::value::ValueRef;
 use crate::server::engine::IdAssignment;
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
@@ -63,6 +65,9 @@ pub enum ExecuteError {
     /// A `MATCH` or `INSERT` used an id past the end of the schema.
     #[error("no field with id {}", .0.get())]
     UnknownField(FieldId),
+    /// An integer that the decimal field it was given to can't hold.
+    #[error("integer {value} is too large for decimal field {field}")]
+    TooLargeForDecimal { field: String, value: i64 },
 }
 
 impl<E: Engine> Space<E> {
@@ -183,7 +188,7 @@ impl<E: Engine> Space<E> {
         self.check_ids(&expr, epoch, &read_schema)?;
         let new = read_schema.additions(&fields)?;
         if new.is_empty() {
-            return Ok((expr.to_ids(&read_schema), Vec::new()));
+            return Ok((expr.bind(&read_schema)?, Vec::new()));
         }
         debug!(fields = ?new, "adding new fields");
         drop(read_schema);
@@ -197,7 +202,7 @@ impl<E: Engine> Space<E> {
             .iter()
             .filter_map(|&(name, _)| write_schema.field(name))
             .collect();
-        Ok((expr.to_ids(&write_schema), added))
+        Ok((expr.bind(&write_schema)?, added))
     }
 
     /// Checks `expr`'s terms by id: that `epoch` is this space's, that
@@ -226,7 +231,7 @@ impl<E: Engine> Space<E> {
                 actual,
             };
             match term.ty().map_err(|d| mismatch(d.first, d.other))? {
-                Some(actual) if actual != expected => {
+                Some(actual) if !expected.accepts(actual) => {
                     return Err(mismatch(expected, actual).into());
                 }
                 Some(_) | None => {}
@@ -289,7 +294,7 @@ fn typed<'a, K>(
     kv: &KeyValue<'a, K>,
 ) -> Result<KeyValue<'a, FieldId>, ExecuteError> {
     let actual = kv.value.ty();
-    if expected != actual {
+    if !expected.accepts(actual) {
         debug!(
             field = %name,
             expected = ?expected,
@@ -303,10 +308,30 @@ fn typed<'a, K>(
         }
         .into());
     }
-    Ok(KeyValue {
-        key: id,
-        value: kv.value,
-    })
+    // A decimal field's values are their millionths, as its terms are.
+    let value = match (expected, kv.value) {
+        (Type::Decimal, ValueRef::Decimal(d)) => ValueRef::Integer(d.micros()),
+        (Type::Decimal, ValueRef::Integer(i)) => {
+            let d = Decimal::from_integer(i).ok_or_else(|| {
+                ExecuteError::TooLargeForDecimal {
+                    field: name.to_string(),
+                    value: i,
+                }
+            })?;
+            ValueRef::Integer(d.micros())
+        }
+        (_, value) => value,
+    };
+    Ok(KeyValue { key: id, value })
+}
+
+impl From<BindError> for ExecuteError {
+    fn from(e: BindError) -> Self {
+        ExecuteError::TooLargeForDecimal {
+            field: e.field,
+            value: e.value,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -580,5 +605,81 @@ mod tests {
             run(&space, "INSERT done = 1 MATCHING {id=3}"),
             "error: field done is boolean, not integer",
         );
+    }
+
+    /// A number as written, and its value in ten-millionths, one place past
+    /// the scale, so a bound with 7 places is exact here.
+    fn literal() -> impl proptest::strategy::Strategy<Value = (String, i128)> {
+        use proptest::prelude::*;
+        prop_oneof![
+            (-20_i64..=20)
+                .prop_map(|i| (i.to_string(), i128::from(i) * 10_000_000)),
+            // Half with 7 places, past the scale, so a bound rounds.
+            (
+                -200_000_000_i64..=200_000_000,
+                prop_oneof![Just(7_u32), 1_u32..=6]
+            )
+                .prop_map(|(n, places)| {
+                    // `n` ten-millionths, written with `places` places,
+                    // rounding toward zero to fit.
+                    let unit = 10_i64.pow(7 - places);
+                    let n = n / unit * unit;
+                    let (sign, abs) =
+                        (if n < 0 { "-" } else { "" }, n.unsigned_abs());
+                    let whole = abs / 10_000_000;
+                    let fraction = abs % 10_000_000 / unit as u64;
+                    let text = format!(
+                        "{sign}{whole}.{fraction:0width$}",
+                        width = places as usize
+                    );
+                    (text, i128::from(n))
+                }),
+        ]
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(2_000))]
+
+        /// On a decimal field, a comparison with an integer or a decimal
+        /// bound, of up to 7 places, matches exactly the values it holds
+        /// for as numbers, and so does `BETWEEN`: bounds scale and round
+        /// the way that keeps their meaning.
+        #[test]
+        fn decimal_comparisons_agree_with_arithmetic(
+            op in proptest::sample::select(vec!["<", "<=", ">", ">=", "BETWEEN"]),
+            a in literal(),
+            b in literal(),
+            uniform in -20_000_000_i64..=20_000_000,
+            near in proptest::bool::weighted(0.8),
+            near_hi in proptest::bool::ANY,
+            offset in proptest::prop_oneof![-3_i64..=3, -1_500_000_i64..=1_500_000],
+        ) {
+            // `BETWEEN` low end first, so it's seldom empty.
+            let ((lo, lo_value), (hi, hi_value)) =
+                if op == "BETWEEN" && a.1 > b.1 { (b, a) } else { (a, b) };
+            // Mostly a few millionths from a bound, or within 1.5 of one,
+            // where scaling and rounding decide the answer.
+            let bound = if near_hi && op == "BETWEEN" { hi_value } else { lo_value };
+            let micros = if near { (bound / 10) as i64 + offset } else { uniform };
+            let space = Space::new("s", DnfEngine::new());
+            run(&space, "INSERT price = -999.0 MATCHING {id=0}");
+            let clause = match op {
+                "BETWEEN" => format!("price BETWEEN {lo} AND {hi}"),
+                op => format!("price {op} {lo}"),
+            };
+            let inserted = run(&space, &format!("INSERT {clause} MATCHING {{id=1}}"));
+            proptest::prop_assert_eq!(&inserted, "<<inserted", "{}", clause);
+            let value = crate::core::decimal::Decimal::from_micros(micros);
+            let found = run(&space, &format!("MATCH {{price={value}}}"));
+            let v = i128::from(micros) * 10;
+            let holds = match op {
+                "<" => v < lo_value,
+                "<=" => v <= lo_value,
+                ">" => v > lo_value,
+                ">=" => v >= lo_value,
+                _ => lo_value <= v && v <= hi_value,
+            };
+            proptest::prop_assert_eq!(found.contains("id=1"), holds, "{} with {}", clause, value);
+        }
     }
 }

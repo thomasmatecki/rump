@@ -31,6 +31,7 @@ use gungraun::{
 };
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
+use rump::core::decimal::UNIT;
 use rump::core::index::ConjunctionIndex;
 use rump::core::schema::FieldId;
 use rump::core::term::Conjunction;
@@ -39,7 +40,8 @@ use rump::server::space::Space;
 use workload::{
     assignments, boolean_assignments, boolean_conjunctions, conjunctions,
     hot_assignment, id, index_of, insert_text, match_text, name,
-    repeated_conjunctions, request, serve, skewed_assignment,
+    range_assignments, range_conjunctions, repeated_conjunctions, request,
+    serve, skewed_assignment,
 };
 
 type Index = ConjunctionIndex<FieldId>;
@@ -100,6 +102,13 @@ fn with_booleans(n: usize) -> (&'static Index, &'static Assignments) {
     warmed((index, leak(boolean_assignments())), count_all)
 }
 
+/// Ranges in units of `scale`: 1 for integers, [`UNIT`] for the same
+/// ranges on decimal fields.
+fn with_ranges(scale: i64) -> (&'static Index, &'static Assignments) {
+    let index = leak(index_of(&range_conjunctions(10_000, scale)));
+    warmed((index, leak(range_assignments(scale))), count_all)
+}
+
 fn count_one((index, assignment): (&Index, &Assignment)) -> usize {
     index.match_iter(black_box(assignment)).count()
 }
@@ -155,6 +164,31 @@ fn repeated(input: (&Index, &Assignments)) -> usize {
 #[bench::n100000(100_000)]
 fn booleans(input: (&Index, &Assignments)) -> usize {
     count_all(input)
+}
+
+// A batch of assignments on an index of range terms, the ranges as
+// integers and as the same ranges on decimal fields, about 10⁶ times wider.
+#[library_benchmark(setup = with_ranges)]
+#[bench::integers(1)]
+#[bench::decimals(UNIT)]
+fn ranges(input: (&Index, &Assignments)) -> usize {
+    count_all(input)
+}
+
+// Posting 10,000 conjunctions of range terms, as integers and as decimals.
+#[library_benchmark(setup = range_conjunctions_of)]
+#[bench::integers(1)]
+#[bench::decimals(UNIT)]
+fn build_range_index(conjunctions: Vec<Conjunction<FieldId>>) -> Index {
+    let mut index = Index::new();
+    for c in conjunctions {
+        index.insert(c);
+    }
+    index
+}
+
+fn range_conjunctions_of(scale: i64) -> Vec<Conjunction<FieldId>> {
+    range_conjunctions(10_000, scale)
 }
 
 fn conjunctions_of(n: usize) -> Vec<Conjunction<FieldId>> {
@@ -268,9 +302,12 @@ fn server_insert(inserts: &Requests) -> Space {
 
 library_benchmark_group!(
     name = match_iter,
-    benchmarks = [mixed, hot, skewed, repeated, booleans]
+    benchmarks = [mixed, hot, skewed, repeated, booleans, ranges]
 );
-library_benchmark_group!(name = insert, benchmarks = build_index);
+library_benchmark_group!(
+    name = insert,
+    benchmarks = [build_index, build_range_index]
+);
 library_benchmark_group!(
     name = client,
     benchmarks = [client_insert, client_match]

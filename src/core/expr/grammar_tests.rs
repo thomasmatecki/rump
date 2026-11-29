@@ -2,10 +2,12 @@
 
 use lalrpop_util::ParseError;
 
+use crate::core::decimal::{Decimal, DecimalError};
 use crate::core::expr::ast::Tree;
 use crate::core::expr::error::ExprError;
 use crate::core::expr::grammar;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
+use crate::core::schema::Type;
 use crate::core::term::{Interval, Term};
 use crate::core::value::Value;
 
@@ -470,6 +472,12 @@ fn range(key: &str, lo: i64, hi: i64) -> Term {
     term
 }
 
+/// `term` as an integer field stores it: a strict comparison's open end
+/// closed.
+fn on_integers(term: Term) -> Term {
+    term.bind(Type::Integer).unwrap()
+}
+
 #[test]
 fn parse_ordering_comparisons_as_ranges() {
     let cases = [
@@ -484,8 +492,133 @@ fn parse_ordering_comparisons_as_ranges() {
     ];
     for (text, lo, hi) in cases {
         assert_eq!(
-            grammar::ClauseParser::new().parse_str(text),
+            grammar::ClauseParser::new()
+                .parse_str(text)
+                .map(on_integers),
             Ok(range("age", lo, hi)),
+            "{text}"
+        );
+    }
+}
+
+/// A strict comparison keeps its bound as written until the field's type
+/// is known: on a decimal field, `age > 20` admits `20.5`.
+#[test]
+fn a_strict_comparison_keeps_its_bound() {
+    let parse = |text| grammar::ClauseParser::new().parse_str(text).unwrap();
+    assert_eq!(parse("age > 20").to_string(), "age ∈ (20, +∞)");
+    assert_eq!(parse("age < 20").to_string(), "age ∈ (-∞, 20)");
+    assert_eq!(parse("age >= 20").to_string(), "age ∈ [20, +∞)");
+    let micros = |lo, hi| {
+        let mut term = Term::is_in("age", vec![]);
+        term.ranges.push(Interval::new(lo, hi).unwrap());
+        term
+    };
+    assert_eq!(
+        parse("age > 20").bind(Type::Decimal),
+        Ok(micros(20_000_001, i64::MAX))
+    );
+    assert_eq!(
+        parse("age < 20").bind(Type::Decimal),
+        Ok(micros(i64::MIN, 19_999_999))
+    );
+    assert_eq!(
+        parse("age BETWEEN 1 AND 2").bind(Type::Decimal),
+        Ok(micros(1_000_000, 2_000_000))
+    );
+}
+
+/// A decimal bound is in millionths from the start, rounded the way that
+/// keeps the comparison's meaning when it has more than 6 places.
+#[test]
+fn parse_decimal_comparisons() {
+    let cases = [
+        ("price > 9.5", 9_500_001, i64::MAX),
+        ("price >= 9.5", 9_500_000, i64::MAX),
+        ("price < 9.99", i64::MIN, 9_989_999),
+        ("price <= -0.25", i64::MIN, -250_000),
+        // More places than the scale: `< 1.0000005` is `<= 1.0`, and
+        // `>= 1.0000005` is `>= 1.000001`.
+        ("price < 1.0000005", i64::MIN, 1_000_000),
+        ("price >= 1.0000005", 1_000_001, i64::MAX),
+        ("price BETWEEN 9.99 AND 10.01", 9_990_000, 10_010_000),
+        // Rounded inward at both ends.
+        (
+            "price BETWEEN 1.0000005 AND 2.0000005",
+            1_000_001,
+            2_000_000,
+        ),
+        (
+            "price BETWEEN -2.0000005 AND -1.0000005",
+            -2_000_000,
+            -1_000_001,
+        ),
+        // An integer at one end of a decimal `BETWEEN` is a decimal too.
+        ("price BETWEEN 9 AND 9.5", 9_000_000, 9_500_000),
+    ];
+    for (text, lo, hi) in cases {
+        let term = grammar::ClauseParser::new().parse_str(text).unwrap();
+        assert_eq!(term.ty(), Ok(Some(Type::Decimal)), "{text}");
+        assert_eq!(
+            term.bind(Type::Decimal),
+            Ok(range("price", lo, hi)),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn parse_decimal_values() {
+    let parse = |text| grammar::ClauseParser::new().parse_str(text);
+    assert_eq!(
+        parse("price IN {12.5, -0.25, 10}"),
+        Ok(Term::is_in(
+            "price",
+            vec![
+                Value::Decimal(Decimal::from_micros(12_500_000)),
+                Value::Decimal(Decimal::from_micros(-250_000)),
+                // An integer among decimals is one too.
+                Value::Decimal(Decimal::from_micros(10_000_000)),
+            ]
+        ))
+    );
+    let term = parse("price IN {12.5, 10}").unwrap();
+    assert_eq!(term.ty(), Ok(Some(Type::Decimal)));
+    assert_eq!(
+        term.bind(Type::Decimal).unwrap().values,
+        [Value::Integer(12_500_000), Value::Integer(10_000_000)]
+    );
+}
+
+/// A set's member must be exact: no value can equal one with more places
+/// than the scale.
+#[test]
+fn a_decimal_with_too_many_places_is_an_error_in_a_set() {
+    for text in ["price = 1.0000001", "price IN {1.5, 2.12345678}"] {
+        assert!(
+            matches!(
+                grammar::ClauseParser::new().parse_str(text),
+                Err(ParseError::User {
+                    error: ExprError::Decimal(DecimalError::TooPrecise(_))
+                })
+            ),
+            "{text}"
+        );
+    }
+    assert!(matches!(
+        grammar::ClauseParser::new().parse_str("price = 99999999999999.0"),
+        Err(ParseError::User {
+            error: ExprError::Decimal(DecimalError::OutOfRange(_))
+        })
+    ));
+}
+
+/// Neither `1.` nor `.5` is a number, nor is `1e3`.
+#[test]
+fn malformed_decimals_dont_parse() {
+    for text in ["price = 1.", "price = .5", "price = 1e3"] {
+        assert!(
+            grammar::ClauseParser::new().parse_str(text).is_err(),
             "{text}"
         );
     }
@@ -525,8 +658,17 @@ fn parse_range_expression() {
             .unwrap(),
     )
     .unwrap();
+    let terms: Vec<_> = dnf
+        .iter()
+        .next()
+        .unwrap()
+        .terms()
+        .iter()
+        .cloned()
+        .map(on_integers)
+        .collect();
     assert_eq!(
-        dnf.iter().next().unwrap().terms(),
+        terms,
         [range("age", i64::MIN, 29), range("age", 21, i64::MAX)]
     );
 }
@@ -541,7 +683,16 @@ fn parse_not_comparison_is_an_exclusion() {
     .unwrap();
     let mut excluded = range("age", 21, i64::MAX);
     excluded.negated = true;
-    assert_eq!(dnf.iter().next().unwrap().terms(), [excluded]);
+    let terms: Vec<_> = dnf
+        .iter()
+        .next()
+        .unwrap()
+        .terms()
+        .iter()
+        .cloned()
+        .map(on_integers)
+        .collect();
+    assert_eq!(terms, [excluded]);
 }
 
 #[test]

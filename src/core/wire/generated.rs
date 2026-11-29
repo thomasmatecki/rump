@@ -11,6 +11,106 @@ pub mod wire {
 
 
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
+pub const ENUM_MIN_RANGE_SCALE: u8 = 0;
+#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
+pub const ENUM_MAX_RANGE_SCALE: u8 = 3;
+#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
+#[allow(non_camel_case_types)]
+pub const ENUM_VALUES_RANGE_SCALE: [RangeScale; 4] = [
+  RangeScale::Closed,
+  RangeScale::OpenLo,
+  RangeScale::OpenHi,
+  RangeScale::Micros,
+];
+
+/// How a `Term`'s range was written, which decides what it means on a
+/// decimal field. An open end came from a strict comparison: `x > 9` is
+/// `[10, MAX]` with its low end open, which on a decimal field means
+/// `[9.000001, MAX]`, not `[10.0, MAX]`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(transparent)]
+pub struct RangeScale(pub u8);
+#[allow(non_upper_case_globals)]
+impl RangeScale {
+  /// Closed integers: `>=`, `<=`, `BETWEEN`.
+  pub const Closed: Self = Self(0);
+  /// Integers, from `>`.
+  pub const OpenLo: Self = Self(1);
+  /// Integers, from `<`.
+  pub const OpenHi: Self = Self(2);
+  /// Millionths, from decimal bounds, already rounded.
+  pub const Micros: Self = Self(3);
+
+  pub const ENUM_MIN: u8 = 0;
+  pub const ENUM_MAX: u8 = 3;
+  pub const ENUM_VALUES: &'static [Self] = &[
+    Self::Closed,
+    Self::OpenLo,
+    Self::OpenHi,
+    Self::Micros,
+  ];
+  /// Returns the variant's name or "" if unknown.
+  pub fn variant_name(self) -> Option<&'static str> {
+    match self {
+      Self::Closed => Some("Closed"),
+      Self::OpenLo => Some("OpenLo"),
+      Self::OpenHi => Some("OpenHi"),
+      Self::Micros => Some("Micros"),
+      _ => None,
+    }
+  }
+}
+impl ::core::fmt::Debug for RangeScale {
+  fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
+    if let Some(name) = self.variant_name() {
+      f.write_str(name)
+    } else {
+      f.write_fmt(format_args!("<UNKNOWN {:?}>", self.0))
+    }
+  }
+}
+impl<'a> ::flatbuffers::Follow<'a> for RangeScale {
+  type Inner = Self;
+  #[inline]
+  unsafe fn follow(buf: &'a [u8], loc: usize) -> Self::Inner {
+    let b = unsafe { ::flatbuffers::read_scalar_at::<u8>(buf, loc) };
+    Self(b)
+  }
+}
+
+impl ::flatbuffers::Push for RangeScale {
+    type Output = RangeScale;
+    #[inline]
+    unsafe fn push(&self, dst: &mut [u8], _written_len: usize) {
+        unsafe { ::flatbuffers::emplace_scalar::<u8>(dst, self.0) };
+    }
+}
+
+impl ::flatbuffers::EndianScalar for RangeScale {
+  type Scalar = u8;
+  #[inline]
+  fn to_little_endian(self) -> u8 {
+    self.0.to_le()
+  }
+  #[inline]
+  #[allow(clippy::wrong_self_convention)]
+  fn from_little_endian(v: u8) -> Self {
+    let b = u8::from_le(v);
+    Self(b)
+  }
+}
+
+impl<'a> ::flatbuffers::Verifiable for RangeScale {
+  #[inline]
+  fn run_verifier(
+    v: &mut ::flatbuffers::Verifier, pos: usize
+  ) -> Result<(), ::flatbuffers::InvalidFlatbuffer> {
+    u8::run_verifier(v, pos)
+  }
+}
+
+impl ::flatbuffers::SimpleToVerifyInSlice for RangeScale {}
+#[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_OP_KIND: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MAX_OP_KIND: u8 = 3;
@@ -209,13 +309,14 @@ pub struct CommandUnionTableOffset {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_FIELD_TYPE: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_FIELD_TYPE: u8 = 2;
+pub const ENUM_MAX_FIELD_TYPE: u8 = 3;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_FIELD_TYPE: [FieldType; 3] = [
+pub const ENUM_VALUES_FIELD_TYPE: [FieldType; 4] = [
   FieldType::String,
   FieldType::Integer,
   FieldType::Boolean,
+  FieldType::Decimal,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -226,13 +327,15 @@ impl FieldType {
   pub const String: Self = Self(0);
   pub const Integer: Self = Self(1);
   pub const Boolean: Self = Self(2);
+  pub const Decimal: Self = Self(3);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 2;
+  pub const ENUM_MAX: u8 = 3;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::String,
     Self::Integer,
     Self::Boolean,
+    Self::Decimal,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -240,6 +343,7 @@ impl FieldType {
       Self::String => Some("String"),
       Self::Integer => Some("Integer"),
       Self::Boolean => Some("Boolean"),
+      Self::Decimal => Some("Decimal"),
       _ => None,
     }
   }
@@ -297,10 +401,10 @@ impl ::flatbuffers::SimpleToVerifyInSlice for FieldType {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REASON: u8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_REASON: u8 = 7;
+pub const ENUM_MAX_REASON: u8 = 8;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_REASON: [Reason; 8] = [
+pub const ENUM_VALUES_REASON: [Reason; 9] = [
   Reason::BadRequest,
   Reason::TypeMismatch,
   Reason::InvalidExpression,
@@ -309,6 +413,7 @@ pub const ENUM_VALUES_REASON: [Reason; 8] = [
   Reason::NoSuchField,
   Reason::StaleSchema,
   Reason::UnknownField,
+  Reason::OutOfRange,
 ];
 
 /// Why a request failed, for clients to act on; `Failed.message` says it
@@ -337,9 +442,11 @@ impl Reason {
   pub const StaleSchema: Self = Self(6);
   /// A `MATCH` or `INSERT` used an id past the end of the space's schema.
   pub const UnknownField: Self = Self(7);
+  /// An integer too large for the decimal field it was given to.
+  pub const OutOfRange: Self = Self(8);
 
   pub const ENUM_MIN: u8 = 0;
-  pub const ENUM_MAX: u8 = 7;
+  pub const ENUM_MAX: u8 = 8;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::BadRequest,
     Self::TypeMismatch,
@@ -349,6 +456,7 @@ impl Reason {
     Self::NoSuchField,
     Self::StaleSchema,
     Self::UnknownField,
+    Self::OutOfRange,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -361,6 +469,7 @@ impl Reason {
       Self::NoSuchField => Some("NoSuchField"),
       Self::StaleSchema => Some("StaleSchema"),
       Self::UnknownField => Some("UnknownField"),
+      Self::OutOfRange => Some("OutOfRange"),
       _ => None,
     }
   }
@@ -781,7 +890,7 @@ pub enum TermOffset {}
 #[derive(Copy, Clone, PartialEq)]
 
 /// `key ∈ set`, or `key ∉ set` when `negated`. The set is `ints`, `strings`,
-/// `bools` and every integer in `ranges` together. The grammar only ever fills one
+/// `bools`, `decimals` and every number in `ranges` together. The grammar only ever fills one
 /// kind of value per term; the server's type check rejects a mix, as it
 /// does for parsed text.
 ///
@@ -811,6 +920,8 @@ impl<'a> Term<'a> {
   pub const VT_STRINGS: ::flatbuffers::VOffsetT = 12;
   pub const VT_RANGES: ::flatbuffers::VOffsetT = 14;
   pub const VT_BOOLS: ::flatbuffers::VOffsetT = 16;
+  pub const VT_DECIMALS: ::flatbuffers::VOffsetT = 18;
+  pub const VT_RANGE_SCALES: ::flatbuffers::VOffsetT = 20;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -822,6 +933,8 @@ impl<'a> Term<'a> {
     args: &'args TermArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Term<'bldr>> {
     let mut builder = TermBuilder::new(_fbb);
+    if let Some(x) = args.range_scales { builder.add_range_scales(x); }
+    if let Some(x) = args.decimals { builder.add_decimals(x); }
     if let Some(x) = args.bools { builder.add_bools(x); }
     if let Some(x) = args.ranges { builder.add_ranges(x); }
     if let Some(x) = args.strings { builder.add_strings(x); }
@@ -886,6 +999,23 @@ impl<'a> Term<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, bool>>>(Term::VT_BOOLS, None)}
   }
+  /// Decimals, in millionths: `12.5` is 12500000.
+  #[inline]
+  pub fn decimals(&self) -> Option<::flatbuffers::Vector<'a, i64>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, i64>>>(Term::VT_DECIMALS, None)}
+  }
+  /// How each of `ranges` was written, one per range if any isn't closed
+  /// integers (`RangeScale`), absent if all are.
+  #[inline]
+  pub fn range_scales(&self) -> Option<::flatbuffers::Vector<'a, RangeScale>> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'a, RangeScale>>>(Term::VT_RANGE_SCALES, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Term<'_> {
@@ -901,6 +1031,8 @@ impl ::flatbuffers::Verifiable for Term<'_> {
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, ::flatbuffers::ForwardsUOffset<&'_ str>>>>("strings", Self::VT_STRINGS, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, Interval>>>("ranges", Self::VT_RANGES, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, bool>>>("bools", Self::VT_BOOLS, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, i64>>>("decimals", Self::VT_DECIMALS, false)?
+     .visit_field::<::flatbuffers::ForwardsUOffset<::flatbuffers::Vector<'_, RangeScale>>>("range_scales", Self::VT_RANGE_SCALES, false)?
      .finish();
     Ok(())
   }
@@ -913,6 +1045,8 @@ pub struct TermArgs<'a> {
     pub strings: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, ::flatbuffers::ForwardsUOffset<&'a str>>>>,
     pub ranges: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, Interval>>>,
     pub bools: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, bool>>>,
+    pub decimals: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, i64>>>,
+    pub range_scales: Option<::flatbuffers::WIPOffset<::flatbuffers::Vector<'a, RangeScale>>>,
 }
 impl<'a> Default for TermArgs<'a> {
   #[inline]
@@ -925,6 +1059,8 @@ impl<'a> Default for TermArgs<'a> {
       strings: None,
       ranges: None,
       bools: None,
+      decimals: None,
+      range_scales: None,
     }
   }
 }
@@ -963,6 +1099,14 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> TermBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Term::VT_BOOLS, bools);
   }
   #[inline]
+  pub fn add_decimals(&mut self, decimals: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , i64>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Term::VT_DECIMALS, decimals);
+  }
+  #[inline]
+  pub fn add_range_scales(&mut self, range_scales: ::flatbuffers::WIPOffset<::flatbuffers::Vector<'b , RangeScale>>) {
+    self.fbb_.push_slot_always::<::flatbuffers::WIPOffset<_>>(Term::VT_RANGE_SCALES, range_scales);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> TermBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     TermBuilder {
@@ -987,6 +1131,8 @@ impl ::core::fmt::Debug for Term<'_> {
       ds.field("strings", &self.strings());
       ds.field("ranges", &self.ranges());
       ds.field("bools", &self.bools());
+      ds.field("decimals", &self.decimals());
+      ds.field("range_scales", &self.range_scales());
       ds.finish()
   }
 }
@@ -1124,7 +1270,7 @@ pub enum AttributeOffset {}
 /// unique within a document, and the server rejects a repeat, as it does
 /// for parsed text; an assignment may repeat one.
 ///
-/// The value is `int`, `string` or `bool`: exactly one is set. They're
+/// The value is `int`, `string`, `bool` or `decimal`: exactly one is set. They're
 /// fields of their own rather than a union, whose members must be tables,
 /// so an integer is 8 bytes in place instead of a table of its own.
 pub struct Attribute<'a> {
@@ -1144,6 +1290,7 @@ impl<'a> Attribute<'a> {
   pub const VT_INT: ::flatbuffers::VOffsetT = 6;
   pub const VT_STRING: ::flatbuffers::VOffsetT = 8;
   pub const VT_BOOL: ::flatbuffers::VOffsetT = 10;
+  pub const VT_DECIMAL: ::flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -1155,6 +1302,7 @@ impl<'a> Attribute<'a> {
     args: &'args AttributeArgs<'args>
   ) -> ::flatbuffers::WIPOffset<Attribute<'bldr>> {
     let mut builder = AttributeBuilder::new(_fbb);
+    if let Some(x) = args.decimal { builder.add_decimal(x); }
     if let Some(x) = args.int { builder.add_int(x); }
     if let Some(x) = args.string { builder.add_string(x); }
     if let Some(x) = args.key { builder.add_key(x); }
@@ -1191,6 +1339,14 @@ impl<'a> Attribute<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(Attribute::VT_BOOL, None)}
   }
+  /// In millionths: `12.5` is 12500000.
+  #[inline]
+  pub fn decimal(&self) -> Option<i64> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<i64>(Attribute::VT_DECIMAL, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for Attribute<'_> {
@@ -1203,6 +1359,7 @@ impl ::flatbuffers::Verifiable for Attribute<'_> {
      .visit_field::<i64>("int", Self::VT_INT, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("string", Self::VT_STRING, false)?
      .visit_field::<bool>("bool", Self::VT_BOOL, false)?
+     .visit_field::<i64>("decimal", Self::VT_DECIMAL, false)?
      .finish();
     Ok(())
   }
@@ -1212,6 +1369,7 @@ pub struct AttributeArgs<'a> {
     pub int: Option<i64>,
     pub string: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub bool: Option<bool>,
+    pub decimal: Option<i64>,
 }
 impl<'a> Default for AttributeArgs<'a> {
   #[inline]
@@ -1221,6 +1379,7 @@ impl<'a> Default for AttributeArgs<'a> {
       int: None,
       string: None,
       bool: None,
+      decimal: None,
     }
   }
 }
@@ -1247,6 +1406,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> AttributeBuilder<'a, 'b, A> {
     self.fbb_.push_slot_always::<bool>(Attribute::VT_BOOL, bool);
   }
   #[inline]
+  pub fn add_decimal(&mut self, decimal: i64) {
+    self.fbb_.push_slot_always::<i64>(Attribute::VT_DECIMAL, decimal);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> AttributeBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     AttributeBuilder {
@@ -1269,6 +1432,7 @@ impl ::core::fmt::Debug for Attribute<'_> {
       ds.field("int", &self.int());
       ds.field("string", &self.string());
       ds.field("bool", &self.bool());
+      ds.field("decimal", &self.decimal());
       ds.finish()
   }
 }
@@ -1294,6 +1458,7 @@ impl<'a> IdAttribute<'a> {
   pub const VT_INT: ::flatbuffers::VOffsetT = 6;
   pub const VT_STRING: ::flatbuffers::VOffsetT = 8;
   pub const VT_BOOL: ::flatbuffers::VOffsetT = 10;
+  pub const VT_DECIMAL: ::flatbuffers::VOffsetT = 12;
 
   #[inline]
   pub unsafe fn init_from_table(table: ::flatbuffers::Table<'a>) -> Self {
@@ -1305,6 +1470,7 @@ impl<'a> IdAttribute<'a> {
     args: &'args IdAttributeArgs<'args>
   ) -> ::flatbuffers::WIPOffset<IdAttribute<'bldr>> {
     let mut builder = IdAttributeBuilder::new(_fbb);
+    if let Some(x) = args.decimal { builder.add_decimal(x); }
     if let Some(x) = args.int { builder.add_int(x); }
     if let Some(x) = args.string { builder.add_string(x); }
     builder.add_id(args.id);
@@ -1341,6 +1507,14 @@ impl<'a> IdAttribute<'a> {
     // which contains a valid value in this slot
     unsafe { self._tab.get::<bool>(IdAttribute::VT_BOOL, None)}
   }
+  /// In millionths: `12.5` is 12500000.
+  #[inline]
+  pub fn decimal(&self) -> Option<i64> {
+    // Safety:
+    // Created from valid Table for this object
+    // which contains a valid value in this slot
+    unsafe { self._tab.get::<i64>(IdAttribute::VT_DECIMAL, None)}
+  }
 }
 
 impl ::flatbuffers::Verifiable for IdAttribute<'_> {
@@ -1353,6 +1527,7 @@ impl ::flatbuffers::Verifiable for IdAttribute<'_> {
      .visit_field::<i64>("int", Self::VT_INT, false)?
      .visit_field::<::flatbuffers::ForwardsUOffset<&str>>("string", Self::VT_STRING, false)?
      .visit_field::<bool>("bool", Self::VT_BOOL, false)?
+     .visit_field::<i64>("decimal", Self::VT_DECIMAL, false)?
      .finish();
     Ok(())
   }
@@ -1362,6 +1537,7 @@ pub struct IdAttributeArgs<'a> {
     pub int: Option<i64>,
     pub string: Option<::flatbuffers::WIPOffset<&'a str>>,
     pub bool: Option<bool>,
+    pub decimal: Option<i64>,
 }
 impl<'a> Default for IdAttributeArgs<'a> {
   #[inline]
@@ -1371,6 +1547,7 @@ impl<'a> Default for IdAttributeArgs<'a> {
       int: None,
       string: None,
       bool: None,
+      decimal: None,
     }
   }
 }
@@ -1397,6 +1574,10 @@ impl<'a: 'b, 'b, A: ::flatbuffers::Allocator + 'a> IdAttributeBuilder<'a, 'b, A>
     self.fbb_.push_slot_always::<bool>(IdAttribute::VT_BOOL, bool);
   }
   #[inline]
+  pub fn add_decimal(&mut self, decimal: i64) {
+    self.fbb_.push_slot_always::<i64>(IdAttribute::VT_DECIMAL, decimal);
+  }
+  #[inline]
   pub fn new(_fbb: &'b mut ::flatbuffers::FlatBufferBuilder<'a, A>) -> IdAttributeBuilder<'a, 'b, A> {
     let start = _fbb.start_table();
     IdAttributeBuilder {
@@ -1418,6 +1599,7 @@ impl ::core::fmt::Debug for IdAttribute<'_> {
       ds.field("int", &self.int());
       ds.field("string", &self.string());
       ds.field("bool", &self.bool());
+      ds.field("decimal", &self.decimal());
       ds.finish()
   }
 }

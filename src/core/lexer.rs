@@ -30,6 +30,9 @@ pub enum Tok<'i> {
     Ident(&'i str),
     /// `[0-9]+`, as written.
     Int(&'i str),
+    /// `[0-9]+\.[0-9]+`, as written: `12.50`. A point with no digit after
+    /// it isn't part of the number, so `1.` and `.5` don't lex.
+    Decimal(&'i str),
     /// `'[^']*'` or `"[^"]*"`, without the quotes.
     Str(&'i str),
     LBrace,
@@ -152,8 +155,20 @@ impl<'i> Iterator for Lexer<'i> {
                 (keyword.map_or(Tok::Ident(word), |&(_, tok)| tok), len)
             }
             b'0'..=b'9' => {
-                let len = self.run(start, |b| b.is_ascii_digit());
-                (Tok::Int(&self.input[start..start + len]), len)
+                let digits = |from| self.run(from, |b| b.is_ascii_digit());
+                let whole = digits(start);
+                let point = start + whole;
+                let after = point + 1;
+                let fraction = match self.input.as_bytes().get(point) {
+                    Some(b'.') => digits(after),
+                    _ => 0,
+                };
+                if fraction > 0 {
+                    let len = whole + 1 + fraction;
+                    (Tok::Decimal(&self.input[start..start + len]), len)
+                } else {
+                    (Tok::Int(&self.input[start..point]), whole)
+                }
             }
             quote @ (b'\'' | b'"') => {
                 match rest[1..].iter().position(|&b| b == quote) {
@@ -198,7 +213,7 @@ impl fmt::Display for Tok<'_> {
             Tok::Between => "BETWEEN",
             Tok::True => "TRUE",
             Tok::False => "FALSE",
-            Tok::Ident(s) | Tok::Int(s) => s,
+            Tok::Ident(s) | Tok::Int(s) | Tok::Decimal(s) => s,
             // In the quotes it was written with, unless it holds a `'`.
             Tok::Str(s) if s.contains('\'') => return write!(f, "\"{s}\""),
             Tok::Str(s) => return write!(f, "'{s}'"),
@@ -299,6 +314,27 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn digits_a_point_and_digits_are_a_decimal() {
+        assert_eq!(
+            lex("12.50 0.000001 -3.5").unwrap(),
+            vec![
+                Tok::Decimal("12.50"),
+                Tok::Decimal("0.000001"),
+                Tok::Minus,
+                Tok::Decimal("3.5"),
+            ]
+        );
+    }
+
+    /// A point needs digits on both sides to make a decimal.
+    #[test]
+    fn a_point_without_digits_after_it_isnt_part_of_a_number() {
+        assert!(lex("1.").is_err());
+        assert!(lex(".5").is_err());
+        assert_eq!(lex("1e3").unwrap(), vec![Tok::Int("1"), Tok::Ident("e3")]);
     }
 
     #[test]
