@@ -38,7 +38,8 @@ use rump::server::space::Space;
 use workload::{
     ASSIGNMENTS, assignments, boolean_assignments, boolean_conjunctions,
     conjunctions, hot_assignment, id, index_of, insert_text, match_text, name,
-    repeated_conjunctions, request, serve, skewed_assignment,
+    range_assignments, range_conjunctions, repeated_conjunctions, request,
+    serve, skewed_assignment,
 };
 
 const SIZES: [usize; 3] = [1_000, 10_000, 100_000];
@@ -96,6 +97,28 @@ fn match_iter(c: &mut Criterion) {
             },
         );
 
+        // Ranges, as integers and as the same ranges on decimal fields of
+        // scale 2 and 6, 10² and 10⁶ times wider.
+        for (name, scale) in
+            [("ranges", 0), ("ranges_scale_2", 2), ("ranges_scale_6", 6)]
+        {
+            let index = index_of(&range_conjunctions(n, scale));
+            let assignments = range_assignments(scale);
+            group.throughput(Throughput::Elements(ASSIGNMENTS as u64));
+            group.bench_with_input(
+                BenchmarkId::new(name, n),
+                &index,
+                |b, index| {
+                    b.iter(|| {
+                        assignments
+                            .iter()
+                            .map(|a| index.match_iter(black_box(a)).count())
+                            .sum::<usize>()
+                    })
+                },
+            );
+        }
+
         let booleans = index_of(&boolean_conjunctions(n));
         group.throughput(Throughput::Elements(ASSIGNMENTS as u64));
         group.bench_with_input(
@@ -121,6 +144,32 @@ fn insert(c: &mut Criterion) {
         group.throughput(Throughput::Elements(n as u64));
         group.bench_with_input(
             BenchmarkId::from_parameter(n),
+            &conjunctions,
+            |b, conjunctions| {
+                b.iter_batched(
+                    || conjunctions.clone(),
+                    |conjunctions| {
+                        let mut index = ConjunctionIndex::new();
+                        for c in conjunctions {
+                            index.insert(c);
+                        }
+                        index
+                    },
+                    BatchSize::LargeInput,
+                )
+            },
+        );
+    }
+    // The posting cost of ranges' blocks, as integers and as decimals of
+    // scale 2 and 6.
+    for (name, scale) in
+        [("ranges", 0), ("ranges_scale_2", 2), ("ranges_scale_6", 6)]
+    {
+        let n = 10_000;
+        let conjunctions = range_conjunctions(n, scale);
+        group.throughput(Throughput::Elements(n as u64));
+        group.bench_with_input(
+            BenchmarkId::new(name, n),
             &conjunctions,
             |b, conjunctions| {
                 b.iter_batched(

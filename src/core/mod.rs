@@ -2,6 +2,7 @@
 
 pub mod assignment;
 pub mod commands;
+pub mod decimal;
 pub mod document;
 pub mod expr;
 pub mod index;

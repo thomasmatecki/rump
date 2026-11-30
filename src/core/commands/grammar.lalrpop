@@ -5,6 +5,7 @@ use lalrpop_util::ParseError;
 
 use crate::core::lexer::Tok;
 use crate::core::assignment::KeyValue;
+use crate::core::decimal::Decimal;
 use crate::core::value::{Value, ValueRef};
 use crate::core::commands::Command;
 use crate::core::commands::error::CommandError;
@@ -45,6 +46,7 @@ extern {
         ">=" => Tok::Ge,
         Ident => Tok::Ident(<&'input str>),
         IntLit => Tok::Int(<&'input str>),
+        DecLit => Tok::Decimal(<&'input str>),
         StrLit => Tok::Str(<&'input str>),
     }
 }
@@ -87,7 +89,7 @@ ExprSource: &'input str = <l:@L> ExprToken+ <r:@R> => &input[l..r];
 /// Everything an expression may contain, a superset of what the expression
 /// grammar accepts, which rejects the rest.
 ExprToken: () = {
-    Name => (), IntLit => (), Str => (),
+    Name => (), IntLit => (), DecLit => (), Str => (),
     "AND" => (), "OR" => (), "NOT" => (), "IN" => (), "BETWEEN" => (),
     "TRUE" => (), "FALSE" => (),
     "(" => (), ")" => (), "{" => (), "}" => (), "," => (),
@@ -125,7 +127,7 @@ OwnedAttribute: (String, Value) = <key:Name> "=" <value:Value> =>
 /// isn't a keyword
 Name: &'input str = <Ident>;
 
-/// ::= "-"? IntLit | Str | "TRUE" | "FALSE", signed as in the expression
+/// ::= "-"? IntLit | "-"? DecLit | Str | "TRUE" | "FALSE", signed as in the expression
 /// grammar's `Int`
 Value: ValueRef<'input> = {
     <i:IntLit> =>? i64::from_str(i).map(ValueRef::Integer).map_err(|_| ParseError::User {
@@ -137,6 +139,12 @@ Value: ValueRef<'input> = {
             error: CommandError::IntegerOverflow(lit),
         })
     },
+    <d:DecLit> =>? Decimal::parse_signed(false, d).map(ValueRef::Decimal).map_err(|e| ParseError::User {
+        error: CommandError::Decimal(e),
+    }),
+    "-" <d:DecLit> =>? Decimal::parse_signed(true, d).map(ValueRef::Decimal).map_err(|e| ParseError::User {
+        error: CommandError::Decimal(e),
+    }),
     <Str> => ValueRef::String(<>),
     "TRUE" => ValueRef::Boolean(true),
     "FALSE" => ValueRef::Boolean(false),

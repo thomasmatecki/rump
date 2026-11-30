@@ -11,12 +11,13 @@
 //! checks them against its schema, as it does for text.
 
 use crate::core::assignment::KeyValue;
+use crate::core::decimal::{Decimal, MAX_PLACES};
 use crate::core::document::{Document, DuplicateAttribute};
 use crate::core::expr::ast::{BooleanExpr, ExprBuilder};
 use crate::core::expr::error::ExprError;
 use crate::core::request::{FieldRef, Request};
 use crate::core::schema::FieldId;
-use crate::core::term::{Interval, Term};
+use crate::core::term::{Interval, Scale, Term};
 use crate::core::value::{Value, ValueRef};
 use crate::core::wire;
 
@@ -45,6 +46,15 @@ pub enum DecodeError {
     /// A range with `lo > hi`.
     #[error("range [{lo}, {hi}] is empty")]
     EmptyRange { lo: i64, hi: i64 },
+    /// `range_forms` with other than one entry per range.
+    #[error("{forms} range forms for {ranges} ranges")]
+    RangeForms { forms: usize, ranges: usize },
+    /// A `RangeOpen` this build doesn't know.
+    #[error("unknown range end {0}")]
+    UnknownRangeOpen(u8),
+    /// Digits and places that make no [`Decimal`]: more than 18 of either.
+    #[error("no decimal has digits {digits} at {places} places")]
+    BadDecimal { digits: i64, places: u8 },
     /// A document or assignment attribute with no value.
     #[error("attribute {0} has no value")]
     NoValue(String),
@@ -99,7 +109,13 @@ fn request(message: wire::Request<'_>) -> Result<Request<'_>, DecodeError> {
             let name = || format!("#{}", f.id());
             assignment.push(KeyValue {
                 key: FieldRef::Id(FieldId::new(f.id())),
-                value: value_of(f.int(), f.string(), f.bool(), name)?,
+                value: value_of(
+                    f.int(),
+                    f.string(),
+                    f.bool(),
+                    f.decimal().map(|d| (d.digits(), d.places())),
+                    name,
+                )?,
             });
         }
         Ok(Request::Match { assignment, epoch })
@@ -185,16 +201,53 @@ fn term(
         .chain(bools.into_iter().flatten().map(Value::from));
 
     values.extend(extent);
+    for d in t.decimals().into_iter().flatten() {
+        values.push(Value::Decimal(decode_decimal(d.digits(), d.places())?));
+    }
 
     // A loop rather than `extend`, which can't stop at an empty range: a `?`
     // in its closure would return from the closure, not from `term`.
     let wire_ranges = t.ranges();
     let mut ranges = Vec::with_capacity(wire_ranges.map_or(0, |r| r.len()));
-    for r in wire_ranges.into_iter().flatten() {
+    let forms = t.range_forms();
+    let count = wire_ranges.map_or(0, |r| r.len());
+    if let Some(forms) = forms
+        && forms.len() != count
+    {
+        return Err(DecodeError::RangeForms {
+            forms: forms.len(),
+            ranges: count,
+        });
+    }
+    for (i, r) in wire_ranges.into_iter().flatten().enumerate() {
         let (lo, hi) = (r.lo(), r.hi());
-        ranges.push(
-            Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?,
-        );
+        let range =
+            Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?;
+        let Some(form) = forms.map(|f| f.get(i)) else {
+            ranges.push(range);
+            continue;
+        };
+        let (open_lo, open_hi) = match form.open() {
+            wire::RangeOpen::Closed => (false, false),
+            wire::RangeOpen::OpenLo => (true, false),
+            wire::RangeOpen::OpenHi => (false, true),
+            other => return Err(DecodeError::UnknownRangeOpen(other.0)),
+        };
+        let scale = match form.places() {
+            0 => Scale::Integer { open_lo, open_hi },
+            p if p <= MAX_PLACES => Scale::Decimal {
+                places: p,
+                open_lo,
+                open_hi,
+            },
+            p => {
+                return Err(DecodeError::BadDecimal {
+                    digits: lo,
+                    places: p,
+                });
+            }
+        };
+        ranges.push(range.with_scale(scale));
     }
 
     Ok(Term {
@@ -223,23 +276,35 @@ fn value<'a>(
         attribute.int(),
         attribute.string(),
         attribute.bool(),
+        attribute.decimal().map(|d| (d.digits(), d.places())),
         || attribute.key().to_string(),
     )
 }
 
-/// The value an attribute's `int`, `string` and `bool` hold: exactly one of
-/// them. `name` names the attribute for an error.
+/// The decimal of `digits` at `places`, if there is one.
+fn decode_decimal(digits: i64, places: u8) -> Result<Decimal, DecodeError> {
+    Decimal::new(digits, places)
+        .or_else(|| (places == 0).then(|| Decimal::from_integer(digits)))
+        .ok_or(DecodeError::BadDecimal { digits, places })
+}
+
+/// The value an attribute's `int`, `string`, `bool` and `decimal` hold:
+/// exactly one of them. `name` names the attribute for an error.
 fn value_of<'a>(
     int: Option<i64>,
     string: Option<&'a str>,
     bool: Option<bool>,
+    decimal: Option<(i64, u8)>,
     name: impl FnOnce() -> String,
 ) -> Result<ValueRef<'a>, DecodeError> {
-    match (int, string, bool) {
-        (Some(i), None, None) => Ok(ValueRef::Integer(i)),
-        (None, Some(s), None) => Ok(ValueRef::String(s)),
-        (None, None, Some(b)) => Ok(ValueRef::Boolean(b)),
-        (None, None, None) => Err(DecodeError::NoValue(name())),
+    match (int, string, bool, decimal) {
+        (Some(i), None, None, None) => Ok(ValueRef::Integer(i)),
+        (None, Some(s), None, None) => Ok(ValueRef::String(s)),
+        (None, None, Some(b), None) => Ok(ValueRef::Boolean(b)),
+        (None, None, None, Some((digits, places))) => {
+            Ok(ValueRef::Decimal(decode_decimal(digits, places)?))
+        }
+        (None, None, None, None) => Err(DecodeError::NoValue(name())),
         _ => Err(DecodeError::TwoValues(name())),
     }
 }
@@ -304,6 +369,7 @@ mod tests {
                         int: value,
                         string: None,
                         bool: None,
+                        decimal: None,
                     },
                 )
             })
@@ -457,6 +523,7 @@ mod tests {
                 int: Some(1),
                 string,
                 bool: None,
+                decimal: None,
             },
         );
         let attributes = Some(b.create_vector(&[attribute]));

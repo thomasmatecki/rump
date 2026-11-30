@@ -3,6 +3,7 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use crate::core::decimal::Decimal;
 use crate::core::schema::Type;
 
 /// Equality is structural, so `Integer(3)` and `String("3")` are different
@@ -16,6 +17,10 @@ pub enum Value {
     Integer(i64),
     /// `TRUE` or `FALSE`.
     Boolean(bool),
+    /// `12.5`, as written. In a document it stays one; in a term or a
+    /// `MATCH` only until it's bound to a field: the index stores a decimal
+    /// field's values as `Integer`s, in units of its scale.
+    Decimal(Decimal),
 }
 
 impl Value {
@@ -24,6 +29,7 @@ impl Value {
             Value::String(s) => ValueRef::String(s),
             Value::Integer(i) => ValueRef::Integer(*i),
             Value::Boolean(b) => ValueRef::Boolean(*b),
+            Value::Decimal(d) => ValueRef::Decimal(*d),
         }
     }
 }
@@ -40,6 +46,7 @@ pub enum ValueRef<'a> {
     String(&'a str),
     Integer(i64),
     Boolean(bool),
+    Decimal(Decimal),
 }
 
 /// By hand, so it's inlined: with three variants the derived impl wasn't,
@@ -61,6 +68,13 @@ impl Hash for ValueRef<'_> {
                 state.write_u8(2);
                 state.write_u8(u8::from(b));
             }
+            // By value, as `Decimal`'s equality: `12.5` and `12.50` alike.
+            ValueRef::Decimal(d) => {
+                let (digits, places) = d.key();
+                state.write_u8(3);
+                state.write_i64(digits);
+                state.write_u8(places);
+            }
         }
     }
 }
@@ -71,6 +85,8 @@ impl ValueRef<'_> {
             ValueRef::String(_) => Type::String,
             ValueRef::Integer(_) => Type::Integer,
             ValueRef::Boolean(_) => Type::Boolean,
+            // Its own places, as a scale: the field it adds needs them.
+            ValueRef::Decimal(d) => Type::Decimal { scale: d.places() },
         }
     }
 }
@@ -93,18 +109,25 @@ impl From<bool> for ValueRef<'_> {
     }
 }
 
+impl From<Decimal> for ValueRef<'_> {
+    fn from(d: Decimal) -> Self {
+        ValueRef::Decimal(d)
+    }
+}
+
 impl ValueRef<'_> {
     pub fn to_owned(self) -> Value {
         match self {
             ValueRef::String(s) => Value::String(s.to_string()),
             ValueRef::Integer(i) => Value::Integer(i),
             ValueRef::Boolean(b) => Value::Boolean(b),
+            ValueRef::Decimal(d) => Value::Decimal(d),
         }
     }
 }
 
 /// Renders in query syntax: strings single-quoted, booleans as `TRUE` and
-/// `FALSE`.
+/// `FALSE`, decimals as written (`12.5`, `12.50`).
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_ref().fmt(f)
@@ -119,6 +142,7 @@ impl fmt::Display for ValueRef<'_> {
             ValueRef::Integer(i) => write!(f, "{i}"),
             ValueRef::Boolean(true) => f.write_str("TRUE"),
             ValueRef::Boolean(false) => f.write_str("FALSE"),
+            ValueRef::Decimal(d) => d.fmt(f),
         }
     }
 }
@@ -138,6 +162,12 @@ impl From<i64> for Value {
 impl From<bool> for Value {
     fn from(b: bool) -> Self {
         Value::Boolean(b)
+    }
+}
+
+impl From<Decimal> for Value {
+    fn from(d: Decimal) -> Self {
+        Value::Decimal(d)
     }
 }
 

@@ -127,6 +127,7 @@ fn encode_fields<'fbb>(
                 Type::String => wire::FieldType::String,
                 Type::Integer => wire::FieldType::Integer,
                 Type::Boolean => wire::FieldType::Boolean,
+                Type::Decimal { .. } => wire::FieldType::Decimal,
             };
             wire::Field::create(
                 fbb,
@@ -134,6 +135,7 @@ fn encode_fields<'fbb>(
                     name,
                     kind,
                     id: a.id.get(),
+                    scale: a.ty.scale().unwrap_or(0),
                 },
             )
         })
@@ -167,6 +169,8 @@ impl ExecuteError {
             ExecuteError::NoSuchField(_) => Reason::NoSuchField,
             ExecuteError::StaleSchema => Reason::StaleSchema,
             ExecuteError::UnknownField(_) => Reason::UnknownField,
+            ExecuteError::TooLargeForDecimal { .. } => Reason::OutOfRange,
+            ExecuteError::TooPrecise { .. } => Reason::TooPrecise,
         }
     }
 }

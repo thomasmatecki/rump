@@ -1,5 +1,6 @@
 //! User-facing errors from parsing and normalizing expressions.
 
+use crate::core::decimal::DecimalError;
 use crate::core::lexer::LexError;
 
 /// Parse-time variants are raised from grammar actions as
@@ -17,18 +18,21 @@ pub enum ExprError {
     /// Holds the clause as written.
     #[error("clause {0} compares two fields")]
     TwoFields(String),
-    /// e.g. `name > 'm'`: only integers can be ordered. Holds the clause as
+    /// e.g. `name > 'm'`: only numbers can be ordered. Holds the clause as
     /// written.
     #[error(
-        "clause {0} orders a string; only integers can be compared with <, <=, > or >="
+        "clause {0} orders a string; only numbers can be compared with <, <=, > or >="
     )]
     CannotOrderString(String),
-    /// e.g. `done > FALSE`: only integers can be ordered. Holds the clause
+    /// e.g. `done > FALSE`: only numbers can be ordered. Holds the clause
     /// as written.
     #[error(
-        "clause {0} orders a boolean; only integers can be compared with <, <=, > or >="
+        "clause {0} orders a boolean; only numbers can be compared with <, <=, > or >="
     )]
     CannotOrderBoolean(String),
+    /// A decimal literal with too many places for a set, or out of range.
+    #[error(transparent)]
+    Decimal(#[from] DecimalError),
     /// Expanding to DNF would exceed `limit` conjunctions.
     #[error("expression expands to more than {limit} conjunctions")]
     TooManyConjunctions { limit: usize },

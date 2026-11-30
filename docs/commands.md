@@ -49,7 +49,7 @@ space       ::= name ;
 
 expr_source ::= expr_token { expr_token } ;
 
-expr_token  ::= name | int | str
+expr_token  ::= name | int | decimal | str
               | "AND" | "OR" | "NOT" | "IN" | "BETWEEN" | "TRUE" | "FALSE"
               | "(" | ")" | "{" | "}" | ","
               | "=" | "!=" | "<" | "<=" | ">" | ">=" | "-" ;
@@ -62,10 +62,11 @@ attributes  ::= { attribute [ "," ] } ;
 
 attribute   ::= name "=" value ;
 
-value       ::= int | str | "TRUE" | "FALSE" ;
+value       ::= int | decimal | str | "TRUE" | "FALSE" ;
 
 name        ::= /[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*/ ;
 int         ::= [ "-" ] /[0-9]+/ ;
+decimal     ::= [ "-" ] /[0-9]+\.[0-9]+/ ;
 str         ::= /'[^']*'/ | /"[^"]*"/ ;
 ```
 
@@ -132,6 +133,7 @@ flowchart LR
 flowchart LR
     s(( )) --> n[name] --> e(( ))
     s --> i[int] --> e
+    s --> d[decimal] --> e
     s --> st[str] --> e
     s --> kw(["AND · OR · NOT · IN · BETWEEN"]) --> e
     s --> br(["( · ) · { · } · ,"]) --> e
@@ -186,6 +188,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     s(( )) --> i[int] --> e(( ))
+    s --> d[decimal] --> e
     s --> st[str] --> e
     s --> t(["TRUE"]) --> e
     s --> fa(["FALSE"]) --> e
@@ -247,6 +250,7 @@ The parts map as follows:
 | `document`    | `Document`, attributes in the order written                           |
 | `assignment`  | `Vec<KeyValue<&str>>`, attributes in the order written                |
 | `int`         | `Value::Integer`                                                  |
+| `decimal`     | `Value::Decimal`, its digits and places as written                |
 | `str`         | `Value::String`, without the quotes                               |
 
 A repeated key means different things in the two attribute lists:
@@ -258,21 +262,23 @@ A repeated key means different things in the two attribute lists:
 
 ### What `DESCRIBE` prints
 
-A space's schema gives each field one type, `integer`, `string` or
-`boolean`. It
+A space's schema gives each field one type, `integer`, `string`,
+`boolean` or `decimal(s)`, a decimal with `s` places, its scale: see the
+expression grammar's notes. It
 starts empty and grows as `INSERT`s name new fields; an `INSERT` that
 compares a field with values of another type is rejected. `DESCRIBE`
 prints the schema of the session's space, or of the space it names, with
 fields in name order:
 
 ```text
-default> INSERT city='NYC' AND age=25 MATCHING {id=3}
+default> INSERT city='NYC' AND age=25 AND price < 9.99 MATCHING {id=3}
 <<inserted
 default> DESCRIBE;
 <<{
     fields={
         age=(integer)
         city=(string)
+        price=(decimal(2))
     }
 }
 ```
@@ -296,11 +302,17 @@ space nothing has opened is an error, `no space named name`.
 - **Errors inside the expression** are command parse errors
   (`CommandError::Expr` for the expression grammar's own errors), with
   positions in the command.
-- **Values** are integers, strings and booleans (`TRUE`, `FALSE`). Sets such as `{1, 2}` can't be a
+- **Values** are integers, decimals, strings and booleans (`TRUE`, `FALSE`). Sets such as `{1, 2}` can't be a
   document or assignment value; repeat the field in an assignment instead.
 - **Integers** are non-negative decimal `i64` values. A literal that overflows
   `i64` is a parse error (`CommandError::IntegerOverflow`). `-` is only a
   token inside an expression.
+- **Decimals** are `[0-9]+\.[0-9]+`, with 18 digits and 18 places at most
+  (`CommandError::Decimal`): see the expression grammar's notes. On a
+  decimal field, an integer value is a decimal, so `MATCH {price=10}`
+  finds what `price = 10.0` matches, and a `MATCH` value with a nonzero
+  digit past the field's scale is an error. A document keeps its decimals
+  as written, places and all: `{price=12.50}` prints as `{price=12.50}`.
 - **Strings** are single- or double-quoted, with no escape sequences. A
   string can't contain its own quote, but may contain the other:
   `"it's"`, `'say "hi"'`.

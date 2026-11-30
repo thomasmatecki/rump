@@ -4,11 +4,13 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
 
+use crate::core::decimal::ScaleError;
 use crate::core::expr::error::ExprError;
 use crate::core::expr::normalize::MAX_DEPTH;
 use crate::core::request::FieldRef;
 use crate::core::schema::{FieldId, Schema, Type, TypeMismatch};
-use crate::core::term::Term;
+use crate::core::term::{Term, Unscalable};
+use crate::core::value::Value;
 
 /// An expression as parsed. Outside [`expr`](crate::core::expr), an
 /// expression is parsed or built with an [`ExprBuilder`], read (its
@@ -329,6 +331,16 @@ impl<K> BooleanExpr<K> {
     }
 }
 
+/// Why [`BooleanExpr::bind`] failed: the decimal field `field`, of scale
+/// `scale`, can't hold `value`, for the reason `error` gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BindError {
+    pub field: String,
+    pub scale: u8,
+    pub value: Value,
+    pub error: ScaleError,
+}
+
 impl BooleanExpr<FieldRef<String>> {
     /// The type of each field the terms by name compare with values,
     /// borrowed from the terms. A field compared only with `{}` gets no
@@ -353,26 +365,74 @@ impl BooleanExpr<FieldRef<String>> {
                 Entry::Vacant(e) => {
                     e.insert(ty);
                 }
-                Entry::Occupied(e) if *e.get() != ty => {
-                    return Err(mismatch(*e.get(), ty));
-                }
-                Entry::Occupied(_) => {}
+                // An integer term and a decimal one make a decimal field.
+                Entry::Occupied(mut e) => match e.get().join(ty) {
+                    Some(joined) => *e.get_mut() = joined,
+                    None => return Err(mismatch(*e.get(), ty)),
+                },
             }
         }
         Ok(fields)
     }
 
-    /// The same expression keyed by id: each field name replaced by its id
-    /// in `schema`, which has every name that a value types, and each id
-    /// kept. A name compared only with `{}` has none and gets
-    /// [`FieldId::UNTYPED`].
-    pub fn to_ids(self, schema: &Schema) -> BooleanExpr<FieldId> {
-        self.map_keys(|key| match key {
-            FieldRef::Name(name) => {
-                schema.id(&name).unwrap_or(FieldId::UNTYPED)
-            }
-            FieldRef::Id(id) => id,
-        })
+    /// The same expression keyed by id and bound to its fields' types: each
+    /// field name replaced by its id in `schema`, which has every name that
+    /// a value types, each id kept, and each term [bound](Term::bind) to its
+    /// field's type, so a decimal field's terms hold units of its scale. A
+    /// name compared only with `{}` has none and gets [`FieldId::UNTYPED`].
+    ///
+    /// Fails on a value that a decimal field can't hold: too large, or with
+    /// a nonzero digit past its scale.
+    pub fn bind(
+        self,
+        schema: &Schema,
+    ) -> Result<BooleanExpr<FieldId>, Box<BindError>> {
+        let ops = self
+            .ops
+            .into_iter()
+            .map(|op| match op {
+                Op::Term(term) => {
+                    let (id, ty) = match &term.key {
+                        FieldRef::Name(name) => schema
+                            .by_name(name)
+                            .map_or((FieldId::UNTYPED, None), |(id, ty)| {
+                                (id, Some(ty))
+                            }),
+                        FieldRef::Id(id) => {
+                            (*id, schema.by_id(*id).map(|(_, ty)| ty))
+                        }
+                    };
+                    let term = Term {
+                        key: id,
+                        negated: term.negated,
+                        values: term.values,
+                        ranges: term.ranges,
+                    };
+                    let Some(ty) = ty else {
+                        return Ok(Op::Term(term));
+                    };
+                    // The field has a type, so the schema names it.
+                    // Boxed, so each term's `Result` stays the size of
+                    // an `Op`: they're collected for every `INSERT`.
+                    let error = |Unscalable { value, error }| {
+                        Box::new(BindError {
+                            field: schema.by_id(id).map_or_else(
+                                || id.to_string(),
+                                |(name, _)| name.to_string(),
+                            ),
+                            scale: ty.scale().unwrap_or(0),
+                            value,
+                            error,
+                        })
+                    };
+                    term.bind(ty).map(Op::Term).map_err(error)
+                }
+                Op::Not => Ok(Op::Not),
+                Op::And(n) => Ok(Op::And(n)),
+                Op::Or(n) => Ok(Op::Or(n)),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(BooleanExpr { ops })
     }
 }
 

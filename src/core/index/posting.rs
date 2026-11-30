@@ -141,23 +141,33 @@ pub(super) struct PostingKeyRef<'a, K> {
 
 const _: () = assert!(size_of::<PostingKeyRef<'_, u32>>() == 32);
 
-/// A value as the index keys it: a string or an integer, with a boolean as
-/// `0` or `1`. Converted from a [`ValueRef`] once, where a value enters the
-/// index, so the hot path passes this rather than the `ValueRef`.
+/// A value as the index keys it: a string, or an `i64` whatever the field's
+/// type, which the index only compares and hashes:
+///
+/// | Field type | `I64` holds                                         |
+/// |------------|-----------------------------------------------------|
+/// | integer    | the integer                                         |
+/// | boolean    | `0` or `1`                                          |
+/// | decimal    | units of its scale: `12.5` on `decimal(2)` is `1250` |
+/// | any range  | a block's prefix, at its shift                      |
+///
+/// Converted from a [`ValueRef`] once, where a value enters the index, so
+/// the hot path passes this rather than the `ValueRef`.
 ///
 /// Two variants fit in 16 bytes, the string's null pointer marking an
-/// integer, so it's passed in two registers. [`ValueRef`]'s third variant
+/// `I64`, so it's passed in two registers. [`ValueRef`]'s third variant
 /// needs a tag of its own, which makes it 24 bytes, passed through memory:
 /// with it in the hot path, building an index took 40% longer.
 ///
-/// A boolean can't meet an integer it equals, because posting keys are per
-/// field and a field has one type: a space rejects an `INSERT` or
-/// `MATCH` value of another type before it reaches the index. Code that indexes
-/// without a space's schema must keep each key's values to one type.
+/// A boolean, or a decimal's units, can't meet an integer it equals,
+/// because posting keys are per field and a field has one type: a space
+/// rejects an `INSERT` or `MATCH` value of another type before it reaches
+/// the index. Code that indexes without a space's schema must keep each
+/// key's values to one type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum IndexValueRef<'a> {
     String(&'a str),
-    Integer(i64),
+    I64(i64),
 }
 
 const _: () = assert!(size_of::<IndexValueRef<'_>>() == 16);
@@ -167,8 +177,12 @@ impl<'a> From<ValueRef<'a>> for IndexValueRef<'a> {
     fn from(value: ValueRef<'a>) -> Self {
         match value {
             ValueRef::String(s) => IndexValueRef::String(s),
-            ValueRef::Integer(i) => IndexValueRef::Integer(i),
-            ValueRef::Boolean(b) => IndexValueRef::Integer(i64::from(b)),
+            ValueRef::Integer(i) => IndexValueRef::I64(i),
+            ValueRef::Boolean(b) => IndexValueRef::I64(i64::from(b)),
+            // A space binds a decimal field's values to units of its scale
+            // before they get here. Without one there's no scale: this
+            // keeps equal decimals one key, for code that indexes so.
+            ValueRef::Decimal(d) => IndexValueRef::I64(d.key().0),
         }
     }
 }
@@ -178,7 +192,7 @@ impl IndexValueRef<'_> {
     pub(super) fn to_owned(self) -> IndexValue {
         match self {
             IndexValueRef::String(s) => IndexValue::String(s.to_string()),
-            IndexValueRef::Integer(i) => IndexValue::Integer(i),
+            IndexValueRef::I64(i) => IndexValue::I64(i),
         }
     }
 }
@@ -188,7 +202,7 @@ impl IndexValueRef<'_> {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum IndexValue {
     String(String),
-    Integer(i64),
+    I64(i64),
 }
 
 impl IndexValue {
@@ -196,7 +210,7 @@ impl IndexValue {
     pub(super) fn as_ref(&self) -> IndexValueRef<'_> {
         match self {
             IndexValue::String(s) => IndexValueRef::String(s),
-            IndexValue::Integer(i) => IndexValueRef::Integer(*i),
+            IndexValue::I64(i) => IndexValueRef::I64(*i),
         }
     }
 }

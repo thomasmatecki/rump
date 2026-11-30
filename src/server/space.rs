@@ -9,12 +9,14 @@ use std::sync::RwLockWriteGuard;
 use tracing::debug;
 
 use crate::core::assignment::KeyValue;
+use crate::core::decimal::{ScaleError, integer_at_scale};
 use crate::core::document::Document;
-use crate::core::expr::ast::BooleanExpr;
+use crate::core::expr::ast::{BindError, BooleanExpr};
 use crate::core::request::{FieldRef, Request};
 use crate::core::schema::{
     Described, Field, FieldId, Schema, Type, TypeMismatch,
 };
+use crate::core::value::ValueRef;
 use crate::server::engine::IdAssignment;
 
 use super::engine::{DnfEngine, Engine, InvalidExpression, Response};
@@ -63,6 +65,18 @@ pub enum ExecuteError {
     /// A `MATCH` or `INSERT` used an id past the end of the schema.
     #[error("no field with id {}", .0.get())]
     UnknownField(FieldId),
+    /// A value too large for the decimal field it was given to, in units of
+    /// its scale.
+    #[error("{value} is too large for decimal field {field}")]
+    TooLargeForDecimal { field: String, value: String },
+    /// A decimal with a nonzero digit past the scale of the field it was
+    /// given to, which no value of the field can equal.
+    #[error("{value} has more places than decimal field {field}'s {scale}")]
+    TooPrecise {
+        field: String,
+        value: String,
+        scale: u8,
+    },
 }
 
 impl<E: Engine> Space<E> {
@@ -182,7 +196,7 @@ impl<E: Engine> Space<E> {
         self.check_ids(&expr, epoch, &read_schema)?;
         let new = read_schema.additions(&fields)?;
         if new.is_empty() {
-            return Ok((expr.to_ids(&read_schema), Vec::new()));
+            return Ok((expr.bind(&read_schema)?, Vec::new()));
         }
         debug!(fields = ?new, "adding new fields");
         drop(read_schema);
@@ -196,7 +210,7 @@ impl<E: Engine> Space<E> {
             .iter()
             .filter_map(|&(name, _)| write_schema.field(name))
             .collect();
-        Ok((expr.to_ids(&write_schema), added))
+        Ok((expr.bind(&write_schema)?, added))
     }
 
     /// Checks `expr`'s terms by id: that `epoch` is this space's, that
@@ -225,7 +239,7 @@ impl<E: Engine> Space<E> {
                 actual,
             };
             match term.ty().map_err(|d| mismatch(d.first, d.other))? {
-                Some(actual) if actual != expected => {
+                Some(actual) if !expected.accepts(actual) => {
                     return Err(mismatch(expected, actual).into());
                 }
                 Some(_) | None => {}
@@ -289,7 +303,7 @@ fn typed<'a, K>(
     kv: &KeyValue<'a, K>,
 ) -> Result<KeyValue<'a, FieldId>, ExecuteError> {
     let actual = kv.value.ty();
-    if expected != actual {
+    if !expected.accepts(actual) {
         debug!(
             field = %name,
             expected = ?expected,
@@ -303,10 +317,55 @@ fn typed<'a, K>(
         }
         .into());
     }
+    // A decimal field's values are units of its scale, as its terms are.
+    let Some(scale) = expected.scale() else {
+        return Ok(KeyValue {
+            key: id,
+            value: kv.value,
+        });
+    };
+    let units = match kv.value {
+        ValueRef::Decimal(d) => d.at_scale(scale),
+        ValueRef::Integer(i) => {
+            integer_at_scale(i, scale).ok_or(ScaleError::TooLarge)
+        }
+        value => {
+            return Ok(KeyValue { key: id, value });
+        }
+    };
+    let units = units.map_err(|error| {
+        unscalable(name.to_string(), scale, kv.value.to_string(), error)
+    })?;
     Ok(KeyValue {
         key: id,
-        value: kv.value,
+        value: ValueRef::Integer(units),
     })
+}
+
+/// The error for `value` on the decimal field `field` of scale `scale`.
+fn unscalable(
+    field: String,
+    scale: u8,
+    value: String,
+    error: ScaleError,
+) -> ExecuteError {
+    match error {
+        ScaleError::TooLarge => {
+            ExecuteError::TooLargeForDecimal { field, value }
+        }
+        ScaleError::TooPrecise => ExecuteError::TooPrecise {
+            field,
+            value,
+            scale,
+        },
+    }
+}
+
+impl From<Box<BindError>> for ExecuteError {
+    fn from(e: Box<BindError>) -> Self {
+        let e = *e;
+        unscalable(e.field, e.scale, e.value.to_string(), e.error)
+    }
 }
 
 #[cfg(test)]
@@ -580,5 +639,93 @@ mod tests {
             run(&space, "INSERT done = 1 MATCHING {id=3}"),
             "error: field done is boolean, not integer",
         );
+    }
+
+    /// `units` of `10^-places` as a decimal literal: `-1250` at 2 places
+    /// is `-12.50`.
+    fn written(units: i64, places: u32) -> String {
+        let (sign, abs) =
+            (if units < 0 { "-" } else { "" }, units.unsigned_abs());
+        let unit = 10_u64.pow(places);
+        format!(
+            "{sign}{}.{:0width$}",
+            abs / unit,
+            abs % unit,
+            width = places as usize
+        )
+    }
+
+    /// A number as written, and its value in millionths: an integer, or a
+    /// decimal of 1 to 6 places, so past the field's scale about half the
+    /// time, and a bound then rounds.
+    fn literal() -> impl proptest::strategy::Strategy<Value = (String, i128)> {
+        use proptest::prelude::*;
+        prop_oneof![
+            (-20_i64..=20)
+                .prop_map(|i| (i.to_string(), i128::from(i) * 1_000_000)),
+            (-20_000_000_i64..=20_000_000, 1_u32..=6).prop_map(
+                |(n, places)| {
+                    // `n` millionths at `places` places, toward zero to fit.
+                    let unit = 10_i64.pow(6 - places);
+                    let units = n / unit;
+                    (written(units, places), i128::from(units * unit))
+                }
+            ),
+        ]
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(2_000))]
+
+        /// On a decimal field of any scale from 1 to 4, a comparison with
+        /// an integer or a decimal bound, of up to 6 places, matches
+        /// exactly the values it holds for as numbers, and so does
+        /// `BETWEEN`: bounds scale and round to the field's scale the way
+        /// that keeps their meaning.
+        #[test]
+        fn decimal_comparisons_agree_with_arithmetic(
+            scale in 1_u32..=4,
+            op in proptest::sample::select(vec!["<", "<=", ">", ">=", "BETWEEN"]),
+            a in literal(),
+            b in literal(),
+            uniform in -20_000_000_i64..=20_000_000,
+            near in proptest::bool::weighted(0.8),
+            near_hi in proptest::bool::ANY,
+            offset in proptest::prop_oneof![-3_i64..=3, -15_000_i64..=15_000],
+        ) {
+            // `BETWEEN` low end first, so it's seldom empty.
+            let ((lo, lo_value), (hi, hi_value)) =
+                if op == "BETWEEN" && a.1 > b.1 { (b, a) } else { (a, b) };
+            // In units of the field's scale: mostly a few units from a
+            // bound, where scaling and rounding decide the answer.
+            let per_unit = 10_i64.pow(6 - scale);
+            let bound = if near_hi && op == "BETWEEN" { hi_value } else { lo_value };
+            let units = if near {
+                (bound as i64).div_euclid(per_unit) + offset
+            } else {
+                uniform / per_unit
+            };
+            let space = Space::new("s", DnfEngine::new());
+            // The first value sets the field's scale.
+            let first = written(-999 * 10_i64.pow(scale), scale);
+            run(&space, &format!("INSERT price = {first} MATCHING {{id=0}}"));
+            let clause = match op {
+                "BETWEEN" => format!("price BETWEEN {lo} AND {hi}"),
+                op => format!("price {op} {lo}"),
+            };
+            let inserted = run(&space, &format!("INSERT {clause} MATCHING {{id=1}}"));
+            proptest::prop_assert_eq!(&inserted, "<<inserted", "{}", clause);
+            let value = written(units, scale);
+            let found = run(&space, &format!("MATCH {{price={value}}}"));
+            let v = i128::from(units) * i128::from(per_unit);
+            let holds = match op {
+                "<" => v < lo_value,
+                "<=" => v <= lo_value,
+                ">" => v > lo_value,
+                ">=" => v >= lo_value,
+                _ => lo_value <= v && v <= hi_value,
+            };
+            proptest::prop_assert_eq!(found.contains("id=1"), holds, "{} with {} at scale {}", clause, value, scale);
+        }
     }
 }

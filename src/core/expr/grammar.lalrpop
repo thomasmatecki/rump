@@ -8,7 +8,7 @@ use crate::core::lexer::Tok;
 use crate::core::value::Value;
 use crate::core::expr::ast::BooleanExpr;
 use crate::core::expr::error::ExprError;
-use crate::core::expr::{between_term, comparison_term};
+use crate::core::expr::{between_term, comparison_term, member, members, Literal};
 use crate::core::term::{Comparison, Term};
 
 // `expr` is the expression being built. The rules below append to it in
@@ -43,6 +43,7 @@ extern {
         "-" => Tok::Minus,
         Ident => Tok::Ident(<&'input str>),
         IntLit => Tok::Int(<&'input str>),
+        DecLit => Tok::Decimal(<&'input str>),
         StrLit => Tok::Str(<&'input str>),
     }
 }
@@ -94,10 +95,10 @@ Primary: () = {
 ///   | Field "NOT" "IN" ValueSet
 ///   | Field EqOp Values
 ///   | Values EqOp Field
-///   | Field CmpOp Int
-///   | Int CmpOp Field
-///   | Field "BETWEEN" Int "AND" Int
-///   | Field "NOT" "BETWEEN" Int "AND" Int
+///   | Field CmpOp Number
+///   | Number CmpOp Field
+///   | Field "BETWEEN" Number "AND" Number
+///   | Field "NOT" "BETWEEN" Number "AND" Number
 ///   | Field
 ///
 /// Only a field compared with values forms a term, so the field
@@ -166,12 +167,19 @@ CmpOp: Comparison = {
 ///
 /// A single value is a one-element set.
 Values: Vec<Value> = {
-    Value => vec![<>],
+    <v:Value> =>? Ok(vec![member(v)?]),
     ValueSet,
 };
 
 /// ::= "{" (Value ("," Value)* ","?)? "}"
-ValueSet: Vec<Value> = "{" <Comma<Value>> "}";
+///
+/// A decimal member is kept as written: binding to its field fails if it has
+/// a nonzero digit past the field's scale, since no value can equal it.
+ValueSet: Vec<Value> = "{" <vs:Comma<Member>> "}" =>? members(vs);
+
+/// A `Value` as a set's member, converted as the parser reduces it rather
+/// than collected first: one vector per set.
+Member: Value = <v:Value> =>? member(v);
 
 /// ::= (T ("," T)* ","?)?
 Comma<T>: Vec<T> = {
@@ -185,13 +193,22 @@ Comma<T>: Vec<T> = {
 /// isn't a keyword
 Field: String = <symbol:Ident> => symbol.to_string();
 
-/// ::= Int | Str | "TRUE" | "FALSE"
-Value: Value = {
-    Int => Value::Integer(<>),
-    Str => Value::String(<>),
-    "TRUE" => Value::Boolean(true),
-    "FALSE" => Value::Boolean(false),
+/// ::= Number | Str | "TRUE" | "FALSE"
+///
+/// As written: a set's member and a comparison's bound treat a decimal
+/// differently (see `Literal`).
+Value: Literal<'input> = {
+    Int => Literal::Value(Value::Integer(<>)),
+    <d:DecLit> => Literal::Decimal { negative: false, digits: d },
+    "-" <d:DecLit> => Literal::Decimal { negative: true, digits: d },
+    Str => Literal::Value(Value::String(<>)),
+    "TRUE" => Literal::Value(Value::Boolean(true)),
+    "FALSE" => Literal::Value(Value::Boolean(false)),
 };
+
+// Number ::= Int | "-"? DecLit, with DecLit `[0-9]+\.[0-9]+`: `12.5`,
+// `-0.25`, kept as written, up to 18 digits and places. Binding rounds a
+// comparison's bound to the field's scale the way that keeps its meaning.
 
 /// ::= "-"? IntLit, with IntLit `[0-9]+`
 ///
