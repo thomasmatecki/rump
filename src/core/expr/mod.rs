@@ -13,7 +13,7 @@ use std::cell::RefCell;
 
 use lalrpop_util::{ParseError, lalrpop_mod};
 
-use crate::core::decimal::{Decimal, DecimalError, Rounded};
+use crate::core::decimal::{Decimal, DecimalError};
 use crate::core::expr::error::ExprError;
 use crate::core::lexer::{EXPR_KEYWORDS, Lexer, Tok};
 use crate::core::term::{Comparison, Term};
@@ -34,8 +34,8 @@ lalrpop_mod!(
 pub type Error<'i> = ParseError<usize, Tok<'i>, ExprError>;
 
 /// A value as the grammar reads it, before it knows what the value is for:
-/// a member of a set must be exact, but a comparison's bound rounds a
-/// decimal with more places than the scale. See [`Rounded`].
+/// a set's member or a comparison's bound. A decimal is kept as written
+/// either way; binding to a field decides whether its places fit.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal<'i> {
     Value(Value),
@@ -47,7 +47,7 @@ pub enum Literal<'i> {
 }
 
 impl Literal<'_> {
-    /// As a member of a set: a decimal must be exact.
+    /// As a member of a set. Fails on a decimal of more than 18 digits.
     fn into_value<'i>(self) -> Result<Value, Error<'i>> {
         match self {
             Literal::Value(v) => Ok(v),
@@ -59,20 +59,17 @@ impl Literal<'_> {
         }
     }
 
-    /// As an ordering comparison's bound: an integer, or a decimal rounded
-    /// both ways. Fails quoting `clause` on a string or a boolean.
+    /// As an ordering comparison's bound: an integer or a decimal. Fails
+    /// quoting `clause` on a string or a boolean.
     fn into_bound<'i>(self, clause: &str) -> Result<Bound, Error<'i>> {
         match self {
             Literal::Value(Value::Integer(i)) => Ok(Bound::Integer(i)),
             Literal::Decimal { negative, digits } => {
-                Rounded::parse_signed(negative, digits)
+                Decimal::parse_signed(negative, digits)
                     .map(Bound::Decimal)
                     .map_err(decimal_error)
             }
-            Literal::Value(Value::Decimal(d)) => Ok(Bound::Decimal(Rounded {
-                floor: d.micros(),
-                ceil: d.micros(),
-            })),
+            Literal::Value(Value::Decimal(d)) => Ok(Bound::Decimal(d)),
             Literal::Value(Value::String(_)) => Err(ParseError::User {
                 error: ExprError::CannotOrderString(clause.to_string()),
             }),
@@ -86,22 +83,15 @@ impl Literal<'_> {
 /// An ordering comparison's bound.
 enum Bound {
     Integer(i64),
-    Decimal(Rounded),
+    Decimal(Decimal),
 }
 
 impl Bound {
-    /// As millionths, for a `BETWEEN` with a decimal at its other end.
-    fn rounded<'i>(self) -> Result<Rounded, Error<'i>> {
+    /// As a decimal, for a `BETWEEN` with a decimal at its other end.
+    fn decimal(self) -> Decimal {
         match self {
-            Bound::Decimal(r) => Ok(r),
-            Bound::Integer(i) => Decimal::from_integer(i)
-                .map(|d| Rounded {
-                    floor: d.micros(),
-                    ceil: d.micros(),
-                })
-                .ok_or_else(|| {
-                    decimal_error(DecimalError::OutOfRange(i.to_string()))
-                }),
+            Bound::Decimal(d) => d,
+            Bound::Integer(i) => Decimal::from_integer(i),
         }
     }
 }
@@ -112,7 +102,7 @@ fn decimal_error<'i>(error: DecimalError) -> Error<'i> {
     }
 }
 
-/// `literal` as a set's member, for the grammar: a decimal must be exact.
+/// `literal` as a set's member, for the grammar.
 fn member<'i>(literal: Literal<'_>) -> Result<Value, Error<'i>> {
     literal.into_value()
 }
@@ -125,10 +115,7 @@ fn members<'i>(mut values: Vec<Value>) -> Result<Vec<Value>, Error<'i>> {
     if values.iter().any(|v| matches!(v, Value::Decimal(_))) {
         for v in &mut values {
             if let Value::Integer(i) = *v {
-                let d = Decimal::from_integer(i).ok_or_else(|| {
-                    decimal_error(DecimalError::OutOfRange(i.to_string()))
-                })?;
-                *v = Value::Decimal(d);
+                *v = Value::Decimal(Decimal::from_integer(i));
             }
         }
     }
@@ -152,7 +139,10 @@ fn comparison_term<'i>(
 
 /// `field BETWEEN lo AND hi` (`NOT BETWEEN` when `negated`) as a term, for
 /// the grammar, or an error if a bound isn't a number. With a decimal at
-/// either end, both are decimals. `clause` is the clause as written.
+/// either end, both are decimals, at the larger of their places:
+/// `BETWEEN 9 AND 9.75` is `BETWEEN 9.00 AND 9.75`. Fails if that leaves
+/// an end with more than an `i64` of digits. `clause` is the clause as
+/// written.
 fn between_term<'i>(
     field: String,
     negated: bool,
@@ -165,7 +155,19 @@ fn between_term<'i>(
             Term::between(field, negated, lo, hi)
         }
         (lo, hi) => {
-            Term::between_decimal(field, negated, lo.rounded()?, hi.rounded()?)
+            let (lo, hi) = (lo.decimal(), hi.decimal());
+            let places = lo.places().max(hi.places());
+            let at_places = |d: Decimal| {
+                d.with_places(places).ok_or_else(|| {
+                    decimal_error(DecimalError::OutOfRange(d.to_string()))
+                })
+            };
+            Term::between_decimal(
+                field,
+                negated,
+                at_places(lo)?,
+                at_places(hi)?,
+            )
         }
     })
 }

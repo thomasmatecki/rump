@@ -17,8 +17,9 @@ pub enum Value {
     Integer(i64),
     /// `TRUE` or `FALSE`.
     Boolean(bool),
-    /// `12.5`. Only until it's bound to a field: the index stores a
-    /// decimal field's values as their millionths, `Integer`s.
+    /// `12.5`, as written. In a document it stays one; in a term or a
+    /// `MATCH` only until it's bound to a field: the index stores a decimal
+    /// field's values as `Integer`s, in units of its scale.
     Decimal(Decimal),
 }
 
@@ -67,9 +68,12 @@ impl Hash for ValueRef<'_> {
                 state.write_u8(2);
                 state.write_u8(u8::from(b));
             }
+            // By value, as `Decimal`'s equality: `12.5` and `12.50` alike.
             ValueRef::Decimal(d) => {
+                let (digits, places) = d.key();
                 state.write_u8(3);
-                state.write_i64(d.micros());
+                state.write_i64(digits);
+                state.write_u8(places);
             }
         }
     }
@@ -81,7 +85,8 @@ impl ValueRef<'_> {
             ValueRef::String(_) => Type::String,
             ValueRef::Integer(_) => Type::Integer,
             ValueRef::Boolean(_) => Type::Boolean,
-            ValueRef::Decimal(_) => Type::Decimal,
+            // Its own places, as a scale: the field it adds needs them.
+            ValueRef::Decimal(d) => Type::Decimal { scale: d.places() },
         }
     }
 }
@@ -122,7 +127,7 @@ impl ValueRef<'_> {
 }
 
 /// Renders in query syntax: strings single-quoted, booleans as `TRUE` and
-/// `FALSE`, decimals in canonical form (`12.5`, `10.0`).
+/// `FALSE`, decimals as written (`12.5`, `12.50`).
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_ref().fmt(f)

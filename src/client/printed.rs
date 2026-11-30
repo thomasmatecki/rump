@@ -30,10 +30,12 @@ impl fmt::Display for Printed<'_> {
             writeln!(f, "    fields={{")?;
             for a in fields {
                 let ty = match a.kind() {
-                    wire::FieldType::Integer => "integer",
-                    wire::FieldType::Boolean => "boolean",
-                    wire::FieldType::Decimal => "decimal",
-                    _ => "string",
+                    wire::FieldType::Integer => "integer".to_string(),
+                    wire::FieldType::Boolean => "boolean".to_string(),
+                    wire::FieldType::Decimal => {
+                        format!("decimal({})", a.scale())
+                    }
+                    _ => "string".to_string(),
                 };
                 writeln!(f, "        {}=({ty})", a.name())?;
             }
@@ -65,8 +67,11 @@ impl fmt::Display for PrintedDocument<'_> {
                 ValueRef::String(s)
             } else if let Some(b) = attribute.bool() {
                 ValueRef::Boolean(b)
-            } else if let Some(d) = attribute.decimal() {
-                ValueRef::Decimal(Decimal::from_micros(d))
+            } else if let Some(d) = attribute
+                .decimal()
+                .and_then(|d| Decimal::new(d.digits(), d.places()))
+            {
+                ValueRef::Decimal(d)
             } else {
                 return write!(f, "{}=?", attribute.key());
             };

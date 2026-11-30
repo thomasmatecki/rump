@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::core::decimal::{Decimal, Rounded, UNIT};
+use crate::core::decimal::{Decimal, ScaleError, integer_at_scale};
 use crate::core::schema::{DifferingTypes, Type};
 use crate::core::value::{Value, ValueRef};
 
@@ -19,10 +19,13 @@ pub struct Term<K = String> {
     pub ranges: Vec<Interval>,
 }
 
-/// Why [`Term::bind`] failed: an integer, in a set or a `MATCH`, that a
-/// decimal field can't hold (more than about 9.2 × 10¹²).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TooLargeForDecimal(pub i64);
+/// Why [`Term::bind`] failed: a value in the set that the decimal field
+/// can't hold, with a nonzero digit past its scale or too large for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unscalable {
+    pub value: Value,
+    pub error: ScaleError,
+}
 
 impl Term {
     /// Takes the key by value, so a caller that owns a `String` (the
@@ -61,16 +64,16 @@ impl Term {
         term
     }
 
-    /// `key op value` for a decimal `value`, rounded the way that keeps the
-    /// comparison's meaning, in millionths: `price < 9.99` is
-    /// `price ∈ [MIN, 9.989999]`.
+    /// `key op value` for a decimal `value`, kept as written until it's
+    /// bound to a field, whose scale decides how it rounds: `price < 9.995`
+    /// binds to `price ∈ [MIN, 9.99]` on a field of scale 2.
     pub fn compare_decimal(
         key: impl Into<String>,
         op: Comparison,
-        value: Rounded,
+        value: Decimal,
     ) -> Self {
         let mut term = Self::is_in(key, Vec::new());
-        term.ranges.extend(op.decimal_interval(value));
+        term.ranges.push(op.decimal_interval(value));
         term
     }
 
@@ -86,15 +89,19 @@ impl Term {
         Self::new(key, negated, Vec::new(), ranges)
     }
 
-    /// `key BETWEEN lo AND hi` with decimal bounds, each rounded inward:
-    /// `[lo.ceil, hi.floor]` in millionths.
+    /// `key BETWEEN lo AND hi` with decimal bounds of the same places,
+    /// kept as written until it's bound to a field, which rounds each end
+    /// inward to its scale. With `lo > hi` it's `key ∈ {}`.
     pub fn between_decimal(
         key: impl Into<String>,
         negated: bool,
-        lo: Rounded,
-        hi: Rounded,
+        lo: Decimal,
+        hi: Decimal,
     ) -> Self {
-        let ranges = Interval::micros(lo.ceil, hi.floor).into_iter().collect();
+        debug_assert_eq!(lo.places(), hi.places());
+        let ranges = Interval::decimal(lo.digits(), hi.digits(), lo.places())
+            .into_iter()
+            .collect();
         Self::new(key, negated, Vec::new(), ranges)
     }
 }
@@ -124,25 +131,35 @@ impl<K> Term<K> {
 
     /// The term as its field of type `field` stores it, once the schema has
     /// checked that the field [accepts](Type::accepts) its values. On a
-    /// decimal field that's millionths, as `Integer`s: values scaled, and
-    /// each range's ends resolved as [`Scale`] says, so the index only
-    /// ever sees integers. On an integer field, each range is closed.
+    /// decimal field that's units of its scale, as `Integer`s: values
+    /// scaled, and each range's ends resolved as [`Scale`] says, so the
+    /// index only ever sees integers. On an integer field, each range is
+    /// closed.
     ///
-    /// Fails on an integer value a decimal field can't hold. A range past
-    /// what one can hold is cut to fit, or dropped if nothing is left.
-    pub fn bind(self, field: Type) -> Result<Self, TooLargeForDecimal> {
+    /// Fails on a value a decimal field can't hold: one with a nonzero
+    /// digit past its scale, which no stored value can equal, or too large.
+    /// A range past what one can hold is cut to fit, or dropped if nothing
+    /// is left.
+    pub fn bind(self, field: Type) -> Result<Self, Unscalable> {
         // In place: binding runs on every term of every `INSERT`.
         let mut term = self;
-        if field == Type::Decimal {
+        if let Some(scale) = field.scale() {
             for v in &mut term.values {
-                match *v {
+                let units = match *v {
                     Value::Integer(i) => {
-                        let d = Decimal::from_integer(i)
-                            .ok_or(TooLargeForDecimal(i))?;
-                        *v = Value::Integer(d.micros());
+                        integer_at_scale(i, scale).ok_or(ScaleError::TooLarge)
                     }
-                    Value::Decimal(d) => *v = Value::Integer(d.micros()),
-                    _ => {}
+                    Value::Decimal(d) => d.at_scale(scale),
+                    _ => continue,
+                };
+                match units {
+                    Ok(units) => *v = Value::Integer(units),
+                    Err(error) => {
+                        return Err(Unscalable {
+                            value: v.clone(),
+                            error,
+                        });
+                    }
                 }
             }
         }
@@ -214,34 +231,48 @@ impl Comparison {
         }
     }
 
-    /// The millionths `x` with `x op value`, `value` rounded down or up as
-    /// keeps the comparison's meaning, or `None` if there are none.
-    fn decimal_interval(self, value: Rounded) -> Option<Interval> {
-        match self {
-            Comparison::Lt => {
-                Interval::micros(i64::MIN, value.ceil.checked_sub(1)?)
-            }
-            Comparison::Le => Interval::micros(i64::MIN, value.floor),
-            Comparison::Gt => {
-                Interval::micros(value.floor.checked_add(1)?, i64::MAX)
-            }
-            Comparison::Ge => Interval::micros(value.ceil, i64::MAX),
+    /// The decimals `x` with `x op value`, `value` as written and a strict
+    /// comparison's end open, for binding to round at the field's scale.
+    fn decimal_interval(self, value: Decimal) -> Interval {
+        let (v, places) = (value.digits(), value.places());
+        let (lo, hi, open_lo, open_hi) = match self {
+            Comparison::Lt => (i64::MIN, v, false, true),
+            Comparison::Le => (i64::MIN, v, false, false),
+            Comparison::Gt => (v, i64::MAX, true, false),
+            Comparison::Ge => (v, i64::MAX, false, false),
+        };
+        Interval {
+            lo,
+            hi,
+            scale: Scale::Decimal {
+                places,
+                open_lo,
+                open_hi,
+            },
         }
     }
 }
 
 /// How an [`Interval`]'s ends were written, which decides what they mean
-/// on a decimal field. [`Term::bind`] resolves it once the field's type is
-/// known, after which every interval is closed integers.
+/// on a decimal field. [`Term::bind`] resolves it once the field's type and
+/// scale are known, after which every interval is closed integers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scale {
     /// Integers. An open end came from a strict comparison: `x > 9` is
     /// `[10, +∞)` with `lo` open, the same integers as `x >= 10`, but on a
-    /// decimal field it binds to `[9.000001, +∞)`, not `[10.0, +∞)`.
+    /// decimal field of scale 2 it binds to `[9.01, +∞)`, not `[10.00, +∞)`.
     Integer { open_lo: bool, open_hi: bool },
-    /// Millionths, from decimal bounds, already rounded: `x > 9.5` is
-    /// `[9.500001, +∞)`.
-    Micros,
+    /// Decimal bounds as written, each end the digits of a decimal of
+    /// `places` places, and open if from a strict comparison: `x > 9.5` is
+    /// `95` open at 1 place. Binding rounds each end inward to the field's
+    /// scale: `x > 9.5` is `[9.51, +∞)` at scale 2, `x > 9.55` at scale 1
+    /// is `[9.6, +∞)`. An infinite end is `MIN` or `MAX`, which no 18-digit
+    /// decimal's digits reach.
+    Decimal {
+        places: u8,
+        open_lo: bool,
+        open_hi: bool,
+    },
 }
 
 impl Default for Scale {
@@ -268,12 +299,17 @@ impl Interval {
         (lo <= hi).then(|| Self::closed(lo, hi))
     }
 
-    /// Millionths, or `None` if `lo > hi`.
-    pub fn micros(lo: i64, hi: i64) -> Option<Self> {
+    /// Closed decimal ends, the digits of decimals of `places` places, or
+    /// `None` if `lo > hi`.
+    pub fn decimal(lo: i64, hi: i64, places: u8) -> Option<Self> {
         (lo <= hi).then_some(Self {
             lo,
             hi,
-            scale: Scale::Micros,
+            scale: Scale::Decimal {
+                places,
+                open_lo: false,
+                open_hi: false,
+            },
         })
     }
 
@@ -295,39 +331,73 @@ impl Interval {
         Self { scale, ..self }
     }
 
-    /// The type of what it holds: decimals if its bounds were.
+    /// The type of what it holds: decimals of its bounds' places if they
+    /// were decimals.
     fn ty(self) -> Type {
         match self.scale {
             Scale::Integer { .. } => Type::Integer,
-            Scale::Micros => Type::Decimal,
+            Scale::Decimal { places, .. } => Type::Decimal { scale: places },
         }
     }
 
-    /// As closed integers on a field of type `field`: millionths on a
-    /// decimal field, scaling an integer end, `lo · 10⁶`, or just past it
-    /// if open, `(lo - 1) · 10⁶ + 1`. An infinite end stays infinite.
-    /// `None` if nothing a decimal can hold is left.
+    /// As closed integers on a field of type `field`, in units of its
+    /// scale, 0 for any field but a decimal one. Each end is a bound `b`,
+    /// rounded inward: a closed low end is the least unit at or above `b`,
+    /// an open one the least above it, and the high end likewise down. So
+    /// `x > 9` at scale 2 is `[9.01, +∞)`, and `x <= 9.555` at scale 2 is
+    /// `(-∞, 9.55]`. An infinite end stays infinite. `None` if nothing the
+    /// field can hold is left.
     fn bind(self, field: Type) -> Option<Self> {
-        let Scale::Integer { open_lo, open_hi } = self.scale else {
-            return Some(Self::closed(self.lo, self.hi));
+        let scale = match (field.scale(), self.scale) {
+            // Integers on an integer field: the ends are already the
+            // integers they admit. Most ranges, so no arithmetic.
+            (None, Scale::Integer { .. }) => {
+                return Some(Self::closed(self.lo, self.hi));
+            }
+            (scale, _) => scale.unwrap_or(0),
         };
-        if field != Type::Decimal {
-            return Some(Self::closed(self.lo, self.hi));
-        }
-        let unit = i128::from(UNIT);
-        let (lo, hi) = (i128::from(self.lo), i128::from(self.hi));
+        // Each end as the bound it was written as, `num / 10^places`: an
+        // open integer end was stored one past its bound.
+        let (places, open_lo, open_hi, lo, hi) = match self.scale {
+            Scale::Integer { open_lo, open_hi } => (
+                0,
+                open_lo,
+                open_hi,
+                i128::from(self.lo) - i128::from(open_lo),
+                i128::from(self.hi) + i128::from(open_hi),
+            ),
+            Scale::Decimal {
+                places,
+                open_lo,
+                open_hi,
+            } => (places, open_lo, open_hi, self.lo.into(), self.hi.into()),
+        };
+        // `num / 10^places` in units of `10^-scale`, as floor and ceiling.
+        let rounded = |num: i128| {
+            let (num, den) = if scale >= places {
+                (num * 10_i128.pow(u32::from(scale - places)), 1)
+            } else {
+                (num, 10_i128.pow(u32::from(places - scale)))
+            };
+            let floor = num.div_euclid(den);
+            (floor, floor + i128::from(num.rem_euclid(den) != 0))
+        };
         let lo = match self.lo {
-            i64::MIN => lo,
-            _ if open_lo => (lo - 1) * unit + 1,
-            _ => lo * unit,
+            i64::MIN => i128::from(i64::MIN),
+            _ => match rounded(lo) {
+                (floor, _) if open_lo => floor + 1,
+                (_, ceil) => ceil,
+            },
         };
         let hi = match self.hi {
-            i64::MAX => hi,
-            _ if open_hi => (hi + 1) * unit - 1,
-            _ => hi * unit,
+            i64::MAX => i128::from(i64::MAX),
+            _ => match rounded(hi) {
+                (_, ceil) if open_hi => ceil - 1,
+                (floor, _) => floor,
+            },
         };
         let fit = |v: i128| v.clamp(i64::MIN.into(), i64::MAX.into()) as i64;
-        (lo <= i64::MAX.into() && hi >= i64::MIN.into())
+        (lo <= hi && lo <= i64::MAX.into() && hi >= i64::MIN.into())
             .then(|| Self::closed(fit(lo), fit(hi)))
     }
 
@@ -351,15 +421,18 @@ impl Interval {
 
 /// `[21, 29]`; an end at `MIN` or `MAX` prints as an infinity, `[21, +∞)`.
 /// An open end prints as its comparison's bound, `(20, +∞)` for `> 20`,
-/// and millionths as decimals, `[9.500001, +∞)`.
+/// and decimal ends as written, `(9.50, +∞)`.
 impl fmt::Display for Interval {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (open_lo, open_hi) = match self.scale {
-            Scale::Integer { open_lo, open_hi } => (open_lo, open_hi),
-            Scale::Micros => (false, false),
+            Scale::Integer { open_lo, open_hi }
+            | Scale::Decimal {
+                open_lo, open_hi, ..
+            } => (open_lo, open_hi),
         };
         let end = |v: i64, open: bool, step: i64| match self.scale {
-            Scale::Micros => Decimal::from_micros(v).to_string(),
+            Scale::Decimal { places, .. } => Decimal::new(v, places)
+                .map_or_else(|| v.to_string(), |d| d.to_string()),
             Scale::Integer { .. } if open => (v - step).to_string(),
             Scale::Integer { .. } => v.to_string(),
         };
@@ -680,14 +753,17 @@ mod tests {
         }
     }
 
-    /// On a decimal field an integer end scales, an open one to just past
-    /// its integer; an infinite one stays infinite, and one past what a
-    /// decimal can hold is cut or leaves nothing.
+    /// On a decimal field an integer end scales to the field's units, an
+    /// open one to just past its integer; an infinite one stays infinite,
+    /// and one past what the field can hold is cut or leaves nothing.
     #[test]
-    fn an_integer_range_binds_to_millionths() {
-        let on_decimals = |op: Comparison, v| {
-            op.interval(v).and_then(|r| r.bind(Type::Decimal))
+    fn an_integer_range_binds_to_the_fields_units() {
+        let at = |scale, op: Comparison, v| {
+            op.interval(v).and_then(|r| r.bind(Type::Decimal { scale }))
         };
+        assert_eq!(at(2, Comparison::Gt, 9), Some(iv(901, i64::MAX)));
+        assert_eq!(at(1, Comparison::Lt, 9), Some(iv(i64::MIN, 89)));
+        let on_decimals = |op, v| at(6, op, v);
         assert_eq!(
             on_decimals(Comparison::Gt, 9),
             Some(iv(9_000_001, i64::MAX))
@@ -711,6 +787,33 @@ mod tests {
             Some(iv(i64::MIN, i64::MAX))
         );
         assert_eq!(on_decimals(Comparison::Gt, huge), None);
+    }
+
+    /// A decimal bound rounds inward to the field's scale: a closed end to
+    /// the nearest unit inside it, an open one past it.
+    #[test]
+    fn a_decimal_range_rounds_inward_to_the_fields_scale() {
+        let at = |scale, op: Comparison, text| {
+            let d = Decimal::parse(text).unwrap();
+            op.decimal_interval(d).bind(Type::Decimal { scale })
+        };
+        assert_eq!(at(2, Comparison::Gt, "9.5"), Some(iv(951, i64::MAX)));
+        assert_eq!(at(1, Comparison::Gt, "9.55"), Some(iv(96, i64::MAX)));
+        assert_eq!(at(1, Comparison::Ge, "9.55"), Some(iv(96, i64::MAX)));
+        assert_eq!(at(1, Comparison::Ge, "9.50"), Some(iv(95, i64::MAX)));
+        assert_eq!(at(1, Comparison::Lt, "9.55"), Some(iv(i64::MIN, 95)));
+        assert_eq!(at(1, Comparison::Lt, "9.50"), Some(iv(i64::MIN, 94)));
+        assert_eq!(at(1, Comparison::Le, "-9.55"), Some(iv(i64::MIN, -96)));
+        assert_eq!(at(4, Comparison::Lt, "0.5"), Some(iv(i64::MIN, 4999)));
+        let between = |scale, lo: &str, hi: &str| {
+            let (lo, hi) =
+                (Decimal::parse(lo).unwrap(), Decimal::parse(hi).unwrap());
+            Interval::decimal(lo.digits(), hi.digits(), lo.places())
+                .and_then(|r| r.bind(Type::Decimal { scale }))
+        };
+        // Nothing of scale 1 is in [9.51, 9.59].
+        assert_eq!(between(1, "9.51", "9.59"), None);
+        assert_eq!(between(2, "9.51", "9.59"), Some(iv(951, 959)));
     }
 
     #[test]

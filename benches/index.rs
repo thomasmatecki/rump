@@ -32,7 +32,6 @@ use criterion::{
 };
 use flatbuffers::FlatBufferBuilder;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::decimal::UNIT;
 use rump::core::index::ConjunctionIndex;
 use rump::server::engine::DnfEngine;
 use rump::server::space::Space;
@@ -98,9 +97,11 @@ fn match_iter(c: &mut Criterion) {
             },
         );
 
-        // Ranges, as integers and as the same ranges on decimal fields:
-        // millionths, so about 10⁶ times wider.
-        for (name, scale) in [("ranges", 1), ("decimal_ranges", UNIT)] {
+        // Ranges, as integers and as the same ranges on decimal fields of
+        // scale 2 and 6, 10² and 10⁶ times wider.
+        for (name, scale) in
+            [("ranges", 0), ("ranges_scale_2", 2), ("ranges_scale_6", 6)]
+        {
             let index = index_of(&range_conjunctions(n, scale));
             let assignments = range_assignments(scale);
             group.throughput(Throughput::Elements(ASSIGNMENTS as u64));
@@ -159,8 +160,11 @@ fn insert(c: &mut Criterion) {
             },
         );
     }
-    // The posting cost of ranges' blocks, as integers and as decimals.
-    for (name, scale) in [("ranges", 1), ("decimal_ranges", UNIT)] {
+    // The posting cost of ranges' blocks, as integers and as decimals of
+    // scale 2 and 6.
+    for (name, scale) in
+        [("ranges", 0), ("ranges_scale_2", 2), ("ranges_scale_6", 6)]
+    {
         let n = 10_000;
         let conjunctions = range_conjunctions(n, scale);
         group.throughput(Throughput::Elements(n as u64));

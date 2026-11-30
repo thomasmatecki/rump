@@ -173,8 +173,8 @@ Values: Vec<Value> = {
 
 /// ::= "{" (Value ("," Value)* ","?)? "}"
 ///
-/// A member must be exact: a decimal with more places than the scale is an
-/// error, since no value can equal it.
+/// A decimal member is kept as written: binding to its field fails if it has
+/// a nonzero digit past the field's scale, since no value can equal it.
 ValueSet: Vec<Value> = "{" <vs:Comma<Member>> "}" =>? members(vs);
 
 /// A `Value` as a set's member, converted as the parser reduces it rather
@@ -207,8 +207,8 @@ Value: Literal<'input> = {
 };
 
 // Number ::= Int | "-"? DecLit, with DecLit `[0-9]+\.[0-9]+`: `12.5`,
-// `-0.25`. A decimal has at most 6 places in a set; a comparison rounds
-// one with more the way that keeps its meaning.
+// `-0.25`, kept as written, up to 18 digits and places. Binding rounds a
+// comparison's bound to the field's scale the way that keeps its meaning.
 
 /// ::= "-"? IntLit, with IntLit `[0-9]+`
 ///

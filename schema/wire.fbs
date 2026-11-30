@@ -41,19 +41,32 @@ struct Interval {
 
 // ---- Expressions -----------------------------------------------------
 
-/// How a `Term`'s range was written, which decides what it means on a
-/// decimal field. An open end came from a strict comparison: `x > 9` is
-/// `[10, MAX]` with its low end open, which on a decimal field means
-/// `[9.000001, MAX]`, not `[10.0, MAX]`.
-enum RangeScale : ubyte {
-  /// Closed integers: `>=`, `<=`, `BETWEEN`.
+/// Which of a `Term`'s range's ends came from a strict comparison, which
+/// decides what it means on a decimal field: see `RangeForm`.
+enum RangeOpen : ubyte {
+  /// Both closed: `>=`, `<=`, `BETWEEN`.
   Closed,
-  /// Integers, from `>`.
+  /// From `>`.
   OpenLo,
-  /// Integers, from `<`.
+  /// From `<`.
   OpenHi,
-  /// Millionths, from decimal bounds, already rounded.
-  Micros,
+}
+
+/// How a `Term`'s range was written. `places` 0 is integers: an open end
+/// is one past its bound, so `x > 9` is `[10, MAX]` open at its low end,
+/// which on a decimal field of scale 2 means `[9.01, MAX]`. More is decimal
+/// bounds as written, the digits of decimals of that many places: `x > 9.5`
+/// is `[95, MAX]` at 1 place, open at its low end. A server rounds each end
+/// inward to the field's scale. An end at `MIN` or `MAX` is infinite.
+struct RangeForm {
+  open: RangeOpen;
+  places: ubyte;
+}
+
+/// A decimal as written: `12.50` is `digits` 1250 at 2 `places`.
+struct Decimal {
+  digits: long;
+  places: ubyte;
 }
 
 /// `key ∈ set`, or `key ∉ set` when `negated`. The set is `ints`, `strings`,
@@ -79,11 +92,11 @@ table Term {
   ranges: [Interval];
   /// `TRUE` and `FALSE`.
   bools: [bool];
-  /// Decimals, in millionths: `12.5` is 12500000.
-  decimals: [long];
-  /// How each of `ranges` was written, one per range if any isn't closed
-  /// integers (`RangeScale`), absent if all are.
-  range_scales: [RangeScale];
+  /// Decimals as written.
+  decimals: [Decimal];
+  /// How each of `ranges` was written, one per range, absent if every one
+  /// is closed integers.
+  range_forms: [RangeForm];
 }
 
 
@@ -137,8 +150,7 @@ table Attribute {
   int: long = null;
   string: string;
   bool: bool = null;
-  /// In millionths: `12.5` is 12500000.
-  decimal: long = null;
+  decimal: Decimal;
 }
 
 /// An `Attribute` whose key is its field's id in the space's schema rather
@@ -148,8 +160,7 @@ table IdAttribute {
   int: long = null;
   string: string;
   bool: bool = null;
-  /// In millionths: `12.5` is 12500000.
-  decimal: long = null;
+  decimal: Decimal;
 }
 
 /// What an `INSERT` stores and a `MATCH` returns, attributes in written order.
@@ -246,6 +257,9 @@ table Field {
   /// Its number in the space's schema. The schema only grows, so an id
   /// keeps its meaning for as long as the space's `epoch` stays the same.
   id: uint;
+  /// A `Decimal` field's scale: the places its values are stored at, from
+  /// the first `INSERT` that names it. 0 for other kinds.
+  scale: ubyte;
 }
 
 /// A `DESCRIBE`: the space's fields from `Describe.from` on, in id
@@ -280,8 +294,11 @@ enum Reason : ubyte {
   StaleSchema,
   /// A `MATCH` or `INSERT` used an id past the end of the space's schema.
   UnknownField,
-  /// An integer too large for the decimal field it was given to.
+  /// A value too large for the decimal field it was given to.
   OutOfRange,
+  /// A decimal with a nonzero digit past the scale of the field it was
+  /// given to, which no value of the field can equal.
+  TooPrecise,
 }
 
 /// The request did nothing.

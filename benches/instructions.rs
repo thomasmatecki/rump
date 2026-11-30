@@ -31,7 +31,6 @@ use gungraun::{
 };
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::decimal::UNIT;
 use rump::core::index::ConjunctionIndex;
 use rump::core::schema::FieldId;
 use rump::core::term::Conjunction;
@@ -102,9 +101,8 @@ fn with_booleans(n: usize) -> (&'static Index, &'static Assignments) {
     warmed((index, leak(boolean_assignments())), count_all)
 }
 
-/// Ranges in units of `scale`: 1 for integers, [`UNIT`] for the same
-/// ranges on decimal fields.
-fn with_ranges(scale: i64) -> (&'static Index, &'static Assignments) {
+/// Ranges as a field of `scale` places stores them: 0 for integers.
+fn with_ranges(scale: u32) -> (&'static Index, &'static Assignments) {
     let index = leak(index_of(&range_conjunctions(10_000, scale)));
     warmed((index, leak(range_assignments(scale))), count_all)
 }
@@ -167,18 +165,22 @@ fn booleans(input: (&Index, &Assignments)) -> usize {
 }
 
 // A batch of assignments on an index of range terms, the ranges as
-// integers and as the same ranges on decimal fields, about 10⁶ times wider.
+// integers and as the same ranges on decimal fields of scale 2 and 6,
+// 10² and 10⁶ times wider.
 #[library_benchmark(setup = with_ranges)]
-#[bench::integers(1)]
-#[bench::decimals(UNIT)]
+#[bench::integers(0)]
+#[bench::scale_2(2)]
+#[bench::scale_6(6)]
 fn ranges(input: (&Index, &Assignments)) -> usize {
     count_all(input)
 }
 
-// Posting 10,000 conjunctions of range terms, as integers and as decimals.
+// Posting 10,000 conjunctions of range terms, as integers and as decimals
+// of scale 2 and 6.
 #[library_benchmark(setup = range_conjunctions_of)]
-#[bench::integers(1)]
-#[bench::decimals(UNIT)]
+#[bench::integers(0)]
+#[bench::scale_2(2)]
+#[bench::scale_6(6)]
 fn build_range_index(conjunctions: Vec<Conjunction<FieldId>>) -> Index {
     let mut index = Index::new();
     for c in conjunctions {
@@ -187,7 +189,7 @@ fn build_range_index(conjunctions: Vec<Conjunction<FieldId>>) -> Index {
     index
 }
 
-fn range_conjunctions_of(scale: i64) -> Vec<Conjunction<FieldId>> {
+fn range_conjunctions_of(scale: u32) -> Vec<Conjunction<FieldId>> {
     range_conjunctions(10_000, scale)
 }
 

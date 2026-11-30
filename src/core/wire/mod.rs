@@ -71,13 +71,13 @@ mod tests {
         let age = b.create_string("age");
         let ranges = b.create_vector(&[Interval::new(21, i64::MAX)]);
         // `> 20`, so its low end is open.
-        let scales = b.create_vector(&[RangeScale::OpenLo]);
+        let forms = b.create_vector(&[RangeForm::new(RangeOpen::OpenLo, 0)]);
         let age_gt = Term::create(
             b,
             &TermArgs {
                 key: Some(age),
                 ranges: Some(ranges),
-                range_scales: Some(scales),
+                range_forms: Some(forms),
                 ..Default::default()
             },
         );

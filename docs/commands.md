@@ -250,7 +250,7 @@ The parts map as follows:
 | `document`    | `Document`, attributes in the order written                           |
 | `assignment`  | `Vec<KeyValue<&str>>`, attributes in the order written                |
 | `int`         | `Value::Integer`                                                  |
-| `decimal`     | `Value::Decimal`, in millionths                                   |
+| `decimal`     | `Value::Decimal`, its digits and places as written                |
 | `str`         | `Value::String`, without the quotes                               |
 
 A repeated key means different things in the two attribute lists:
@@ -263,20 +263,22 @@ A repeated key means different things in the two attribute lists:
 ### What `DESCRIBE` prints
 
 A space's schema gives each field one type, `integer`, `string`,
-`boolean` or `decimal`. It
+`boolean` or `decimal(s)`, a decimal with `s` places, its scale: see the
+expression grammar's notes. It
 starts empty and grows as `INSERT`s name new fields; an `INSERT` that
 compares a field with values of another type is rejected. `DESCRIBE`
 prints the schema of the session's space, or of the space it names, with
 fields in name order:
 
 ```text
-default> INSERT city='NYC' AND age=25 MATCHING {id=3}
+default> INSERT city='NYC' AND age=25 AND price < 9.99 MATCHING {id=3}
 <<inserted
 default> DESCRIBE;
 <<{
     fields={
         age=(integer)
         city=(string)
+        price=(decimal(2))
     }
 }
 ```
@@ -305,11 +307,12 @@ space nothing has opened is an error, `no space named name`.
 - **Integers** are non-negative decimal `i64` values. A literal that overflows
   `i64` is a parse error (`CommandError::IntegerOverflow`). `-` is only a
   token inside an expression.
-- **Decimals** are `[0-9]+\.[0-9]+`, with 6 places at most
+- **Decimals** are `[0-9]+\.[0-9]+`, with 18 digits and 18 places at most
   (`CommandError::Decimal`): see the expression grammar's notes. On a
   decimal field, an integer value is a decimal, so `MATCH {price=10}`
-  finds what `price = 10.0` matches. A document keeps its decimals, and
-  prints them canonically: `{price=12.50}` prints as `{price=12.5}`.
+  finds what `price = 10.0` matches, and a `MATCH` value with a nonzero
+  digit past the field's scale is an error. A document keeps its decimals
+  as written, places and all: `{price=12.50}` prints as `{price=12.50}`.
 - **Strings** are single- or double-quoted, with no escape sequences. A
   string can't contain its own quote, but may contain the other:
   `"it's"`, `'say "hi"'`.

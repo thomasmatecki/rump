@@ -4,11 +4,13 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
 
+use crate::core::decimal::ScaleError;
 use crate::core::expr::error::ExprError;
 use crate::core::expr::normalize::MAX_DEPTH;
 use crate::core::request::FieldRef;
 use crate::core::schema::{FieldId, Schema, Type, TypeMismatch};
-use crate::core::term::{Term, TooLargeForDecimal};
+use crate::core::term::{Term, Unscalable};
+use crate::core::value::Value;
 
 /// An expression as parsed. Outside [`expr`](crate::core::expr), an
 /// expression is parsed or built with an [`ExprBuilder`], read (its
@@ -329,12 +331,14 @@ impl<K> BooleanExpr<K> {
     }
 }
 
-/// Why [`BooleanExpr::bind`] failed: `value`, an integer, is too large for
-/// the decimal field `field`.
+/// Why [`BooleanExpr::bind`] failed: the decimal field `field`, of scale
+/// `scale`, can't hold `value`, for the reason `error` gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BindError {
     pub field: String,
-    pub value: i64,
+    pub scale: u8,
+    pub value: Value,
+    pub error: ScaleError,
 }
 
 impl BooleanExpr<FieldRef<String>> {
@@ -374,14 +378,15 @@ impl BooleanExpr<FieldRef<String>> {
     /// The same expression keyed by id and bound to its fields' types: each
     /// field name replaced by its id in `schema`, which has every name that
     /// a value types, each id kept, and each term [bound](Term::bind) to its
-    /// field's type, so a decimal field's terms hold millionths. A name
-    /// compared only with `{}` has none and gets [`FieldId::UNTYPED`].
+    /// field's type, so a decimal field's terms hold units of its scale. A
+    /// name compared only with `{}` has none and gets [`FieldId::UNTYPED`].
     ///
-    /// Fails on an integer that a decimal field can't hold.
+    /// Fails on a value that a decimal field can't hold: too large, or with
+    /// a nonzero digit past its scale.
     pub fn bind(
         self,
         schema: &Schema,
-    ) -> Result<BooleanExpr<FieldId>, BindError> {
+    ) -> Result<BooleanExpr<FieldId>, Box<BindError>> {
         let ops = self
             .ops
             .into_iter()
@@ -407,12 +412,18 @@ impl BooleanExpr<FieldRef<String>> {
                         return Ok(Op::Term(term));
                     };
                     // The field has a type, so the schema names it.
-                    let error = |TooLargeForDecimal(value)| BindError {
-                        field: schema.by_id(id).map_or_else(
-                            || id.to_string(),
-                            |(name, _)| name.to_string(),
-                        ),
-                        value,
+                    // Boxed, so each term's `Result` stays the size of
+                    // an `Op`: they're collected for every `INSERT`.
+                    let error = |Unscalable { value, error }| {
+                        Box::new(BindError {
+                            field: schema.by_id(id).map_or_else(
+                                || id.to_string(),
+                                |(name, _)| name.to_string(),
+                            ),
+                            scale: ty.scale().unwrap_or(0),
+                            value,
+                            error,
+                        })
                     };
                     term.bind(ty).map(Op::Term).map_err(error)
                 }

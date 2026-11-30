@@ -8,8 +8,11 @@ use crate::core::value::{Value, ValueRef};
 
 /// A field compared with values of a type other than the one it has:
 /// `expected` is the type the field already has, `actual` the one given.
+///
+/// The message gives the field's scale if it's a decimal one, but not the
+/// value's: `field age is integer, not decimal`.
 #[derive(Debug, PartialEq, thiserror::Error)]
-#[error("field {field} is {expected}, not {actual}")]
+#[error("field {field} is {expected}, not {}", actual.kind())]
 pub struct TypeMismatch {
     pub field: String,
     pub expected: Type,
@@ -23,19 +26,23 @@ pub enum Type {
     String,
     Integer,
     Boolean,
-    /// Fixed-point, in millionths: see [`Decimal`](crate::core::decimal).
-    Decimal,
+    /// Fixed-point, stored in units of `10^-scale`: see
+    /// [`decimal`](crate::core::decimal). A field's scale is the most places
+    /// written for it in the `INSERT` that adds it, and never changes; a
+    /// value's is its own places.
+    Decimal {
+        scale: u8,
+    },
 }
 
-/// `integer`, `string`, `boolean` or `decimal`, as error messages name it.
+/// `integer`, `string`, `boolean` or `decimal(2)`, as `DESCRIBE` and error
+/// messages name it.
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Type::String => "string",
-            Type::Integer => "integer",
-            Type::Boolean => "boolean",
-            Type::Decimal => "decimal",
-        })
+        match self {
+            Type::Decimal { scale } => write!(f, "decimal({scale})"),
+            _ => f.write_str(self.kind()),
+        }
     }
 }
 
@@ -64,23 +71,53 @@ impl Type {
     }
 
     /// The type of a field that values of `self` and `other` both give
-    /// it: the same, or `Decimal` for an integer and a decimal, as `10` is
-    /// also `10.0`. `None` if they can't share a field.
+    /// it: the same, a decimal for an integer and a decimal, as `10` is
+    /// also `10.0`, and for two decimals the larger scale, so neither has
+    /// a place it can't keep. `None` if they can't share a field.
     pub fn join(self, other: Type) -> Option<Type> {
+        if self == other {
+            return Some(self);
+        }
         match (self, other) {
-            _ if self == other => Some(self),
-            (Type::Integer, Type::Decimal) | (Type::Decimal, Type::Integer) => {
-                Some(Type::Decimal)
+            (Type::Decimal { scale: a }, Type::Decimal { scale: b }) => {
+                Some(Type::Decimal { scale: a.max(b) })
             }
+            (Type::Integer, d @ Type::Decimal { .. })
+            | (d @ Type::Decimal { .. }, Type::Integer) => Some(d),
             _ => None,
         }
     }
 
     /// Whether a field of this type takes a value of type `value`: its own,
-    /// and an integer on a decimal field, which binding scales. A decimal
-    /// on an integer field isn't taken: write `10`, not `10.0`.
+    /// and on a decimal field an integer or a decimal of any places, which
+    /// binding scales, failing on one with a nonzero digit past the field's
+    /// scale. A decimal on an integer field isn't taken: write `10`, not
+    /// `10.0`.
     pub fn accepts(self, value: Type) -> bool {
-        self == value || (self, value) == (Type::Decimal, Type::Integer)
+        match (self, value) {
+            (Type::Decimal { .. }, Type::Decimal { .. } | Type::Integer) => {
+                true
+            }
+            _ => self == value,
+        }
+    }
+
+    /// Its name without a scale: `decimal` for any decimal.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Type::String => "string",
+            Type::Integer => "integer",
+            Type::Boolean => "boolean",
+            Type::Decimal { .. } => "decimal",
+        }
+    }
+
+    /// A decimal field's scale, `None` for any other type.
+    pub fn scale(self) -> Option<u8> {
+        match self {
+            Type::Decimal { scale } => Some(scale),
+            _ => None,
+        }
     }
 }
 

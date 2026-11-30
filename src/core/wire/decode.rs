@@ -11,7 +11,7 @@
 //! checks them against its schema, as it does for text.
 
 use crate::core::assignment::KeyValue;
-use crate::core::decimal::Decimal;
+use crate::core::decimal::{Decimal, MAX_PLACES};
 use crate::core::document::{Document, DuplicateAttribute};
 use crate::core::expr::ast::{BooleanExpr, ExprBuilder};
 use crate::core::expr::error::ExprError;
@@ -46,12 +46,15 @@ pub enum DecodeError {
     /// A range with `lo > hi`.
     #[error("range [{lo}, {hi}] is empty")]
     EmptyRange { lo: i64, hi: i64 },
-    /// `range_scales` with other than one entry per range.
-    #[error("{scales} range scales for {ranges} ranges")]
-    RangeScales { scales: usize, ranges: usize },
-    /// A `RangeScale` this build doesn't know.
-    #[error("unknown range scale {0}")]
-    UnknownRangeScale(u8),
+    /// `range_forms` with other than one entry per range.
+    #[error("{forms} range forms for {ranges} ranges")]
+    RangeForms { forms: usize, ranges: usize },
+    /// A `RangeOpen` this build doesn't know.
+    #[error("unknown range end {0}")]
+    UnknownRangeOpen(u8),
+    /// Digits and places that make no [`Decimal`]: more than 18 of either.
+    #[error("no decimal has digits {digits} at {places} places")]
+    BadDecimal { digits: i64, places: u8 },
     /// A document or assignment attribute with no value.
     #[error("attribute {0} has no value")]
     NoValue(String),
@@ -110,7 +113,7 @@ fn request(message: wire::Request<'_>) -> Result<Request<'_>, DecodeError> {
                     f.int(),
                     f.string(),
                     f.bool(),
-                    f.decimal(),
+                    f.decimal().map(|d| (d.digits(), d.places())),
                     name,
                 )?,
             });
@@ -198,25 +201,21 @@ fn term(
         .chain(bools.into_iter().flatten().map(Value::from));
 
     values.extend(extent);
-    if let Some(decimals) = t.decimals() {
-        values.extend(
-            decimals
-                .iter()
-                .map(|d| Value::Decimal(Decimal::from_micros(d))),
-        );
+    for d in t.decimals().into_iter().flatten() {
+        values.push(Value::Decimal(decode_decimal(d.digits(), d.places())?));
     }
 
     // A loop rather than `extend`, which can't stop at an empty range: a `?`
     // in its closure would return from the closure, not from `term`.
     let wire_ranges = t.ranges();
     let mut ranges = Vec::with_capacity(wire_ranges.map_or(0, |r| r.len()));
-    let scales = t.range_scales();
+    let forms = t.range_forms();
     let count = wire_ranges.map_or(0, |r| r.len());
-    if let Some(scales) = scales
-        && scales.len() != count
+    if let Some(forms) = forms
+        && forms.len() != count
     {
-        return Err(DecodeError::RangeScales {
-            scales: scales.len(),
+        return Err(DecodeError::RangeForms {
+            forms: forms.len(),
             ranges: count,
         });
     }
@@ -224,18 +223,29 @@ fn term(
         let (lo, hi) = (r.lo(), r.hi());
         let range =
             Interval::new(lo, hi).ok_or(DecodeError::EmptyRange { lo, hi })?;
-        let scale = match scales.map(|s| s.get(i)) {
-            None | Some(wire::RangeScale::Closed) => Scale::default(),
-            Some(wire::RangeScale::OpenLo) => Scale::Integer {
-                open_lo: true,
-                open_hi: false,
+        let Some(form) = forms.map(|f| f.get(i)) else {
+            ranges.push(range);
+            continue;
+        };
+        let (open_lo, open_hi) = match form.open() {
+            wire::RangeOpen::Closed => (false, false),
+            wire::RangeOpen::OpenLo => (true, false),
+            wire::RangeOpen::OpenHi => (false, true),
+            other => return Err(DecodeError::UnknownRangeOpen(other.0)),
+        };
+        let scale = match form.places() {
+            0 => Scale::Integer { open_lo, open_hi },
+            p if p <= MAX_PLACES => Scale::Decimal {
+                places: p,
+                open_lo,
+                open_hi,
             },
-            Some(wire::RangeScale::OpenHi) => Scale::Integer {
-                open_lo: false,
-                open_hi: true,
-            },
-            Some(wire::RangeScale::Micros) => Scale::Micros,
-            Some(other) => return Err(DecodeError::UnknownRangeScale(other.0)),
+            p => {
+                return Err(DecodeError::BadDecimal {
+                    digits: lo,
+                    places: p,
+                });
+            }
         };
         ranges.push(range.with_scale(scale));
     }
@@ -266,9 +276,16 @@ fn value<'a>(
         attribute.int(),
         attribute.string(),
         attribute.bool(),
-        attribute.decimal(),
+        attribute.decimal().map(|d| (d.digits(), d.places())),
         || attribute.key().to_string(),
     )
+}
+
+/// The decimal of `digits` at `places`, if there is one.
+fn decode_decimal(digits: i64, places: u8) -> Result<Decimal, DecodeError> {
+    Decimal::new(digits, places)
+        .or_else(|| (places == 0).then(|| Decimal::from_integer(digits)))
+        .ok_or(DecodeError::BadDecimal { digits, places })
 }
 
 /// The value an attribute's `int`, `string`, `bool` and `decimal` hold:
@@ -277,15 +294,15 @@ fn value_of<'a>(
     int: Option<i64>,
     string: Option<&'a str>,
     bool: Option<bool>,
-    decimal: Option<i64>,
+    decimal: Option<(i64, u8)>,
     name: impl FnOnce() -> String,
 ) -> Result<ValueRef<'a>, DecodeError> {
     match (int, string, bool, decimal) {
         (Some(i), None, None, None) => Ok(ValueRef::Integer(i)),
         (None, Some(s), None, None) => Ok(ValueRef::String(s)),
         (None, None, Some(b), None) => Ok(ValueRef::Boolean(b)),
-        (None, None, None, Some(d)) => {
-            Ok(ValueRef::Decimal(Decimal::from_micros(d)))
+        (None, None, None, Some((digits, places))) => {
+            Ok(ValueRef::Decimal(decode_decimal(digits, places)?))
         }
         (None, None, None, None) => Err(DecodeError::NoValue(name())),
         _ => Err(DecodeError::TwoValues(name())),

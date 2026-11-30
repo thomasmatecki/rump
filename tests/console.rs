@@ -209,13 +209,15 @@ fn a_deeply_nested_insert_is_rejected() {
     );
 }
 
-/// A decimal field takes decimals and integers alike: `10` is `10.0`. A
-/// strict integer bound keeps its meaning on decimals, so `price > 9`
-/// matches `9.5`. Documents print their decimals canonically.
+/// A decimal field takes decimals and integers alike: `10` is `10.00`. Its
+/// scale is the places of its first value, 2 for `0.50`, and a value with a
+/// nonzero digit past it is an error. A strict integer bound keeps its
+/// meaning on decimals, so `price > 9` matches `9.5`. Documents print their
+/// decimals as written.
 #[test]
 fn decimals_match() {
     let output = session(
-        "INSERT price = 0.5 MATCHING {id=0}\n\
+        "INSERT price = 0.50 MATCHING {id=0}\n\
          INSERT price > 9 MATCHING {id=1}\n\
          INSERT price BETWEEN 9.99 AND 10.01 MATCHING {id=2}\n\
          INSERT price IN {12.5, 10} MATCHING {id=3, price=12.50}\n\
@@ -224,6 +226,7 @@ fn decimals_match() {
          MATCH {price=10.02};\n\
          MATCH {price=10};\n\
          MATCH {price=12.5};\n\
+         MATCH {price=12.505};\n\
          DESCRIBE;\n",
     );
     assert_eq!(
@@ -233,17 +236,45 @@ fn decimals_match() {
          default> <<inserted\n\
          default> <<inserted\n\
          default> <<[\n    {id=1}\n]\n\
-         default> <<[\n    {id=1}\n    {id=2}\n    {id=3, price=12.5}\n]\n\
+         default> <<[\n    {id=1}\n    {id=2}\n    {id=3, price=12.50}\n]\n\
          default> <<[\n    {id=1}\n]\n\
-         default> <<[\n    {id=1}\n    {id=2}\n    {id=3, price=12.5}\n]\n\
-         default> <<[\n    {id=1}\n    {id=3, price=12.5}\n]\n\
-         default> <<{\n    fields={\n        price=(decimal)\n    }\n}\n\
+         default> <<[\n    {id=1}\n    {id=2}\n    {id=3, price=12.50}\n]\n\
+         default> <<[\n    {id=1}\n    {id=3, price=12.50}\n]\n\
+         default> error: 12.505 has more places than decimal field price's 2\n\
+         default> <<{\n    fields={\n        price=(decimal(2))\n    }\n}\n\
+         default> \n"
+    );
+}
+
+/// A new field's scale is the most places written for it in the `INSERT`
+/// that adds it, trailing zeros included, and may be past 6.
+#[test]
+fn a_decimal_fields_scale_comes_from_its_first_insert() {
+    let output = session(
+        "INSERT cost > 9.5 AND cost < 20.125 MATCHING {id=1}\n\
+         INSERT rate = 1.50 MATCHING {id=2}\n\
+         INSERT tiny = 0.000000001 MATCHING {id=3}\n\
+         MATCH {tiny=0.000000001};\n\
+         MATCH {cost=20.124 rate=1.5};\n\
+         DESCRIBE;\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<[\n    {id=3}\n]\n\
+         default> <<[\n    {id=1}\n    {id=2}\n]\n\
+         default> <<{\n    fields={\n        cost=(decimal(3))\n        \
+         rate=(decimal(2))\n        tiny=(decimal(9))\n    }\n}\n\
          default> \n"
     );
 }
 
 /// A decimal on an integer field is a type mismatch, in an `INSERT` and in
-/// a `MATCH`, and so is an integer a decimal field can't hold.
+/// a `MATCH`. On a decimal field, a value too large for its scale is an
+/// error, and so is one with a nonzero digit past it, though a comparison
+/// with such a bound just rounds.
 #[test]
 fn decimals_and_integers_dont_mix_the_other_way() {
     let output = session(
@@ -251,8 +282,10 @@ fn decimals_and_integers_dont_mix_the_other_way() {
          INSERT age = 3.5 MATCHING {id=2}\n\
          MATCH {age=3.5};\n\
          INSERT price = 1.0 MATCHING {id=3}\n\
-         MATCH {price=10000000000000};\n\
-         INSERT price = 1.0000001 MATCHING {id=4}\n",
+         MATCH {price=1000000000000000000};\n\
+         INSERT price = 1.05 MATCHING {id=4}\n\
+         INSERT price < 1.05 MATCHING {id=5}\n\
+         MATCH {price=1.0};\n",
     );
     assert_eq!(
         output,
@@ -260,8 +293,10 @@ fn decimals_and_integers_dont_mix_the_other_way() {
          default> error: field age is integer, not decimal\n\
          default> error: field age is integer, not decimal\n\
          default> <<inserted\n\
-         default> error: integer 10000000000000 is too large for decimal field price\n\
-         default> error: invalid command: decimal 1.0000001 has more than 6 places\n\
+         default> error: 1000000000000000000 is too large for decimal field price\n\
+         default> error: 1.05 has more places than decimal field price's 1\n\
+         default> <<inserted\n\
+         default> <<[\n    {id=3}\n    {id=5}\n]\n\
          default> \n"
     );
 }

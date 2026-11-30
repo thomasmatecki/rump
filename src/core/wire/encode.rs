@@ -4,6 +4,7 @@
 
 use flatbuffers::{FlatBufferBuilder, WIPOffset};
 
+use crate::core::decimal::Decimal;
 use crate::core::document::Document;
 use crate::core::expr::ast::{BooleanExpr, Op};
 use crate::core::request::{FieldRef, Request};
@@ -147,11 +148,11 @@ fn encode_term<'fbb>(
             _ => None,
         })
         .collect();
-    let decimals: Vec<i64> = term
+    let decimals: Vec<wire::Decimal> = term
         .values
         .iter()
         .filter_map(|v| match v.as_ref() {
-            ValueRef::Decimal(d) => Some(d.micros()),
+            ValueRef::Decimal(d) => Some(wire_decimal(d)),
             _ => None,
         })
         .collect();
@@ -160,15 +161,17 @@ fn encode_term<'fbb>(
         .iter()
         .map(|r| wire::Interval::new(r.lo(), r.hi()))
         .collect();
-    let scales: Vec<_> =
-        term.ranges.iter().map(|r| range_scale(r.scale())).collect();
-    let closed = scales.iter().all(|&s| s == wire::RangeScale::Closed);
+    let forms: Vec<_> =
+        term.ranges.iter().map(|r| range_form(r.scale())).collect();
+    let closed_integers = forms
+        .iter()
+        .all(|f| f.open() == wire::RangeOpen::Closed && f.places() == 0);
     let ints = (!ints.is_empty()).then(|| fbb.create_vector(&ints));
     let strings = (!strings.is_empty()).then(|| fbb.create_vector(&strings));
     let ranges = (!ranges.is_empty()).then(|| fbb.create_vector(&ranges));
     let bools = (!bools.is_empty()).then(|| fbb.create_vector(&bools));
     let decimals = (!decimals.is_empty()).then(|| fbb.create_vector(&decimals));
-    let range_scales = (!closed).then(|| fbb.create_vector(&scales));
+    let range_forms = (!closed_integers).then(|| fbb.create_vector(&forms));
     wire::Term::create(
         fbb,
         &wire::TermArgs {
@@ -180,20 +183,34 @@ fn encode_term<'fbb>(
             bools,
             id,
             decimals,
-            range_scales,
+            range_forms,
         },
     )
 }
 
-/// How a range was written, as the wire says it. Only a range parsed
-/// from text has an open end, and none has both.
-fn range_scale(scale: Scale) -> wire::RangeScale {
-    match scale {
-        Scale::Integer { open_lo: true, .. } => wire::RangeScale::OpenLo,
-        Scale::Integer { open_hi: true, .. } => wire::RangeScale::OpenHi,
-        Scale::Integer { .. } => wire::RangeScale::Closed,
-        Scale::Micros => wire::RangeScale::Micros,
-    }
+/// How a range was written, as the wire says it: its open end, if any,
+/// and its places, 0 for integers. Only a range parsed from text has an
+/// open end, and none has both.
+fn range_form(scale: Scale) -> wire::RangeForm {
+    let (places, open_lo, open_hi) = match scale {
+        Scale::Integer { open_lo, open_hi } => (0, open_lo, open_hi),
+        Scale::Decimal {
+            places,
+            open_lo,
+            open_hi,
+        } => (places, open_lo, open_hi),
+    };
+    let open = match (open_lo, open_hi) {
+        (true, _) => wire::RangeOpen::OpenLo,
+        (_, true) => wire::RangeOpen::OpenHi,
+        _ => wire::RangeOpen::Closed,
+    };
+    wire::RangeForm::new(open, places)
+}
+
+/// A decimal as the wire holds it.
+fn wire_decimal(d: Decimal) -> wire::Decimal {
+    wire::Decimal::new(d.digits(), d.places())
 }
 
 /// Writes `document`, for a request's `INSERT` or a response's `MATCH`.
@@ -233,7 +250,7 @@ fn encode_attribute<'fbb>(
         },
         ValueRef::Decimal(d) => wire::AttributeArgs {
             key,
-            decimal: Some(d.micros()),
+            decimal: Some(&wire_decimal(d)),
             ..Default::default()
         },
     };
@@ -264,7 +281,7 @@ fn encode_id_attribute<'fbb>(
         },
         ValueRef::Decimal(d) => wire::IdAttributeArgs {
             id,
-            decimal: Some(d.micros()),
+            decimal: Some(&wire_decimal(d)),
             ..Default::default()
         },
     };
@@ -283,10 +300,19 @@ mod tests {
         CommandParser::new().parse_str(text).unwrap().into()
     }
 
-    /// Decoding what `encode` writes gives back the parsed command.
+    /// Decoding what `encode` writes gives back the parsed command, down to
+    /// each decimal's places, which its equality ignores (`12.5 == 12.50`)
+    /// but its `Debug` shows.
     fn assert_round_trips(text: &str) {
         let request = parse(text);
-        assert_eq!(decode(&encode(&request)), Ok(request), "{text}");
+        let bytes = encode(&request);
+        let decoded = decode(&bytes);
+        assert_eq!(
+            format!("{decoded:?}"),
+            format!("{:?}", Ok::<_, ()>(&request)),
+            "{text}"
+        );
+        assert_eq!(decoded, Ok(request), "{text}");
     }
 
     #[test]
@@ -301,10 +327,14 @@ mod tests {
             "INSERT done AND NOT late OR flag IN {TRUE, FALSE} \
              MATCHING {id=2, ok=TRUE, gone=FALSE}",
             // Decimals, and how each range was written: open ends,
-            // millionths, closed integers.
+            // decimal bounds at their places, closed integers.
             "INSERT price IN {12.5, -0.25, 10} AND price < 9 AND price >= 1 \
              AND (price > 0.5 OR price BETWEEN -1.25 AND 3) \
              MATCHING {id=3, price=12.50, rate=-0.000001}",
+            // Places as written, past 6 and up to 18.
+            "INSERT price IN {12.500, 0.000000001} AND price < 1.005 \
+             AND price >= -0.000000000000000001 \
+             MATCHING {p=12.500, q=99999999999999999.9}",
         ] {
             assert_round_trips(text);
         }
@@ -318,6 +348,7 @@ mod tests {
             "MATCH {city='NYC', age=-25, tag='a', tag='b', tag=3}",
             "MATCH {done=TRUE, late=FALSE}",
             "MATCH {price=12.5, price=-0.25, price=10}",
+            "MATCH {price=12.50, price=0.000000001}",
         ] {
             assert_round_trips(text);
         }

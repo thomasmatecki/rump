@@ -263,7 +263,8 @@ grows only with parentheses and `NOT`. `NOT (a AND b) OR c` is
 
 The grammar builds every clause directly as a `Term` with `In` or `NotIn`
 semantics, with the field on the left. An ordering comparison becomes
-membership in a range of integers, or of a decimal field's millionths:
+membership in a range of integers, or of a decimal field's units, its
+values counted in `10^-scale`:
 
 | Clause                  | Term                     |
 |-------------------------|--------------------------|
@@ -281,8 +282,8 @@ membership in a range of integers, or of a decimal field's millionths:
 | `f BETWEEN 3 AND 7`     | `f In [3, 7]`            |
 | `f NOT BETWEEN 3 AND 7` | `f NotIn [3, 7]`         |
 | `f BETWEEN 7 AND 3`     | `f In []`                |
-| `f > 9.5`               | `f In [9.500001, MAX]`, in millionths |
-| `f BETWEEN 9.99 AND 10.01` | `f In [9.99, 10.01]`, in millionths |
+| `f > 9.5`               | `f In [951, MAX]` on a field of scale 2 |
+| `f BETWEEN 9.99 AND 10.01` | `f In [999, 1001]` on a field of scale 2 |
 | `f`                     | `f In [TRUE]`            |
 | `NOT f`                 | `f NotIn [TRUE]`, after normalization |
 
@@ -311,23 +312,33 @@ membership in a range of integers, or of a decimal field's millionths:
   so `- 3` is also `-3`. A literal outside that range is a parse error
   (`ExprError::IntegerOverflow`).
 - **Decimals** are fixed-point, `[0-9]+\.[0-9]+` with an optional `-`:
-  `12.5`, `-0.25`, `0.000001`. Every decimal has 6 places, counted as an
-  `i64` of millionths, so they range over about ±9.2 × 10¹². `1.`, `.5`
-  and `1e3` aren't decimals. A field's first value decides its type, as
-  for any other: write `10.0`, not `10`, to make a decimal field.
+  `12.5`, `-0.25`, `0.000000001`, kept exactly as written: up to 18
+  digits, leading zeros aside, and up to 18 places. More is a parse error
+  (`DecimalError::OutOfRange`). `1.`, `.5` and `1e3` aren't decimals. A
+  field's first value decides its type, as for any other: write `10.0`,
+  not `10`, to make a decimal field.
+  - **A decimal field has a scale**, the places its values are stored
+    at: the most places written for the field in the `INSERT` that adds
+    it, trailing zeros included, so `price = 12.50` makes `decimal(2)` and
+    `price > 9.5 AND price < 20.125` makes `decimal(3)`. It never changes.
+    The index stores each value as an `i64` count of `10^-scale`, so a
+    field of scale `s` ranges over about ±9.2 × 10^(18 − s), and `DESCRIBE`
+    shows the scale: `price=(decimal(2))`.
   - **On a decimal field, an integer is a decimal**: `price = 10` is
-    `price = 10.0`. A decimal on an integer field is a type mismatch. A
+    `price = 10.00`. A decimal on an integer field is a type mismatch. A
     set with a decimal in it makes its integers decimals too.
-  - **More than 6 places** is an error in a set, `=` or a document
-    (`DecimalError::TooPrecise`), since no value can equal it. In an
-    ordering comparison or `BETWEEN`, the bound rounds the way that keeps
-    the meaning: `x < 1.0000005` is `x <= 1.0`, and `x >= 1.0000005` is
-    `x >= 1.000001`.
+  - **A nonzero digit past the field's scale** is an error in a set, `=`,
+    a `MATCH` or a document value, since no value of the field can equal
+    it: `12.505` on a field of scale 2. Trailing zeros are fine: `12.500`
+    is `12.50`. In an ordering comparison or `BETWEEN`, the bound rounds
+    to the scale the way that keeps the meaning: on a field of scale 2,
+    `x < 1.005` is `x <= 1.00`, and `x >= 1.005` is `x >= 1.01`.
   - **A strict integer bound keeps its meaning** on a decimal field:
     `price > 9` holds for `9.5`. The comparison remembers it was strict
-    until the field's type is known, then becomes `[9.000001, MAX]`.
-  - **Printed canonically**, not as written: trailing zeros trimmed to one
-    place, `12.5`, `10.0`.
+    until the field's type is known, then becomes `[9.01, MAX]` on a field
+    of scale 2.
+  - **Printed as written**, with its places: `12.50` stays `12.50`. Equal
+    decimals are equal whatever their places: `12.5` matches `12.50`.
 - **Clauses without exactly one field** are rejected by the grammar with a
   specific error rather than a generic syntax error: `3 = 4` is
   `ExprError::NoField` and `age = state` is `ExprError::TwoFields`. Both
@@ -348,7 +359,8 @@ membership in a range of integers, or of a decimal field's millionths:
   `age=1` and `age=9` together don't satisfy it, unlike
   `age >= 3 AND age <= 7`. It is also one term, so it adds 1 to `k`, and
   posts 5 single values rather than two one-sided ranges. The bounds are
-  numbers, both decimals if either is (a string is
+  numbers, both decimals if either is, at the larger of their places (a
+  string is
   `ExprError::CannotOrderString`); `lo > hi` is
   `age In []`, which nothing satisfies, as in SQL. `age NOT BETWEEN 3 AND 7`
   is `age NotIn [3, 7]`, which holds when `age` is missing, as does

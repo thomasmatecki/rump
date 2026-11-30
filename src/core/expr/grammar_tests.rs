@@ -2,13 +2,13 @@
 
 use lalrpop_util::ParseError;
 
-use crate::core::decimal::{Decimal, DecimalError};
+use crate::core::decimal::{Decimal, DecimalError, ScaleError};
 use crate::core::expr::ast::Tree;
 use crate::core::expr::error::ExprError;
 use crate::core::expr::grammar;
 use crate::core::expr::normalize::DisjunctiveNormalForm;
 use crate::core::schema::Type;
-use crate::core::term::{Interval, Term};
+use crate::core::term::{Interval, Term, Unscalable};
 use crate::core::value::Value;
 
 #[test]
@@ -501,6 +501,11 @@ fn parse_ordering_comparisons_as_ranges() {
     }
 }
 
+/// A decimal field's type, at `scale` places.
+fn dec(scale: u8) -> Type {
+    Type::Decimal { scale }
+}
+
 /// A strict comparison keeps its bound as written until the field's type
 /// is known: on a decimal field, `age > 20` admits `20.5`.
 #[test]
@@ -509,108 +514,132 @@ fn a_strict_comparison_keeps_its_bound() {
     assert_eq!(parse("age > 20").to_string(), "age ∈ (20, +∞)");
     assert_eq!(parse("age < 20").to_string(), "age ∈ (-∞, 20)");
     assert_eq!(parse("age >= 20").to_string(), "age ∈ [20, +∞)");
-    let micros = |lo, hi| {
-        let mut term = Term::is_in("age", vec![]);
-        term.ranges.push(Interval::new(lo, hi).unwrap());
-        term
-    };
+    let units = |lo, hi| range("age", lo, hi);
     assert_eq!(
-        parse("age > 20").bind(Type::Decimal),
-        Ok(micros(20_000_001, i64::MAX))
+        parse("age > 20").bind(dec(6)),
+        Ok(units(20_000_001, i64::MAX))
     );
+    assert_eq!(parse("age > 20").bind(dec(2)), Ok(units(2001, i64::MAX)));
+    assert_eq!(parse("age < 20").bind(dec(2)), Ok(units(i64::MIN, 1999)));
     assert_eq!(
-        parse("age < 20").bind(Type::Decimal),
-        Ok(micros(i64::MIN, 19_999_999))
+        parse("age BETWEEN 1 AND 2").bind(dec(3)),
+        Ok(units(1000, 2000))
     );
+    // On an integer field, as written: open ends are already one past.
     assert_eq!(
-        parse("age BETWEEN 1 AND 2").bind(Type::Decimal),
-        Ok(micros(1_000_000, 2_000_000))
+        parse("age > 20").bind(Type::Integer),
+        Ok(units(21, i64::MAX))
     );
 }
 
-/// A decimal bound is in millionths from the start, rounded the way that
-/// keeps the comparison's meaning when it has more than 6 places.
+/// A decimal bound is kept as written, and binding rounds it to the
+/// field's scale the way that keeps the comparison's meaning.
 #[test]
 fn parse_decimal_comparisons() {
     let cases = [
-        ("price > 9.5", 9_500_001, i64::MAX),
-        ("price >= 9.5", 9_500_000, i64::MAX),
-        ("price < 9.99", i64::MIN, 9_989_999),
-        ("price <= -0.25", i64::MIN, -250_000),
-        // More places than the scale: `< 1.0000005` is `<= 1.0`, and
-        // `>= 1.0000005` is `>= 1.000001`.
-        ("price < 1.0000005", i64::MIN, 1_000_000),
-        ("price >= 1.0000005", 1_000_001, i64::MAX),
-        ("price BETWEEN 9.99 AND 10.01", 9_990_000, 10_010_000),
+        ("price > 9.5", 2, 951, i64::MAX),
+        ("price >= 9.5", 2, 950, i64::MAX),
+        ("price < 9.99", 2, i64::MIN, 998),
+        ("price <= -0.25", 2, i64::MIN, -25),
+        ("price > 9.5", 6, 9_500_001, i64::MAX),
+        // More places than the field: `< 1.005` is `<= 1.00`, and
+        // `>= 1.005` is `>= 1.01`.
+        ("price < 1.005", 2, i64::MIN, 100),
+        ("price <= 1.005", 2, i64::MIN, 100),
+        ("price > 1.005", 2, 101, i64::MAX),
+        ("price >= 1.005", 2, 101, i64::MAX),
+        ("price > -1.005", 2, -100, i64::MAX),
+        ("price < -1.005", 2, i64::MIN, -101),
+        ("price BETWEEN 9.99 AND 10.01", 2, 999, 1001),
         // Rounded inward at both ends.
-        (
-            "price BETWEEN 1.0000005 AND 2.0000005",
-            1_000_001,
-            2_000_000,
-        ),
-        (
-            "price BETWEEN -2.0000005 AND -1.0000005",
-            -2_000_000,
-            -1_000_001,
-        ),
+        ("price BETWEEN 1.005 AND 2.005", 2, 101, 200),
+        ("price BETWEEN -2.005 AND -1.005", 2, -200, -101),
         // An integer at one end of a decimal `BETWEEN` is a decimal too.
-        ("price BETWEEN 9 AND 9.5", 9_000_000, 9_500_000),
+        ("price BETWEEN 9 AND 9.5", 1, 90, 95),
     ];
-    for (text, lo, hi) in cases {
+    for (text, scale, lo, hi) in cases {
         let term = grammar::ClauseParser::new().parse_str(text).unwrap();
-        assert_eq!(term.ty(), Ok(Some(Type::Decimal)), "{text}");
-        assert_eq!(
-            term.bind(Type::Decimal),
-            Ok(range("price", lo, hi)),
-            "{text}"
-        );
+        assert_eq!(term.bind(dec(scale)), Ok(range("price", lo, hi)), "{text}");
     }
+}
+
+/// A decimal bound's type is a decimal of its places, which a new field
+/// takes as its scale.
+#[test]
+fn a_decimal_comparison_has_its_places_as_its_type() {
+    let ty = |text| grammar::ClauseParser::new().parse_str(text).unwrap().ty();
+    assert_eq!(ty("price > 9.5"), Ok(Some(dec(1))));
+    assert_eq!(ty("price < 9.50"), Ok(Some(dec(2))));
+    assert_eq!(ty("price BETWEEN 9 AND 9.75"), Ok(Some(dec(2))));
+    assert_eq!(ty("price BETWEEN 9.125 AND 9.5"), Ok(Some(dec(3))));
 }
 
 #[test]
 fn parse_decimal_values() {
     let parse = |text| grammar::ClauseParser::new().parse_str(text);
+    let d = |text| Value::Decimal(Decimal::parse(text).unwrap());
     assert_eq!(
         parse("price IN {12.5, -0.25, 10}"),
         Ok(Term::is_in(
             "price",
             vec![
-                Value::Decimal(Decimal::from_micros(12_500_000)),
-                Value::Decimal(Decimal::from_micros(-250_000)),
+                d("12.5"),
+                d("-0.25"),
                 // An integer among decimals is one too.
-                Value::Decimal(Decimal::from_micros(10_000_000)),
+                Value::Decimal(Decimal::from_integer(10)),
             ]
         ))
     );
     let term = parse("price IN {12.5, 10}").unwrap();
-    assert_eq!(term.ty(), Ok(Some(Type::Decimal)));
+    assert_eq!(term.ty(), Ok(Some(dec(1))));
     assert_eq!(
-        term.bind(Type::Decimal).unwrap().values,
-        [Value::Integer(12_500_000), Value::Integer(10_000_000)]
+        term.bind(dec(2)).unwrap().values,
+        [Value::Integer(1250), Value::Integer(1000)]
     );
 }
 
-/// A set's member must be exact: no value can equal one with more places
-/// than the scale.
+/// A value must be exact at the field's scale: no value of the field can
+/// equal one with a nonzero digit past it. That's a binding error, since
+/// only the field knows its scale; trailing zeros are fine.
 #[test]
-fn a_decimal_with_too_many_places_is_an_error_in_a_set() {
-    for text in ["price = 1.0000001", "price IN {1.5, 2.12345678}"] {
+fn a_decimal_past_the_fields_scale_is_an_error_in_a_set() {
+    let bind = |text, scale| {
+        grammar::ClauseParser::new()
+            .parse_str(text)
+            .unwrap()
+            .bind(dec(scale))
+    };
+    assert_eq!(
+        bind("price = 1.0000001", 6),
+        Err(Unscalable {
+            value: Value::Decimal(Decimal::parse("1.0000001").unwrap()),
+            error: ScaleError::TooPrecise,
+        })
+    );
+    assert_eq!(
+        bind("price IN {1.5, 2.125}", 2).map_err(|e| e.value.to_string()),
+        Err("2.125".to_string())
+    );
+    assert!(bind("price = 2.1250", 3).is_ok());
+}
+
+/// More than 18 digits, or than 18 places, is a parse error.
+#[test]
+fn a_decimal_with_too_many_digits_is_out_of_range() {
+    for text in [
+        "price = 1234567890123456789.0",
+        "price < 0.0000000000000000001",
+    ] {
         assert!(
             matches!(
                 grammar::ClauseParser::new().parse_str(text),
                 Err(ParseError::User {
-                    error: ExprError::Decimal(DecimalError::TooPrecise(_))
+                    error: ExprError::Decimal(DecimalError::OutOfRange(_))
                 })
             ),
             "{text}"
         );
     }
-    assert!(matches!(
-        grammar::ClauseParser::new().parse_str("price = 99999999999999.0"),
-        Err(ParseError::User {
-            error: ExprError::Decimal(DecimalError::OutOfRange(_))
-        })
-    ));
 }
 
 /// Neither `1.` nor `.5` is a number, nor is `1e3`.

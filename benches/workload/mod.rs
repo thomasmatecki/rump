@@ -18,7 +18,6 @@ use flatbuffers::FlatBufferBuilder;
 
 use rump::core::assignment::KeyValue;
 use rump::core::commands::grammar::CommandParser;
-use rump::core::decimal::UNIT;
 use rump::core::index::{ConjunctionIndex, Key};
 use rump::core::request::Request;
 use rump::core::schema::FieldId;
@@ -242,11 +241,12 @@ pub fn boolean_assignments() -> Vec<Vec<KeyValue<'static, FieldId>>> {
 
 /// 1–3 range terms on distinct keys, each `[lo, lo + width]` with `lo`
 /// drawn as [`value`](Rng::value) is and `width` below 20, one time in five
-/// `NOT`, all in units of `scale`: 1 for integers, and [`UNIT`] for the same
-/// ranges on decimal fields, which the index stores as millionths. The two
-/// differ only in how wide a range is in integers, which is what decides
-/// how many blocks it posts.
-pub fn range_conjunctions(n: usize, scale: i64) -> Vec<Conjunction<FieldId>> {
+/// `NOT`, as a field of `scale` places stores them: in units of
+/// `10^-scale`, so 0 for integers, 2 for cents. They differ only in how
+/// wide a range is in integers, which is what decides how many blocks it
+/// posts.
+pub fn range_conjunctions(n: usize, scale: u32) -> Vec<Conjunction<FieldId>> {
+    let unit = 10_i64.pow(scale);
     let mut rng = Rng(0x5eed_0006);
     (0..n)
         .filter_map(|_| {
@@ -262,7 +262,7 @@ pub fn range_conjunctions(n: usize, scale: i64) -> Vec<Conjunction<FieldId>> {
                         negated: rng.chance(20),
                         values: Vec::new(),
                         ranges: vec![
-                            Interval::new(lo * scale, hi * scale).unwrap(),
+                            Interval::new(lo * unit, hi * unit).unwrap(),
                         ],
                     }
                 })
@@ -274,19 +274,20 @@ pub fn range_conjunctions(n: usize, scale: i64) -> Vec<Conjunction<FieldId>> {
 
 /// Assignments for [`range_conjunctions`] of the same `scale`: about 8
 /// keys, each with a value, decimals with a fraction of a unit.
-pub fn range_assignments(scale: i64) -> Vec<Vec<KeyValue<'static, FieldId>>> {
+pub fn range_assignments(scale: u32) -> Vec<Vec<KeyValue<'static, FieldId>>> {
+    let unit = 10_i64.pow(scale);
     let mut rng = Rng(0x5eed_0007);
     (0..ASSIGNMENTS)
         .map(|_| {
             rng.keys(8)
                 .into_iter()
                 .map(|k| {
-                    let fraction = if scale == UNIT {
-                        rng.below(UNIT as usize) as i64
+                    let fraction = if scale > 0 {
+                        rng.below(unit as usize) as i64
                     } else {
                         0
                     };
-                    KeyValue::new(id(k), rng.value() * scale + fraction)
+                    KeyValue::new(id(k), rng.value() * unit + fraction)
                 })
                 .collect()
         })
