@@ -2,9 +2,12 @@
 //! algorithm described in: "Indexing Boolean Expressions"; Proc. 35th Int'l
 //! Conf. on Very Large Data Bases (PVLDB) (2009), pp. 37-48
 
+#[cfg(test)]
+mod fixtures;
+mod groups;
+mod match_iter;
 pub mod match_list;
 pub mod posting;
-mod query;
 mod range;
 
 use std::fmt;
@@ -14,13 +17,11 @@ use tracing::trace;
 
 use crate::core::assignment::KeyValue;
 use crate::core::term::{Conjunction, Interval};
-use crate::core::value::ValueRef;
+pub use match_iter::MatchIter;
 use posting::{
     ConjunctionId, IndexValueRef, PostingEntry, PostingKey, PostingKeyRef,
     PostingList, push_at,
 };
-use query::KeyPostings;
-pub use query::MatchIter;
 
 /// What the index needs of a key: to hash and compare it for lookups, to
 /// order a query's pairs into groups, to copy it into the index, and to
@@ -168,6 +169,22 @@ struct KeySpread {
     /// ordinal from 0 to this, so a repeat on one key costs lookups on that
     /// key alone.
     top_ordinal: Ordinal,
+}
+
+impl KeySpread {
+    /// The shifts a range has posted blocks at on this key, lowest first:
+    /// bit `s - 1` of `shifts` is shift `s`, as
+    /// [`add_shift`](ConjunctionIndex::add_shift) sets it.
+    fn block_shifts(self) -> impl Iterator<Item = u8> {
+        let mut mask = self.shifts;
+        std::iter::from_fn(move || {
+            (mask != 0).then(|| {
+                let shift = mask.trailing_zeros() as u8 + 1;
+                mask &= mask - 1; // clear the bit just read
+                shift
+            })
+        })
+    }
 }
 
 impl<K: Key> ConjunctionIndex<K> {
@@ -357,51 +374,6 @@ impl<K: Key> ConjunctionIndex<K> {
         self.spreads.get_mut(key).expect("just inserted")
     }
 
-    /// Pushes `kv`'s posting lists to `out`, one [`KeyPostings`] per
-    /// ordinal posted under it: none if nothing is. The key is the index's
-    /// copy, so the result outlives `kv`. The reading half of
-    /// [`post`](Self::post): the two build posting keys the same way.
-    ///
-    /// A loop that pushes, not an iterator `out` extends from: a
-    /// `filter_map` that `KeyGroups::new` extended from added instructions
-    /// to every lookup (#46: up to +2.9% on `match_iter`).
-    #[tracing::instrument(level = "trace", skip(self, out))]
-    fn push_postings<'a>(
-        &'a self,
-        kv: &KeyValue<'_, K>,
-        out: &mut Vec<KeyPostings<'a, K>>,
-    ) {
-        let KeySpread {
-            shifts,
-            top_ordinal,
-        } = self.spread(&kv.key);
-        // The bit mask of shifts this key has range blocks at, if `kv`'s
-        // value is an integer: one more lookup per set bit, per ordinal.
-        let blocks = match kv.value {
-            ValueRef::Integer(v) if shifts != 0 => Some((v, shifts)),
-            ValueRef::Decimal(d) if shifts != 0 => Some((d.micros(), shifts)),
-            _ => None,
-        };
-
-        let value = IndexValueRef::from(kv.value);
-        // An ordinal can be missing below one that isn't: `tag ∈ {a} ∧
-        // tag ∈ {b}` posts `b` only at 1. So try each.
-        for ordinal in 0..=top_ordinal {
-            self.push_posting(&kv.key, ordinal, 0, value, out);
-            if let Some((v, mut mask)) = blocks {
-                // Each set bit, lowest first: its position is `shift - 1`,
-                // and `mask & (mask - 1)` clears it.
-                while mask != 0 {
-                    let shift = mask.trailing_zeros() as u8 + 1;
-                    mask &= mask - 1;
-                    let value =
-                        IndexValueRef::Integer(range::block_of(v, shift));
-                    self.push_posting(&kv.key, ordinal, shift, value, out);
-                }
-            }
-        }
-    }
-
     /// `key`'s [`KeySpread`]: no shifts and ordinal 0 if it has no entry.
     /// Skips the hash while no key has one.
     #[inline]
@@ -410,32 +382,6 @@ impl<K: Key> ConjunctionIndex<K> {
             KeySpread::default()
         } else {
             self.spreads.get(key).copied().unwrap_or_default()
-        }
-    }
-
-    /// Pushes the lists of `(key, ordinal, shift, value)` to `out`, if the
-    /// index has that posting key.
-    #[inline]
-    fn push_posting<'a>(
-        &'a self,
-        key: &K,
-        ordinal: Ordinal,
-        shift: u8,
-        value: IndexValueRef<'_>,
-        out: &mut Vec<KeyPostings<'a, K>>,
-    ) {
-        let probe = PostingKeyRef {
-            key,
-            ordinal,
-            shift,
-            value,
-        };
-        if let Some((posting_key, buckets)) = self.index.get_key_value(&probe) {
-            out.push(KeyPostings {
-                key: &posting_key.key,
-                ordinal,
-                buckets,
-            });
         }
     }
 
@@ -463,53 +409,16 @@ impl<K: Key> Default for ConjunctionIndex<K> {
 #[cfg(test)]
 mod tests {
 
+    use super::fixtures::*;
+    use super::groups::KeyGroups;
     use super::match_list::MatchList;
     use super::posting::IndexValue;
-    use super::query::KeyGroups;
     use super::*;
     use crate::core::schema::FieldId;
     use crate::core::term::Term;
-    use crate::core::value::{Value, ValueRef};
+    use crate::core::value::Value;
 
     use test_case::test_case;
-
-    // Fields by id, as a space's engine keys its index. Numbered in name
-    // order, so posting keys sort as the doc comment's table lists them.
-    const AGE: FieldId = FieldId::new(0);
-    const GENDER: FieldId = FieldId::new(1);
-    const STATE: FieldId = FieldId::new(2);
-    const TAG: FieldId = FieldId::new(3);
-    const COLOR: FieldId = FieldId::new(4);
-    const INCOME: FieldId = FieldId::new(5);
-    const ZIP: FieldId = FieldId::new(6);
-    const A: FieldId = FieldId::new(7);
-    const B: FieldId = FieldId::new(8);
-    /// A `MATCH` pair.
-    fn kv<'a>(
-        key: FieldId,
-        value: impl Into<ValueRef<'a>>,
-    ) -> KeyValue<'a, FieldId> {
-        KeyValue::new(key, value)
-    }
-
-    /// `key ∈ values`
-    fn is_in(key: FieldId, values: Vec<Value>) -> Term<FieldId> {
-        term(key, false, values)
-    }
-
-    /// `key ∉ values`
-    fn not_in(key: FieldId, values: Vec<Value>) -> Term<FieldId> {
-        term(key, true, values)
-    }
-
-    fn term(key: FieldId, negated: bool, values: Vec<Value>) -> Term<FieldId> {
-        Term {
-            key,
-            negated,
-            values,
-            ranges: Vec::new(),
-        }
-    }
 
     impl ConjunctionIndex<FieldId> {
         /// A [`MatchList`] over the size-`size` bucket for `assignment`, to
@@ -530,11 +439,6 @@ mod tests {
         fn posting_list_count(&self) -> usize {
             self.index.values().map(Vec::len).sum()
         }
-    }
-
-    /// The simplified conjunction of `terms`, which must be satisfiable.
-    fn conj(terms: Vec<Term<FieldId>>) -> Conjunction<FieldId> {
-        Conjunction::simplify(&terms).expect("satisfiable")
     }
 
     /// age ∈ {3}
@@ -583,32 +487,6 @@ mod tests {
     /// state ∉ {CA, NY}
     fn c6() -> Vec<Term<FieldId>> {
         vec![not_in(STATE, vec![Value::from("CA"), Value::from("NY")])]
-    }
-
-    /// The example in [`ConjunctionIndex`]'s doc comment, c0 to c5,
-    /// inserted in order.
-    fn doc_example() -> ConjunctionIndex<FieldId> {
-        let i = Value::Integer;
-        let s = |v: &str| Value::from(v);
-        let mut index = ConjunctionIndex::new();
-        for terms in [
-            vec![is_in(AGE, vec![i(3)])],
-            vec![is_in(AGE, vec![i(3)]), is_in(STATE, vec![s("NY")])],
-            vec![
-                is_in(AGE, vec![i(3)]),
-                is_in(GENDER, vec![s("M")]),
-                not_in(STATE, vec![s("CA")]),
-            ],
-            vec![is_in(AGE, vec![i(3), i(4)])],
-            vec![not_in(STATE, vec![s("CA"), s("NY")])],
-            vec![
-                is_in(TAG, vec![s("a"), s("b")]),
-                is_in(TAG, vec![s("b"), s("c")]),
-            ],
-        ] {
-            index.insert(conj(terms));
-        }
-        index
     }
 
     /// The example in [`ConjunctionIndex`]'s doc comment, row for row, so
@@ -684,7 +562,8 @@ mod tests {
     }
 
     /// c5's repeat on `tag` makes queries look `tag` up at ordinals 0 and
-    /// 1, but every other key only at 0 (#95).
+    /// 1, but every other key only at 0 (#95). What a lookup finds at each
+    /// ordinal is `groups`'s `finds_each_ordinal_a_value_is_posted_at`.
     #[test]
     fn conjunction_index_repeat_on_one_key_leaves_others_at_ordinal_0() {
         let index = doc_example();
@@ -692,16 +571,6 @@ mod tests {
         for key in [AGE, GENDER, STATE, COLOR] {
             assert_eq!(index.spread(&key).top_ordinal, 0, "{key:?}");
         }
-
-        let ordinals = |kv: KeyValue<'_, FieldId>| {
-            let mut out = Vec::new();
-            index.push_postings(&kv, &mut out);
-            out.iter().map(|p| p.ordinal).collect::<Vec<_>>()
-        };
-        assert_eq!(ordinals(kv(AGE, 3)), [0]);
-        assert_eq!(ordinals(kv(STATE, "CA")), [0]);
-        assert_eq!(ordinals(kv(TAG, "b")), [0, 1]);
-        assert_eq!(ordinals(kv(TAG, "c")), [1]);
 
         // Without a repeat, nothing is looked up past ordinal 0.
         let mut flat = ConjunctionIndex::new();
@@ -1230,14 +1099,6 @@ mod tests {
         assert_eq!(inverted_index.posting_list_count(), before);
     }
 
-    /// `key ∈ [lo, hi]`.
-    fn range(key: FieldId, lo: i64, hi: i64) -> Term<FieldId> {
-        let mut term = is_in(key, vec![]);
-        term.ranges
-            .push(crate::core::term::Interval::new(lo, hi).unwrap());
-        term
-    }
-
     #[test]
     fn conjunction_index_matches_ranges() {
         let mut index = ConjunctionIndex::new();
@@ -1346,6 +1207,22 @@ mod tests {
         index.insert(conj(vec![is_in(ZIP, vec![5.into()])]));
         assert_eq!(index.spreads.len(), 1);
         assert_eq!(index.spreads[&AGE].shifts, (1 << 3) | (1 << 7));
+    }
+
+    /// Each set bit is one shift, lowest first, bit `s - 1` for shift `s`,
+    /// up to shift 64 in the top bit.
+    #[test]
+    fn block_shifts_reads_the_mask_lowest_first() {
+        let shifts = |mask: u64| {
+            let spread = KeySpread {
+                shifts: mask,
+                top_ordinal: 0,
+            };
+            spread.block_shifts().collect::<Vec<_>>()
+        };
+        assert_eq!(shifts(0), [0u8; 0]);
+        assert_eq!(shifts((1 << 3) | (1 << 7)), [4, 8]);
+        assert_eq!(shifts(1 | (1 << 63)), [1, 64]);
     }
 
     mod brute_force {

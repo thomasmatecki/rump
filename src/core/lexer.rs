@@ -8,6 +8,8 @@
 //! It follows the rules of the lexer it replaces: whitespace separates
 //! tokens, the longest match wins (`MATCHING` over `MATCH`, `!=` over `!`),
 //! and a word is a keyword only if it is exactly one; `MATCHES` is a name.
+//! Keywords are case-insensitive, as in SQL: `match`, `Match` and `MATCH`
+//! are the same token.
 
 use std::fmt;
 
@@ -50,7 +52,8 @@ pub enum Tok<'i> {
     Minus,
 }
 
-/// The keywords of the expression grammar. A name may be any other word.
+/// The keywords of the expression grammar, in any case. A name may be any
+/// other word.
 /// `TRUE` and `FALSE` are boolean values, so neither can be a name.
 pub const EXPR_KEYWORDS: &[(&str, Tok<'static>)] = &[
     ("AND", Tok::And),
@@ -63,7 +66,8 @@ pub const EXPR_KEYWORDS: &[(&str, Tok<'static>)] = &[
 ];
 
 /// The command grammar's keywords: the expression ones, which it lexes inside
-/// an `INSERT`, plus its own.
+/// an `INSERT`, plus its own. Spelled here in uppercase, as tokens display,
+/// but matched in any case.
 pub const COMMAND_KEYWORDS: &[(&str, Tok<'static>)] = &[
     ("AND", Tok::And),
     ("OR", Tok::Or),
@@ -151,7 +155,10 @@ impl<'i> Iterator for Lexer<'i> {
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                 let len = self.name(start);
                 let word = &self.input[start..start + len];
-                let keyword = self.keywords.iter().find(|(k, _)| *k == word);
+                let keyword = self
+                    .keywords
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(word));
                 (keyword.map_or(Tok::Ident(word), |&(_, tok)| tok), len)
             }
             b'0'..=b'9' => {
@@ -198,7 +205,8 @@ impl<'i> Iterator for Lexer<'i> {
     }
 }
 
-/// As written in the source, so parse errors quote what the user typed.
+/// As written in the source, so parse errors quote what the user typed;
+/// except that a keyword shows in uppercase, however it was written.
 impl fmt::Display for Tok<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self {
@@ -248,12 +256,12 @@ mod tests {
     #[test]
     fn longest_match_and_exact_keywords() {
         assert_eq!(
-            lex("MATCHING MATCH MATCHES matching IN INX").unwrap(),
+            lex("MATCHING MATCH MATCHES matches IN INX").unwrap(),
             vec![
                 Tok::Matching,
                 Tok::Match,
                 Tok::Ident("MATCHES"),
-                Tok::Ident("matching"),
+                Tok::Ident("matches"),
                 Tok::In,
                 Tok::Ident("INX"),
             ]
@@ -295,7 +303,7 @@ mod tests {
         );
     }
 
-    /// Only the exact uppercase words are booleans; `True` is a name.
+    /// `TRUE` and `FALSE` are booleans in any case; `TRUEX` is a name.
     #[test]
     fn booleans_are_keywords() {
         for keywords in [EXPR_KEYWORDS, COMMAND_KEYWORDS] {
@@ -308,8 +316,8 @@ mod tests {
                 vec![
                     Tok::True,
                     Tok::False,
-                    Tok::Ident("True"),
-                    Tok::Ident("false"),
+                    Tok::True,
+                    Tok::False,
                     Tok::Ident("TRUEX"),
                 ]
             );
@@ -354,28 +362,45 @@ mod tests {
         assert_eq!(spans, vec![(1, 3), (5, 8)]);
     }
 
+    /// Every keyword lexes the same in lowercase, uppercase and mixed case.
     #[test]
-    fn match_is_a_field_in_expressions() {
-        let toks: Vec<_> = Lexer::new("MATCH IN", EXPR_KEYWORDS)
-            .map(|r| r.unwrap().1)
-            .collect();
-        assert_eq!(toks, vec![Tok::Ident("MATCH"), Tok::In]);
+    fn keywords_are_case_insensitive() {
+        for &(word, tok) in COMMAND_KEYWORDS {
+            let lower = word.to_ascii_lowercase();
+            let mut mixed = lower.clone();
+            mixed[..1].make_ascii_uppercase();
+            for text in [word, &lower, &mixed] {
+                assert_eq!(lex(text).unwrap(), vec![tok], "{text}");
+            }
+        }
     }
 
-    /// `BETWEEN` is a keyword in both grammars, uppercase only, and only as
-    /// a whole word.
+    #[test]
+    fn match_is_a_field_in_expressions() {
+        let toks: Vec<_> = Lexer::new("MATCH match IN", EXPR_KEYWORDS)
+            .map(|r| r.unwrap().1)
+            .collect();
+        assert_eq!(
+            toks,
+            vec![Tok::Ident("MATCH"), Tok::Ident("match"), Tok::In]
+        );
+    }
+
+    /// `BETWEEN` is a keyword in both grammars, in any case, and only as a
+    /// whole word.
     #[test]
     fn between_is_a_keyword() {
         for keywords in [EXPR_KEYWORDS, COMMAND_KEYWORDS] {
             let toks: Vec<_> =
-                Lexer::new("BETWEEN between between_us", keywords)
+                Lexer::new("BETWEEN between Between between_us", keywords)
                     .map(|r| r.unwrap().1)
                     .collect();
             assert_eq!(
                 toks,
                 vec![
                     Tok::Between,
-                    Tok::Ident("between"),
+                    Tok::Between,
+                    Tok::Between,
                     Tok::Ident("between_us"),
                 ]
             );

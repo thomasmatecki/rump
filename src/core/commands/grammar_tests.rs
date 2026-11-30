@@ -47,8 +47,8 @@ fn parse_insert_expression_may_contain_matching_in_a_string() {
 
 #[test]
 fn parse_insert_rejects_an_invalid_expression() {
-    // Lowercase `and` is a name to the expression grammar.
-    let text = "INSERT city='NYC' and age=3 MATCHING {id=3}";
+    // `age` and `=` in a row: two comparisons with no `AND` between them.
+    let text = "INSERT city='NYC' age=3 MATCHING {id=3}";
     let e = grammar::CommandParser::new().parse_str(text).unwrap_err();
     // Positions are in the command, not the expression.
     let ParseError::UnrecognizedToken {
@@ -58,7 +58,25 @@ fn parse_insert_rejects_an_invalid_expression() {
     else {
         panic!("expected an unrecognized token, got {e:?}");
     };
-    assert_eq!(&text[start..start + 3], "and");
+    assert_eq!(&text[start..start + 3], "age");
+}
+
+/// Command keywords are case-insensitive too, inside and outside the
+/// expression.
+#[test]
+fn parse_commands_in_any_case() {
+    let parser = grammar::CommandParser::new();
+    for (text, upper) in [
+        (
+            "insert city='NYC' and age>=3 matching {id=3}",
+            "INSERT city='NYC' AND age>=3 MATCHING {id=3}",
+        ),
+        ("Match {done=true}", "MATCH {done=TRUE}"),
+        ("describe people", "DESCRIBE people"),
+    ] {
+        assert_eq!(parser.parse_str(text), parser.parse_str(upper), "{text}");
+        assert!(parser.parse_str(text).is_ok(), "{text}");
+    }
 }
 
 #[test]

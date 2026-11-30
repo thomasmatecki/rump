@@ -9,15 +9,38 @@ boxcar = "0.2.14"
 clap = { version = "4.6.7", features = ["derive"] }
 flatbuffers = "=25.12.19"
 foldhash = "0.2.0"
-hashbrown = { version = "0.15", default-features = false, features = ["equivalent", "inline-more"] }
+hashbrown = { version = "0.15", default-features = false, features = [
+    "equivalent",
+    "inline-more",
+] }
 lalrpop-util = "0.23.1"
-opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"], optional = true }
-opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"], optional = true }
-opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"], optional = true }
-pyroscope = { version = "2.1.5", default-features = false, features = ["backend-pprof-rs", "rustls-tls"], optional = true }
+opentelemetry = { version = "0.33.1", default-features = false, features = [
+    "trace",
+], optional = true }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = [
+    "trace",
+    "http-proto",
+    "reqwest-blocking-client",
+], optional = true }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
+    "trace",
+], optional = true }
+pyroscope = { version = "2.1.5", default-features = false, features = [
+    "backend-pprof-rs",
+    "rustls-tls",
+], optional = true }
 rustyline = { version = "19.0.0", features = ["derive"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "io-std", "sync", "time"] }
+tokio = { version = "1.54.1", features = [
+    "rt",
+    "rt-multi-thread",
+    "macros",
+    "net",
+    "io-util",
+    "io-std",
+    "sync",
+    "time",
+] }
 tracing = "0.1.44"
 tracing-opentelemetry = { version = "0.34.0", optional = true }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
@@ -37,6 +60,15 @@ lalrpop = "0.23.1"
 # ±7%. Release builds keep the default.
 [profile.bench]
 codegen-units = 1
+
+# Release, with the debug info a profiler needs to name functions in full
+# and to see into inlined ones: without it, every sample in
+# `#[inline(always)]` code like `resettle` is counted as its caller's. It
+# doesn't change the code generated, only the binary's size. `just
+# watch-profiled` and `just profile` build with it, into target/profiling/.
+[profile.profiling]
+inherits = "release"
+debug = "limited"
 
 [[bench]]
 name = "index"
@@ -59,3 +91,10 @@ traces = [
 # Also CPU profiles, to Pyroscope when `PYROSCOPE_SERVER_ADDRESS` is set,
 # each sample labelled with the trace root it ran in.
 profiling = ["traces", "dep:pyroscope"]
+
+# pyroscope with grafana/pyroscope-rs#589 fixed: on aarch64 Linux, 2.1.5
+# starts unwinding at the link register, not the pc, so every sample loses
+# its innermost frame and is credited to the caller. Drop this once a
+# release has the fix.
+[patch.crates-io]
+pyroscope = { git = "https://github.com/thomasmatecki/pyroscope-rs", rev = "06b4eebb86023822d4c7aa30c0377155870b12ae" }

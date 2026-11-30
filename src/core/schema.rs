@@ -231,7 +231,12 @@ impl Schema {
     /// them conflicts. Checks them again: between a space's read lock for
     /// `additions` and its write lock for `add`, another `INSERT` may have
     /// added one, possibly with another type.
-    #[tracing::instrument(level = "debug", skip_all, fields(fields = new.len()))]
+    #[tracing::instrument(
+        level = "debug",
+        skip_all,
+        fields(fields = new.len()),
+        err(level = "debug")
+    )]
     pub fn add(&mut self, new: &[(&str, Type)]) -> Result<(), TypeMismatch> {
         for &(name, ty) in new {
             self.knows(name, ty)?;
