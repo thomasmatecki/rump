@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796006489808,
+  "lastUpdate": 1796011874090,
   "repoUrl": "https://github.com/thomasmatecki/rump",
   "entries": {
     "Relative to baseline": [
@@ -7608,6 +7608,102 @@ window.BENCHMARK_DATA = {
             "value": 64.36,
             "unit": "% of baseline",
             "extra": "head 88.0 µs, baseline 136.8 µs, noise 4.9%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "thomas.matecki@gmail.com",
+            "name": "Thomas Matecki",
+            "username": "thomasmatecki"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8c50ff6fabf51acafe8f61ad2b00957573bc44f3",
+          "message": "Add fixed-point decimal values, with ranges (#109)\n\n* Add fixed-point decimal values, with ranges\n\nA decimal is an i64 of millionths, one scale for every field: `12.5`,\n`price < 9.99`, `lat BETWEEN 40.70 AND 40.80`. Binding a term or a MATCH\nvalue to a decimal field turns it into its millionths as integers, so\nnormalizing, posting and matching are unchanged.\n\nAn integer comparison keeps whether each end was strict until the\nfield's type is known, so `price > 9` matches 9.5 on a decimal field. A\ndecimal bound with more than 6 places rounds the way that keeps its\nmeaning; in a set or a document it's an error. An integer on a decimal\nfield is a decimal; a decimal on an integer field is a type mismatch.\n\nThe wire format gains decimal values, how each range was written,\nFieldType.Decimal and Reason.OutOfRange, all added at the ends.\n\nFixes #105\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* Give each decimal field its own scale, from its first INSERT\n\nA decimal was a fixed 6 places, counted in millionths. Now a decimal\nis exactly what was written, its digits and places (up to 18 of each),\nand each decimal field has a scale: the most places written for it in\nthe INSERT that adds it, trailing zeros included, so `price = 12.50`\nmakes decimal(2). The index still stores plain i64s, now in units of\nthe field's scale, so `12.5` on decimal(2) is 1250. DESCRIBE shows the\nscale.\n\nBinding does all the rounding, against the field's scale: a value with\na nonzero digit past it is an error (ExecuteError::TooPrecise,\nReason::TooPrecise), and a comparison's bound rounds inward. So\ndecimal ranges stay as written until bound (Scale::Decimal), and the\nwire sends decimals and range bounds as digits and places, folded into\nstruct vectors so the verifier checks no more fields per term than\nbefore. Documents print decimals as written.\n\nRanges at small scales post far fewer blocks: build_range_index at\nscale 2 is 198M instructions against 508M at scale 6.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs\n\n* [readability] Rename IndexValue's Integer variant to I64\n\nIt holds whatever i64 the index files a value under: an integer, a\nboolean as 0 or 1, a decimal in units of its field's scale, or a range\nblock's prefix. `Integer` read as \"the user wrote an integer\", like\nValueRef::Integer; `I64` says what the index does with it, compare and\nhash an i64, and the doc comment lists what it stands for.\n\nClaude-Session: https://claude.ai/code/session_01QjKixVPbm8DndGNCbn5yQs",
+          "timestamp": "2026-11-29T23:00:32-05:00",
+          "tree_id": "16650ee6c0ee3d46c2dfadb6ca07c5313a0322d8",
+          "url": "https://github.com/thomasmatecki/rump/commit/8c50ff6fabf51acafe8f61ad2b00957573bc44f3"
+        },
+        "date": 1796011873304,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "insert/1000",
+            "value": 33.81,
+            "unit": "% of baseline",
+            "extra": "head 597.5 µs, baseline 1,767.1 µs, noise 0.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/10000",
+            "value": 28.85,
+            "unit": "% of baseline",
+            "extra": "head 5,048.4 µs, baseline 17,499.2 µs, noise 7.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "insert/100000",
+            "value": 28.76,
+            "unit": "% of baseline",
+            "extra": "head 50,047.4 µs, baseline 173,999.2 µs, noise 6.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/1000",
+            "value": 73.34,
+            "unit": "% of baseline",
+            "extra": "head 11.9 µs, baseline 16.3 µs, noise 9.0%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/10000",
+            "value": 80.12,
+            "unit": "% of baseline",
+            "extra": "head 170.9 µs, baseline 213.3 µs, noise 3.8%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/hot/100000",
+            "value": 81.82,
+            "unit": "% of baseline",
+            "extra": "head 1,644.9 µs, baseline 2,010.4 µs, noise 8.3%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/1000",
+            "value": 78.03,
+            "unit": "% of baseline",
+            "extra": "head 516.7 µs, baseline 662.2 µs, noise 4.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/10000",
+            "value": 72.84,
+            "unit": "% of baseline",
+            "extra": "head 4,012.8 µs, baseline 5,508.8 µs, noise 19.5%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/mixed/100000",
+            "value": 84.14,
+            "unit": "% of baseline",
+            "extra": "head 35,162.6 µs, baseline 41,789.6 µs, noise 1.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/1000",
+            "value": 54.04,
+            "unit": "% of baseline",
+            "extra": "head 0.5 µs, baseline 0.9 µs, noise 19.7%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/10000",
+            "value": 61.39,
+            "unit": "% of baseline",
+            "extra": "head 3.3 µs, baseline 5.4 µs, noise 2.1%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
+          },
+          {
+            "name": "match_iter/skewed/100000",
+            "value": 66.92,
+            "unit": "% of baseline",
+            "extra": "head 34.9 µs, baseline 52.1 µs, noise 4.6%, Intel(R) Core(TM) i7-7700T CPU @ 2.90GHz"
           }
         ]
       }
