@@ -273,11 +273,12 @@ membership in a range of integers:
 
 ## Lexical notes and limitations
 
-- **Keywords are uppercase and reserved.** `AND`, `OR`, `NOT`, `IN`,
-  `BETWEEN`, `TRUE` and `FALSE` must be written in uppercase. Lowercase
-  `and` lexes as a field name and is a syntax error, and `True` is a
-  field. Because LALRPOP gives literal tokens priority over regex tokens,
-  these words can't be used as field names.
+- **Keywords are case-insensitive and reserved.** `AND`, `OR`, `NOT`, `IN`,
+  `BETWEEN`, `TRUE` and `FALSE` may be written in any case, as in SQL:
+  `and`, `And` and `AND` are the same keyword, and `true` is `TRUE`. So
+  none of these words, in any case, can be a field name. A dotted name is
+  one word, so `user.in` is a field, and only a whole word is a keyword:
+  `between_us` is a field. Errors show keywords in uppercase.
 - **Booleans** are `TRUE` and `FALSE`, a type of their own: `TRUE` is
   neither `1` nor `'TRUE'`. A field alone, as in `done AND NOT late`, is
   `done = TRUE AND NOT late = TRUE`. `NOT late` excludes `late = TRUE`, so

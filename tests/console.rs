@@ -32,6 +32,25 @@ fn insert_then_match() {
     );
 }
 
+/// Keywords may be written in any case, as in SQL.
+#[test]
+fn lowercase_keywords() {
+    let output = session(
+        "insert city='NYC' and age between 20 and 30 matching {id=3}\n\
+         Insert done = true matching {id=4}\n\
+         match {city='NYC' age=25};\n\
+         match {done=True};\n",
+    );
+    assert_eq!(
+        output,
+        "default> <<inserted\n\
+         default> <<inserted\n\
+         default> <<[\n    {id=3}\n]\n\
+         default> <<[\n    {id=4}\n]\n\
+         default> \n"
+    );
+}
+
 /// `-3` in an expression, an assignment and a document is the same integer.
 #[test]
 fn negative_integers_match() {
