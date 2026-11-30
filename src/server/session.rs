@@ -39,7 +39,12 @@ impl<'r> Session<'r> {
 
     /// Runs `request` in the session's space, or for a `DESCRIBE` that names
     /// one, in that space. Fails if the named space isn't open.
-    #[tracing::instrument(name = "session", level = "debug", skip_all)]
+    #[tracing::instrument(
+        name = "session",
+        level = "debug",
+        skip_all,
+        err(level = "debug")
+    )]
     pub fn execute(
         &self,
         request: Request,

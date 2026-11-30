@@ -94,7 +94,6 @@ impl<E: Engine> Space<E> {
         level = "debug",
         skip_all,
         fields(space = %self.name, engine = E::NAME),
-        // A client's mistake, not the server's: the outcome of the command.
         err(level = "debug"),
     )]
     pub fn execute(
@@ -124,7 +123,7 @@ impl<E: Engine> Space<E> {
 
     /// `INSERT`: stores `document` under `expr`. Fails, storing nothing, if
     /// the engine can't index `expr`.
-    #[tracing::instrument(level = "debug", skip_all)]
+    #[tracing::instrument(level = "debug", skip_all, err(level = "debug"))]
     pub fn insert(
         &self,
         expr: BooleanExpr<FieldId>,
@@ -172,7 +171,7 @@ impl<E: Engine> Space<E> {
     ///
     /// Takes the schema's write lock only if there are new fields. The
     /// `INSERT` counterpart of [`bind`](Self::bind).
-    #[tracing::instrument(level = "debug", skip_all)]
+    #[tracing::instrument(level = "debug", skip_all, err(level = "debug"))]
     fn reconcile(
         &self,
         expr: BooleanExpr<FieldRef<String>>,
@@ -204,7 +203,7 @@ impl<E: Engine> Space<E> {
     /// `schema` has each id, and that each term's values have its type. A
     /// field by id is already in the schema, whose types never change, so
     /// this needn't hold the lock once it returns.
-    #[tracing::instrument(level = "trace", skip_all)]
+    #[tracing::instrument(level = "trace", skip_all, err(level = "trace"))]
     fn check_ids(
         &self,
         expr: &BooleanExpr<FieldRef<String>>,
@@ -243,7 +242,8 @@ impl<E: Engine> Space<E> {
     #[tracing::instrument(
         level = "trace",
         skip_all,
-        fields(pairs = assignment.len(), bound = tracing::field::Empty)
+        fields(pairs = assignment.len(), bound = tracing::field::Empty),
+        err(level = "trace")
     )]
     fn bind<'a>(
         &self,

@@ -28,11 +28,11 @@ watch *args:
 
 # Each restart reports to Tempo and Pyroscope as `rump-dev`, tagged with
 
-[doc("As `watch`, in release with the `profiling` feature")]
+[doc("As `watch`, with the `profiling` feature and cargo profile")]
 watch-profiled *args:
     OTEL_SERVICE_NAME=rump-server cargo watch {{ watched }} -s \
         'OTEL_RESOURCE_ATTRIBUTES="{{ tags }}" cargo run \
-        --release \
+        --profile profiling \
         --features profiling \
         --bin rump-server -- {{ args }}'
 
@@ -46,17 +46,17 @@ load inserts="20000" matches="200000":
 profile inserts="20000" matches="200000": (load inserts matches)
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build --release --features profiling --bin rump-server --bin rump-client
+    cargo build --profile profiling --features profiling --bin rump-server --bin rump-client
     addr=127.0.0.1:5312
     run=$(date -u +%Y%m%dT%H%M%SZ)
     bench="mixed-$(( {{ inserts }} / 1000 ))k-$(( {{ matches }} / 1000 ))k"
     OTEL_SERVICE_NAME=rump-bench \
     OTEL_RESOURCE_ATTRIBUTES="bench=$bench,commit=$(git describe --always --dirty),run=$run" \
-        ./target/release/rump-server --addr "$addr" --log-level warn --span-level debug 2> "target/server-$run.log" &
+        ./target/profiling/rump-server --addr "$addr" --log-level warn --span-level debug 2> "target/server-$run.log" &
     server=$!
     trap 'kill $server 2> /dev/null' EXIT
     sleep 1
-    time ./target/release/rump-client --addr "$addr" \
+    time ./target/profiling/rump-client --addr "$addr" \
         < target/load-{{ inserts }}-{{ matches }}.rump > /dev/null
     # The server has no signal handler, so killing it doesn't flush: wait
     # out Pyroscope's 10 s push and the span exporter's 5 s batch.
