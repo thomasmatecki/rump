@@ -315,7 +315,7 @@ impl<K: Key> ConjunctionIndex<K> {
     ) -> usize {
         let mut blocks = 0;
         for block in range::blocks(range) {
-            let value = IndexValueRef::Integer(block.value);
+            let value = IndexValueRef::I64(block.value);
             self.post_at(key, ordinal, block.shift, value, size, entry);
             if block.shift > 0 {
                 self.add_shift(key, block.shift);
@@ -493,7 +493,7 @@ mod tests {
     /// the table can't drift from the code.
     #[test]
     fn conjunction_index_holds_its_doc_example() {
-        let i = IndexValue::Integer;
+        let i = IndexValue::I64;
         let s = |v: &str| IndexValue::String(v.to_string());
         let index = doc_example();
 

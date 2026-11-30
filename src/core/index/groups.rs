@@ -94,7 +94,7 @@ impl<'a, K: Key> KeyGroups<'a, K> {
             // range posted on this key.
             if let ValueRef::Integer(v) = kv.value {
                 for shift in spread.block_shifts() {
-                    let block = IndexValueRef::Integer(block_of(v, shift));
+                    let block = IndexValueRef::I64(block_of(v, shift));
                     Self::push_posting(
                         index, &kv.key, ordinal, shift, block, out,
                     );
