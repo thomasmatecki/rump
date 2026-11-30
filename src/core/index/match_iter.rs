@@ -1,73 +1,11 @@
-//! One query: the assignment's posting lists, grouped by field, and the
-//! iterator that scans them one bucket at a time.
+//! One query: the iterator that scans the assignment's posting lists, as
+//! [`groups`](super::groups) gathers them, one bucket at a time.
 
+use super::groups::KeyGroups;
 use super::match_list::MatchList;
-use super::posting::{ConjunctionId, PostingList};
-use super::{ConjunctionIndex, Key, Ordinal};
+use super::posting::ConjunctionId;
+use super::{ConjunctionIndex, Key};
 use crate::core::assignment::KeyValue;
-
-/// One key-value of the assignment that the index contains: its key, the
-/// ordinal of the `∈` terms these lists are for, and their posting lists.
-pub(super) struct KeyPostings<'a, K> {
-    pub(super) key: &'a K,
-    pub(super) ordinal: Ordinal,
-    /// One posting list per bucket, indexed by conjunction size `k`.
-    pub(super) buckets: &'a [PostingList],
-}
-
-/// The key-value pairs of an assignment that an index contains, in groups
-/// by field.
-///
-/// Each pair has its posting lists, one list for each conjunction size. The
-/// index has no postings for the other pairs of the assignment, so they are
-/// not in a group.
-///
-/// The pairs are in key order. Thus, the values of one field are next to
-/// each other, and [`iter`](Self::iter) finds each group with one scan.
-///
-/// [`new`](Self::new) makes the groups one time for each query. It does all
-/// the hash lookups of the query.
-pub(super) struct KeyGroups<'a, K>(Vec<KeyPostings<'a, K>>);
-
-impl<'a, K: Key> KeyGroups<'a, K> {
-    /// The keys are borrowed from the index's copy, so the groups live as
-    /// long as the index, not the assignment.
-    pub(super) fn new(
-        index: &'a ConjunctionIndex<K>,
-        assignment: &[KeyValue<'_, K>],
-    ) -> Self {
-        // Sized for every key-value, so dropping unknown ones never grows it,
-        // unless repeated terms on a key add more.
-        let mut kvs = Vec::with_capacity(assignment.len());
-        for kv in assignment {
-            index.push_postings(kv, &mut kvs);
-        }
-        // `iter` groups neighbours, so bring each (key, ordinal) together:
-        // the assignment's keys come in any order, and `push_postings`
-        // interleaves ordinals. Order within a group doesn't matter, since a
-        // line takes the smallest entry of its lists.
-        kvs.sort_unstable_by_key(|p| (p.key, p.ordinal));
-        Self(kvs)
-    }
-
-    /// One slice per (field, ordinal): each `∈` term on a key gets its
-    /// own line.
-    fn iter(&self) -> impl Iterator<Item = &[KeyPostings<'a, K>]> {
-        self.0
-            .chunk_by(|a, b| (a.key, a.ordinal) == (b.key, b.ordinal))
-    }
-
-    /// Number of groups: distinct fields, counting each `∈` term on a
-    /// repeated key.
-    pub(super) fn len(&self) -> usize {
-        self.iter().count()
-    }
-
-    /// Number of key-values: at most one posting list each per bucket.
-    fn pairs(&self) -> usize {
-        self.0.len()
-    }
-}
 
 /// An interator over matching Conjections' Ids. Returned by
 /// [`ConjunctionIndex::match_iter`]. Scans the buckets in order, one
@@ -82,9 +20,10 @@ pub struct MatchIter<'a, K> {
     /// lookups; every bucket reads it again.
     ///
     /// For `{age=3, gender=M, state=CA, tag=b, tag=c}` over the index in
-    /// [`ConjunctionIndex`]'s docs: a [`KeyPostings`] per (key, ordinal,
+    /// [`ConjunctionIndex`]'s docs: a
+    /// [`KeyedPostings`](super::groups::KeyedPostings) per (key, ordinal,
     /// value) the index has, sorted by (key, ordinal), so each group, one
-    /// line in every bucket, is a run of neighbours. A `KeyPostings` keeps
+    /// line in every bucket, is a run of neighbours. A `KeyedPostings` keeps
     /// only `key`, `ordinal` and `buckets`; the value, in brackets, is what
     /// `push_postings` looked its lists up by, and isn't kept:
     ///
