@@ -59,6 +59,8 @@ lalrpop = "0.23.1"
 # what LLVM inlines, and code elsewhere in the crate moved `build_index` by
 # ±7%. Release builds keep the default.
 [profile.bench]
+opt-level = 3     # the default for release builds
+lto = "fat"       # inline and optimize across all crates, std included
 codegen-units = 1
 
 # Release, with the debug info a profiler needs to name functions in full
