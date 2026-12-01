@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   generated:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       # For `cargo metadata`, which reads flatc's version from Cargo.lock.

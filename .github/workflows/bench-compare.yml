@@ -49,7 +49,7 @@ jobs:
   # and could share a node with another group's measurements. Nothing
   # targets the build machine's CPU, so the binaries run on any runner.
   build:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     env:
       BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
       HEAD: ${{ inputs.head || github.sha }}
@@ -112,7 +112,7 @@ jobs:
       fail-fast: false
       matrix:
         filter: ${{ fromJSON(inputs.groups || '["match_iter/hot/", "match_iter/mixed/", "match_iter/skewed/"]') }}
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     env:
       FILTER: ${{ matrix.filter }}
       # Where criterion writes its results, so all three runs write
@@ -171,7 +171,7 @@ jobs:
   summary:
     needs: compare
     if: always()
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     env:
       BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
       HEAD: ${{ inputs.head || github.sha }}
