@@ -6,7 +6,7 @@
 ██║  ██║╚██████╔╝██║ ╚═╝ ██║██║
 ╚═╝  ╚═╝ ╚═════╝ ╚═╝     ╚═╝╚═╝
 ```
-`RUMP` is a boolean expression index. In essence, it is a queriable map from boolean expressions to documents. 
+`RUMP` is a boolean expression index. In essence, it is a queriable map from boolean expressions to documents. Talk to it like any other backing datastore, the same as you would a key-value store a relational database. It tries to be fast.
 
 It is designed with rule engines, stream filtering and decision systems in mind. 
 
