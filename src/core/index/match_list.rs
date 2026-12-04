@@ -232,6 +232,153 @@ impl Slot {
     }
 }
 
+/// [`MatchList`]'s order: one [`Slot`] per live line, kept sorted by key
+/// once [`sort`](Self::sort) has run. Every operation that moves a slot is
+/// here, so the sorted order has one owner; a slot's line moves through the
+/// cursors `MatchList` passes in.
+#[derive(Debug)]
+struct Slots(Vec<Slot>);
+
+impl Slots {
+    fn with_capacity(lines: usize) -> Self {
+        Self(Vec::with_capacity(lines))
+    }
+
+    /// Empties it, keeping its memory.
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Adds a line's slot, unkeyed: until [`sort`](Self::sort), slots are
+    /// in the order pushed and mustn't be read.
+    fn push(&mut self, slot: Slot) {
+        self.0.push(slot);
+    }
+
+    /// Keys each slot by its line's first entry in `cursors` and sorts
+    /// them. Lines with no entries are dropped.
+    fn sort(&mut self, cursors: &[Cursor<'_>]) {
+        let Self(order) = self;
+        for slot in order.iter_mut() {
+            slot.key = SortKey::of(line::current(&cursors[slot.cursors()]));
+        }
+        order.sort_unstable_by_key(|s| s.key);
+        self.drop_exhausted();
+    }
+
+    /// The current entry of the line in slot `i`, read from its key, or
+    /// `None` past the end. While sorted, as `next` reads it, that's the
+    /// line with the `i + 1`-th smallest entry: `entry(0)` is the smallest,
+    /// `entry(j)` the `k`-th.
+    #[inline]
+    fn entry(&self, i: usize) -> Option<PostingEntry> {
+        self.0.get(i).and_then(|s| s.key.entry())
+    }
+
+    /// Whether no exhausted line is left at the end, as [`sort`](Self::sort)
+    /// and [`resettle`](Self::resettle) leave it: one left there means
+    /// lines were pushed and not sorted.
+    fn is_settled(&self) -> bool {
+        self.0.last().is_none_or(|s| !s.key.is_exhausted())
+    }
+
+    /// Skips the line in slot `i` forward to its first entry with an id of
+    /// at least `conj_id`, updating its key. The slots may be out of order
+    /// after this; [`resettle`](Self::resettle) restores them.
+    #[inline(always)]
+    fn skip_to(
+        &mut self,
+        i: usize,
+        conj_id: ConjunctionId,
+        cursors: &mut [Cursor<'_>],
+    ) {
+        let slot = &mut self.0[i];
+        // Already there: leave the line, and a merged one's minimum, alone.
+        if slot.key.0.conj_id() >= conj_id {
+            return;
+        }
+        slot.key =
+            SortKey::of(line::skip_to(&mut cursors[slot.cursors()], conj_id));
+    }
+
+    /// Advances every line parked on `conj_id`, so no line yields it again,
+    /// and returns how many there were. `conj_id` must be the smallest id
+    /// in play, so those lines are a prefix.
+    #[inline(always)]
+    fn step_off(
+        &mut self,
+        conj_id: ConjunctionId,
+        cursors: &mut [Cursor<'_>],
+    ) -> usize {
+        // The keys say which lines are parked on `conj_id` without reading
+        // the lines, and those lines come first, so stop at the first other.
+        let mut m = 0;
+        for slot in self.0.iter_mut() {
+            if !slot.key.is_on(conj_id) {
+                break;
+            }
+            let run = &mut cursors[slot.cursors()];
+            slot.key = SortKey::of(line::advance_past(run, conj_id));
+            m += 1;
+        }
+        m
+    }
+
+    /// Restores the order after the lines in the first `m` slots advanced.
+    ///
+    /// Each step advances only a prefix (the lines skipped forward, or the
+    /// lines stepped off the smallest id) and only forward, so the slots
+    /// from `m` on are still sorted. Each advanced line is then shifted
+    /// right into that sorted suffix: about one compare per line when the
+    /// lines advance together, rather than a sort over all of them.
+    ///
+    /// This and the other helpers `next` calls are `#[inline(always)]`:
+    /// with `Slot` a struct, LLVM's own choice measured ~4% slower on
+    /// `skewed`.
+    ///
+    // TODO(#23): with 50+ lines, a heap or loser tree behind the first
+    // `j + 1` would bound this at O(m log n).
+    #[inline(always)]
+    fn resettle(&mut self, m: usize) {
+        let Self(order) = self;
+        for i in (0..m).rev() {
+            // An advanced line usually still sorts before the next one, so it
+            // stays where it is; writing it back anyway measured 30-60% slower
+            // on `skewed`.
+            if i + 1 >= order.len() || order[i].key <= order[i + 1].key {
+                continue;
+            }
+            // Hold the advanced line and shift smaller ones left past it, one
+            // write each, rather than swapping it along.
+            let advanced = order[i];
+            let mut p = i;
+            while p + 1 < order.len() && order[p + 1].key < advanced.key {
+                order[p] = order[p + 1];
+                p += 1;
+            }
+            order[p] = advanced;
+        }
+        self.drop_exhausted();
+        debug_assert!(self.0.is_sorted_by_key(|s| s.key));
+    }
+
+    /// Exhausted lines sort last and never come back, so later steps can
+    /// skip them.
+    #[inline(always)]
+    fn drop_exhausted(&mut self) {
+        let Self(order) = self;
+        while order.last().is_some_and(|s| s.key.is_exhausted()) {
+            order.pop();
+        }
+    }
+
+    /// How many live lines it has.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 /// An iterator over the conjunction ids in one size bucket that match an
 /// assignment; the core of the matching algorithm.
 ///
@@ -294,7 +441,7 @@ pub struct MatchList<'a> {
     /// Integer keys make each compare a single instruction and each move 12
     /// bytes. A key is refreshed only when its line moves, and exhausted
     /// lines are dropped from the end.
-    order: Vec<Slot>,
+    order: Slots,
 }
 
 impl<'a> MatchList<'a> {
@@ -305,7 +452,7 @@ impl<'a> MatchList<'a> {
         Self {
             j: 0,
             cursors: Vec::with_capacity(cursors),
-            order: Vec::with_capacity(lines),
+            order: Slots::with_capacity(lines),
         }
     }
 
@@ -345,103 +492,7 @@ impl<'a> MatchList<'a> {
     /// Keys each line by its first entry and sorts them, after the last
     /// [`push_line`](Self::push_line). Lines with no entries are dropped.
     pub(super) fn sort(&mut self) {
-        for slot in &mut self.order {
-            let run = &self.cursors[slot.cursors()];
-            slot.key = SortKey::of(line::current(run));
-        }
-        self.order.sort_unstable_by_key(|s| s.key);
-        self.drop_exhausted();
-    }
-
-    /// The current entry of the line in slot `i` of `order`, read from its
-    /// key, or `None` past the end. While `order` is sorted, as `next` reads
-    /// it, that's the line with the `i + 1`-th smallest entry: `entry(0)` is
-    /// the smallest, `entry(j)` the `k`-th.
-    #[inline]
-    fn entry(&self, i: usize) -> Option<PostingEntry> {
-        self.order.get(i).and_then(|s| s.key.entry())
-    }
-
-    /// Restores `order` after the lines in its first `m` slots advanced.
-    ///
-    /// Each step advances only a prefix of `order` (the lines skipped
-    /// forward, or the lines stepped off the smallest id) and only forward,
-    /// so the slots from `m` on are still sorted. Each advanced line is then
-    /// shifted right into that sorted suffix: about one compare per line when
-    /// the lines advance together, rather than a sort over all of them.
-    ///
-    /// This and the other helpers `next` calls are `#[inline(always)]`:
-    /// with `Slot` a struct, LLVM's own choice measured ~4% slower on
-    /// `skewed`.
-    ///
-    // TODO(#23): with 50+ lines, a heap or loser tree behind the first
-    // `j + 1` would bound this at O(m log n).
-    #[inline(always)]
-    fn resettle(&mut self, m: usize) {
-        let order = &mut self.order[..];
-        for i in (0..m).rev() {
-            // An advanced line usually still sorts before the next one, so it
-            // stays where it is; writing it back anyway measured 30-60% slower
-            // on `skewed`.
-            if i + 1 >= order.len() || order[i].key <= order[i + 1].key {
-                continue;
-            }
-            // Hold the advanced line and shift smaller ones left past it, one
-            // write each, rather than swapping it along.
-            let advanced = order[i];
-            let mut p = i;
-            while p + 1 < order.len() && order[p + 1].key < advanced.key {
-                order[p] = order[p + 1];
-                p += 1;
-            }
-            order[p] = advanced;
-        }
-        self.drop_exhausted();
-        debug_assert!(self.order.is_sorted_by_key(|s| s.key));
-    }
-
-    /// Exhausted lines sort last and never come back, so later steps can
-    /// skip them.
-    #[inline(always)]
-    fn drop_exhausted(&mut self) {
-        while self.order.last().is_some_and(|s| s.key.is_exhausted()) {
-            self.order.pop();
-        }
-    }
-
-    /// Skips the line in slot `i` forward to its first entry with an id of at
-    /// least `conj_id`, updating its key. `order` may be out of order after
-    /// this; `resettle` restores it.
-    #[inline(always)]
-    fn skip_to(&mut self, i: usize, conj_id: ConjunctionId) {
-        let slot = &mut self.order[i];
-        // Already there: leave the line, and a merged one's minimum, alone.
-        if slot.key.0.conj_id() >= conj_id {
-            return;
-        }
-        slot.key = SortKey::of(line::skip_to(
-            &mut self.cursors[slot.cursors()],
-            conj_id,
-        ));
-    }
-
-    /// Advances every line parked on `conj_id`, so no line yields it again,
-    /// and returns how many there were. `conj_id` must be the smallest id in
-    /// `order`, so those lines are its prefix.
-    #[inline(always)]
-    fn step_off(&mut self, conj_id: ConjunctionId) -> usize {
-        // The keys say which lines are parked on `conj_id` without reading
-        // the lines, and those lines come first, so stop at the first other.
-        let mut m = 0;
-        for slot in self.order.iter_mut() {
-            if !slot.key.is_on(conj_id) {
-                break;
-            }
-            let run = &mut self.cursors[slot.cursors()];
-            slot.key = SortKey::of(line::advance_past(run, conj_id));
-            m += 1;
-        }
-        m
+        self.order.sort(&self.cursors);
     }
 
     /// Number of live match lines, not number of matches. Test-only, and
@@ -502,22 +553,22 @@ impl Iterator for MatchList<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         // `sort` and `resettle` drop exhausted lines, so one left at the end
         // means lines were pushed and not sorted.
-        debug_assert!(self.order.last().is_none_or(|s| !s.key.is_exhausted()));
+        debug_assert!(self.order.is_settled());
         // Lines are kept in order, so the candidate is the `k`-th smallest
         // entry. Running out of lines before `j` ends the bucket.
         //
         //
-        while let Some(entry_j) = self.entry(self.j) {
+        while let Some(entry_j) = self.order.entry(self.j) {
             let conj_j: ConjunctionId = entry_j.conj_id();
-            let first = self.entry(0)?;
+            let first = self.order.entry(0)?;
 
             // Are lines `0..=j`, the first `k`, all on the same conjunction?
             if first.conj_id() == conj_j {
                 // `k` fields hit `conj_j`. Whether or not it matches, step
                 // every line parked on it off it, not just the first `k`, or
                 // the surplus would yield it again.
-                let m = self.step_off(conj_j);
-                self.resettle(m);
+                let m = self.order.step_off(conj_j, &mut self.cursors);
+                self.order.resettle(m);
                 // Within an id, a negated entry sorts first, so `first` is
                 // negated if any line is. If none is, `conj_j` matches (case
                 // 3). If one is, a `NOT IN` excludes it (case 2), and the
@@ -529,9 +580,9 @@ impl Iterator for MatchList<'_> {
                 // Case 1: fewer than `k` lines are on anything below
                 // `conj_j`, so bring lines `0..=j` up to it.
                 for i in 0..=self.j {
-                    self.skip_to(i, conj_j);
+                    self.order.skip_to(i, conj_j, &mut self.cursors);
                 }
-                self.resettle(self.j + 1);
+                self.order.resettle(self.j + 1);
             }
         }
 
